@@ -807,16 +807,44 @@ checked".
 - **Publishing** (admins; `ui/src/app/(app)/publishing/`, strut
   `specs/API.md` §16, "Working on a repository", and strut
   `plans/index-listing.md`). What the box publishes, on its own page beside
-  Apps and Packages; Packages keeps what the box takes from others. Its
-  head shows the box's publisher name once set (`GET /publisher`). **Your
-  packages** lists the packages opened as git repos (`GET /packages/repos`):
-  changed on the box by anyone, from any door (the builder, Jamie, an app's
-  own pages), and committed back by an admin. **Add**, above them, takes
-  one by its repository: `POST /packages/repos { url, ref?, path? }` as the
-  admin, a branch only (a commit is refused before anything is sent; strut
-  refuses a tag): strut fetches it with the admin's own token for its
-  host, installs it through the repo's door, and answers once installed.
-  Each row: the repo and branch, the commit installed, and what was added,
+  Apps and Packages; Packages keeps what the box takes from others. At the
+  top, the box's listing: one line per index it follows that takes
+  requests (`GET /publisher/listings`, each card read now). An index lists
+  a box once, under its publisher name, in one row whose `repos` (the
+  whole list) and description each request replaces, so the box is listed
+  as a whole, never a package alone (`ui/src/lib/publishing.ts`). **List**
+  is `POST /publisher/listings { index, base, description, repos }` as the
+  admin, with every package the box keeps in git under its name, each by
+  the branch the box follows (`git+<url>@<branch>#<folder>`). The admin
+  types nothing: `base` is `STRUT_PUBLIC_URL`; the name is the box's
+  publisher name, set with `PUT /publisher { name }` on the first listing
+  to the first segment most of its packages share; the description is the
+  row's own, else `STADEUM_ORG_NAME`. The first ask mints the public key
+  and an empty public catalog, which the index fetches at
+  `<base>/packages/catalog?public=1` to prove the key. The line then reads
+  **Listed** (the name with the box's public key on the index's signed
+  card), **Waiting for approval** (Stakwork's index lists its swarms' hosts
+  with no person, any other after its operator approves), **Name held by
+  another key**, or **Refused** with the operator's reason. **Update**
+  shows when the box's packages differ from the row's (or the waiting
+  request's) and sends them again. **Take off** and **Withdraw** are
+  `DELETE /publisher/listings/:index`; boxes that installed a package keep
+  it. Strut's refusals are said plainly: `listing_invalid` on the base
+  (the box isn't at a public https address, so an index can't read it),
+  `listing_repo_invalid` (the index reads each repository as anyone would,
+  so it must be public), `listing_refused`. The key binds the name, so the
+  same box changes its own row later with no approval. A line shows once
+  the box has a package to list, or is listed; with no index followed, the
+  page points to Packages' Indexes.
+  Below it, the page's sections, Packages alone for now: the packages
+  opened as git repos (`GET /packages/repos`), changed on the box by
+  anyone, from any door (the builder, Jamie, an app's own pages), and
+  committed back by an admin. **Add**, above them, takes one by its
+  repository: `POST /packages/repos { url, ref?, path? }` as the admin, a
+  branch only (a commit is refused before anything is sent; strut refuses
+  a tag): strut fetches it with the admin's own token for its host,
+  installs it through the repo's door, and answers once installed. Each
+  row: the repo and branch, the commit installed, and what was added,
   edited or deleted there since (`added`, `forked`, `deleted`).
   **Commit…** asks first: the files strut would push (`GET …/diff`, the
   patch behind a toggle), a message, and **Push straight to <branch>**, on
@@ -838,35 +866,6 @@ checked".
   asking for credentials; `no_push_permission`), **Connect** offers the
   seam's provider whose token serves the repository's host (its `hosts`,
   `ui/src/lib/connect.ts`), and brings the admin back to Publishing.
-  Each row also has a line per index the box follows (`GET
-  /publisher/listings`, each card read now). An index lists the box under
-  one name, the publisher's, in one row whose `repos` name the packages
-  the box keeps in git (`ui/src/lib/publishing.ts`). **List on <index>**
-  is `POST /publisher/listings { index, base, repos }` as the admin: the
-  row as it stands, its words kept, with this package's ref added (`git+`
-  its url, `@` the branch the box follows, `#` its folder). The admin types
-  nothing: `base` is `STRUT_PUBLIC_URL`, and the name is the package's
-  first segment, set with `PUT /publisher { name }` on the first listing
-  when the box has none. A package under another name than the box's has
-  no List button. The first ask mints the public key and an empty public
-  catalog, which the index fetches at `<base>/packages/catalog?public=1`
-  to prove the key. No description goes with it: strut reports none for
-  an installed package, and the index reads each package's page from its
-  repository. The line then reads **Listed** (the name with the box's
-  public key on the index's signed card, the row naming this package),
-  **Waiting for approval** with the reason in words (`host`: the index's
-  operator approves new servers; Stakwork's lists its swarms' hosts with
-  no person), **Name held by another key**, or **Refused** with the
-  operator's reason; an index whose card is a file lists only by its
-  operator. **Take off** (asked first) and **Withdraw** ask for the row
-  without the package, or, when nothing else keeps it there (no other
-  package in git, no public package or public view), take the row or the
-  request off (`DELETE /publisher/listings/:index`); boxes that installed
-  it keep it. Strut's refusals are said plainly: `listing_invalid` on the
-  base (the box isn't at a public https address, so an index can't read
-  it), `listing_repo_invalid` (the index reads the repository as anyone
-  would, so it must be public), `listing_refused`. The key binds the name,
-  so the same box changes its own row later with no approval.
 - **The Software card** (the Packages page, admins; `plans/software.md`
   §4). One sentence, and **Add Software**: From a repository's follow of
   one constant ref, `SOFTWARE_REF` in `ui/src/lib/packages.ts`

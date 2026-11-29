@@ -29,8 +29,8 @@
  * commit. A Commit pushes with the admin's own GitHub token, so the first
  * one asks to connect the fake GitHub. FAKE_PULL_CONFLICT=<file,…> makes
  * every Pull stop on a conflict in those files. Once Stakwork's index is
- * followed, List on lists it at once when stadeum-ui's STRUT_PUBLIC_URL is
- * a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
+ * followed, List lists the box at once when stadeum-ui's STRUT_PUBLIC_URL
+ * is a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
  * operator at any other https name, and is refused at an http address.
  *
  * A fake GitHub App answers the connect seam (`/api/connect/github`): it

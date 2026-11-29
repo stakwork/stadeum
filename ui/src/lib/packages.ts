@@ -219,13 +219,7 @@ const LEADS: Record<string, string> = {
   listing_invalid: "The index won’t take that.",
   listing_repo_invalid: "The index can’t read that repo. It must be public.",
   listing_refused: "The index refused it.",
-  listing_reserved: "That name is kept for the index’s operator.",
-  listing_no_route: "That index lists only by hand. Ask its operator.",
-  listing_no_catalog: "The index couldn’t read this box.",
-  listing_not_listed: "It isn’t listed there.",
   listing_index_unreachable: "The index isn’t answering. Try again later.",
-  publisher_name: "That can’t be a publisher name.",
-  publisher_unsafe_key: "Strut can’t keep a publisher key safely yet.",
 };
 
 /** The code a refusal of strut's starts with (`package_repo_denied: …` → `package_repo_denied`). */

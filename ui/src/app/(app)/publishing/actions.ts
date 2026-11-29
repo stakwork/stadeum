@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { env } from "@/lib/env";
 import { explainRefusal, INDEX_ID_RE, PACKAGE_NAME_RE, parseRepositoryRef, repoRefusal } from "@/lib/packages";
-import { canList, listAsk, listingRef, listingState, prefixOf, takeOffAsk, waitWords } from "@/lib/publishing";
+import { boxName, boxRepos, listAsk } from "@/lib/publishing";
 import { requireAdmin } from "@/lib/session";
 import {
   askPublisherListing,
@@ -12,6 +12,7 @@ import {
   commitPackageRepo,
   getPackageRepo,
   getPublisher,
+  listPackageRepos,
   listPublisherListings,
   openPackageRepo,
   packageRepoDiff,
@@ -28,9 +29,9 @@ import {
  * The Publishing page's writes, each an admin's, each through strut's API
  * with the deployment key on the server: a package opened here as a git
  * repo (strut `specs/API.md` §16, "Working on a repository"), changed here,
- * committed back, pulled and closed; and each one listed on an index the
- * box follows, under the box's publisher name (`/publisher/listings`,
- * strut `plans/index-listing.md`). A refusal comes back in plain words with
+ * committed back, pulled and closed; and the box listed, with those
+ * packages, on an index it follows (`/publisher/listings`, strut
+ * `plans/index-listing.md`). A refusal comes back in plain words with
  * strut's own after them.
  */
 
@@ -166,63 +167,43 @@ function listingFailure(err: unknown): Failed {
   return { error: explainRefusal(err.detail, err.status, address ? { listing_invalid: ADDRESS_LEAD } : undefined) };
 }
 
-export type ListOutcome = { status: "listed" | "pending"; words?: string; error?: never } | (Failed & { status?: never });
-
-function checked(pkg: unknown, index: unknown): Failed | undefined {
-  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
-  if (typeof index !== "string" || !INDEX_ID_RE.test(index)) return { error: "That isn’t an index you follow." };
-  return undefined;
-}
+export type ListOutcome = { status: "listed" | "pending"; error?: never } | (Failed & { status?: never });
 
 /**
- * List on an index: `POST /publisher/listings` as this admin, the box's
- * row on that index with this package's repo added (`repos`), the rest of
- * the row as it stands. The person types nothing: the address is the
- * box's (`STRUT_PUBLIC_URL`), the repo the branch the box follows, and the
- * name the package's first segment, set as the box's publisher name on
- * its first listing (`PUT /publisher`). A package under another name is
- * refused before strut is asked. Listed at once, or waiting for the
- * index's operator, with the reason in words.
+ * List the box on an index, or Update its row: `POST /publisher/listings`
+ * as this admin, with every package the box keeps in git under its name
+ * (`repos`, the whole list). The admin types nothing: the address is the
+ * box's (`STRUT_PUBLIC_URL`), each repo the branch the box follows, the
+ * name the box's publisher name, set on the first listing (`PUT
+ * /publisher`) to the first segment most of its packages share, and the
+ * description the row's own, else the organisation's name. Listed at once,
+ * or waiting for the index's operator.
  */
-export async function listPackage(pkg: string, index: string): Promise<ListOutcome> {
+export async function listBox(index: string): Promise<ListOutcome> {
   const me = await requireAdmin();
-  const bad = checked(pkg, index);
-  if (bad) return bad;
+  if (typeof index !== "string" || !INDEX_ID_RE.test(index)) return { error: "That isn’t an index you follow." };
   try {
-    const [repo, publisher, lines] = await Promise.all([getPackageRepo(pkg), getPublisher(), listPublisherListings()]);
-    if (!repo) return { error: "It isn’t open for editing here any more." };
-    if (!canList(pkg, publisher?.name)) return { error: `This box lists only packages named ${publisher?.name}/….` };
+    const [repos, publisher, lines] = await Promise.all([listPackageRepos(), getPublisher(), listPublisherListings()]);
+    const name = boxName(publisher?.name, repos);
+    const wanted = boxRepos(name, repos);
+    if (!name || !Object.keys(wanted).length) return { error: "Add a package first." };
     const line = lines.find((l) => l.index === index);
     if (!line) return { error: "You don’t follow that index any more." };
-    if (!publisher?.name) await setPublisherName(prefixOf(pkg), me.actor);
-    const r = await askPublisherListing(listAsk(line, pkg, listingRef(repo), env.strutPublicUrl()), me.actor);
+    if (!publisher?.name) await setPublisherName(name, me.actor);
+    const r = await askPublisherListing(listAsk(line, wanted, env.strutPublicUrl(), env.orgName()), me.actor);
     revalidatePath("/publishing");
-    const words = waitWords(r.reason);
-    return r.status === "listed" ? { status: "listed" } : { status: "pending", ...(words ? { words } : {}) };
+    return { status: r.status };
   } catch (err) {
     return listingFailure(err);
   }
 }
 
-/**
- * Take off, or Withdraw a request that waits: the row asked for again
- * without this package, or, when nothing else keeps the row there, the
- * row (or the request) taken off the index (`DELETE
- * /publisher/listings/:index`). Boxes that installed it keep it.
- */
-export async function unlistPackage(pkg: string, index: string): Promise<{ error?: string }> {
+/** Take off, or Withdraw a request that waits: `DELETE /publisher/listings/:index`. Boxes that installed a package keep it. */
+export async function unlistBox(index: string): Promise<{ error?: string }> {
   const me = await requireAdmin();
-  const bad = checked(pkg, index);
-  if (bad) return bad;
+  if (typeof index !== "string" || !INDEX_ID_RE.test(index)) return { error: "That isn’t an index you follow." };
   try {
-    const [publisher, lines] = await Promise.all([getPublisher(), listPublisherListings()]);
-    const line = lines.find((l) => l.index === index);
-    if (!line) return { error: "You don’t follow that index any more." };
-    const state = listingState(line, pkg).state;
-    if (state !== "listed" && state !== "waiting") return { error: "It isn’t listed there." };
-    const ask = takeOffAsk(line, pkg, env.strutPublicUrl(), publisher?.publicChannels.length ?? 0);
-    if ("remove" in ask) await withdrawPublisherListing(index, me.actor);
-    else await askPublisherListing(ask, me.actor);
+    await withdrawPublisherListing(index, me.actor);
   } catch (err) {
     return listingFailure(err);
   }

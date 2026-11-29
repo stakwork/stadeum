@@ -15,10 +15,10 @@ const warn = (what: string) => (err: unknown) => {
 };
 
 /**
- * What the box publishes, for an admin: the packages it works on as git
- * repos (changed here, committed back, pulled, closed), each listed on
- * the indexes the box follows under the box's publisher name, shown once
- * set. What the box takes from others is on Packages. Strut keeps all of it.
+ * What the box publishes, for an admin: its listing on each index it
+ * follows, under its publisher name, then its sections: the packages it
+ * works on as git repos (changed here, committed back, pulled, closed).
+ * What the box takes from others is on Packages. Strut keeps all of it.
  */
 export default async function PublishingPage() {
   await requireAdmin();
@@ -30,13 +30,7 @@ export default async function PublishingPage() {
 
   return (
     <>
-      <PageHeader title="Publishing">
-        {publisher?.name && (
-          <p className="text-[14px] text-ink-2">
-            Publisher name <code className="ml-1 font-mono text-ink">{publisher.name}</code>
-          </p>
-        )}
-      </PageHeader>
+      <PageHeader title="Publishing" />
       {repos === null ? (
         <p className="rounded-xl border border-dashed border-dash px-5 py-8 text-[14px] text-ink-2">Strut isn’t answering.</p>
       ) : (

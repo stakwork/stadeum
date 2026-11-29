@@ -15,7 +15,7 @@ const who = vi.hoisted(() => ({ email: null as string | null }));
 vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.email } } : null) }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
-const { closeRepo, commitRepo, editRepository, listPackage, pullRepo, repoChanges, unlistPackage } = await import("./actions");
+const { closeRepo, commitRepo, editRepository, listBox, pullRepo, repoChanges, unlistBox } = await import("./actions");
 const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
 const { default: PublishingPage } = await import("./page");
 const { default: PackagesPage } = await import("../packages/page");
@@ -89,7 +89,7 @@ describe("a package edited here", () => {
     expect(repoWhere(repo)).toBe("github.com/stakwork/strut-canvas");
 
     const html = await page();
-    expect(html).toContain('id="your-packages"');
+    expect(html).toContain('id="packages"');
     expect(html).toContain("Commit…");
     expect(html).toMatch(/github\.com\/stakwork\/strut-canvas @ main · at <span[^>]*>c3c3c3c<\/span>/);
     expect(html).toContain("No changes");
@@ -263,10 +263,11 @@ describe("a package edited here", () => {
   });
 });
 
-describe("listed on an index", () => {
+describe("the box listed on an index", () => {
   const INDEX = "index-stakwork-ai";
   /** This box at a swarm's address: Stakwork's index lists it with no person. */
   const SWARM = "https://strut-acme.sphinx.chat";
+  const CODE = "stadeum/code";
   const desk = () => fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk!;
   const asks = () => fake.state.listingAsks;
   async function followStakwork() {
@@ -274,116 +275,121 @@ describe("listed on an index", () => {
     if (r.error !== undefined) throw new Error(r.error);
   }
   beforeEach(async () => {
-    process.env.STRUT_PUBLIC_URL = SWARM;
+    Object.assign(process.env, { STRUT_PUBLIC_URL: SWARM, STADEUM_ORG_NAME: "Acme" });
     await followStakwork();
   });
 
-  it("lists a package on an index the box follows: the box's address, the branch it follows and its name, nothing typed", async () => {
+  it("lists the whole box, every package under its name together, with nothing typed, and packages rows have no List of their own", async () => {
+    // Nothing to list yet: no line.
+    expect(await page()).not.toContain(" on index.stakwork.ai");
     await edit();
+    await edit(`${STRUT_CODE_REPO}@main`);
     let html = await page();
-    expect(html).toContain("List on index.stakwork.ai");
-    expect(html).not.toContain("Publisher name");
+    expect(html).toMatch(/<code[^>]*>stadeum<\/code> <span[^>]*>on index\.stakwork\.ai<\/span>/);
+    expect(html.match(/>List</g)).toHaveLength(1);
+    expect(html).toContain('id="packages"');
     expect(fake.state.publisher).toBeNull();
 
-    expect(await listPackage(CANVAS, INDEX)).toEqual({ status: "listed" });
-    // The name is the package's first segment, set as this admin; the ask names the repo and the box's address.
+    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    // The name is the packages' first segment, set as this admin; one ask names them all, the box's address and its organisation.
     expect(fake.state.publisher).toMatchObject({ name: "stadeum", public: expect.any(String) });
-    expect(asks()).toEqual([{ actor: adminActor, body: { index: INDEX, base: SWARM, repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } } }]);
-    expect(desk().rows.stadeum).toEqual({ key: fake.state.publisher!.public, urls: [`${SWARM}/packages/catalog?public=1`], repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
+    const repos = { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main`, [CODE]: `git+${STRUT_CODE_REPO}@main` };
+    expect(asks()).toEqual([{ actor: adminActor, body: { index: INDEX, base: SWARM, description: "Acme", repos } }]);
+    expect(desk().rows.stadeum).toEqual({ key: fake.state.publisher!.public, urls: [`${SWARM}/packages/catalog?public=1`], description: "Acme", repos });
 
     html = await page();
-    expect(html).toMatch(/Publisher name <code[^>]*>stadeum<\/code>/);
     expect(html).toContain("Listed");
     expect(html).toContain("Take off");
-    expect(html).not.toContain("List on index.stakwork.ai");
+    expect(html).not.toContain("Update");
+    expect(html).not.toContain(">List<");
 
-    // A second package joins the same row; the first stays.
-    await edit(`${STRUT_CODE_REPO}@main`);
-    expect(await page()).toContain("List on index.stakwork.ai");
-    expect(await listPackage("stadeum/code", INDEX)).toEqual({ status: "listed" });
-    expect(desk().rows.stadeum!.repos).toEqual({ [CANVAS]: `git+${STRUT_CANVAS_REPO}@main`, "stadeum/code": `git+${STRUT_CODE_REPO}@main` });
+    // A package closed here: the row is behind until Update sends the box as it is now.
+    await closeRepo(CODE);
+    expect(await page()).toContain("Update");
+    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    expect(desk().rows.stadeum!.repos).toEqual({ [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` });
+    expect(await page()).not.toContain("Update");
 
-    // Take off: the row asked for again without it; the last one takes the row off.
-    expect(await unlistPackage(CANVAS, INDEX)).toEqual({});
-    expect(asks().at(-1)!.body).toEqual({ index: INDEX, base: SWARM, repos: { "stadeum/code": `git+${STRUT_CODE_REPO}@main` } });
-    expect(desk().rows.stadeum!.repos).toEqual({ "stadeum/code": `git+${STRUT_CODE_REPO}@main` });
-    expect(await unlistPackage("stadeum/code", INDEX)).toEqual({});
+    // Take off: the box's row goes.
+    expect(await unlistBox(INDEX)).toEqual({});
     expect(asks().at(-1)!.body).toEqual({ remove: INDEX });
     expect(desk().rows.stadeum).toBeUndefined();
     expect((await listPublisherListings())[0]).toMatchObject({ listed: false, asked: { status: "removed" } });
-    expect(await unlistPackage(CANVAS, INDEX)).toEqual({ error: "It isn’t listed there." });
+    expect(await page()).toContain(">List<");
   });
 
-  it("waits for the index's operator on an address it doesn't list by itself, says why, withdraws, and shows the operator's answer", async () => {
+  it("keeps the row's own words, and lists only packages under the box's name", async () => {
+    await edit();
+    connected(); // acme/tools is private: opened with the admin's own account
+    await edit(`git+${ACME_TOOLS_REPO}#package`);
+    fake.state.publisher = { key: "k".repeat(52), name: "stadeum", publicChannels: [] };
+    desk().rows.stadeum = { key: "p".repeat(52), urls: [`${SWARM}/packages/catalog?public=1`], description: "Canvases", url: "https://canvas.example.com" };
+    fake.state.publisher.public = "p".repeat(52);
+    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    expect(asks().at(-1)!.body).toEqual({ index: INDEX, base: SWARM, description: "Canvases", url: "https://canvas.example.com", repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
+  });
+
+  it("waits for the index's operator on an address it doesn't list by itself, withdraws, and shows the operator's answer", async () => {
     process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
     await edit();
-    expect(await listPackage(CANVAS, INDEX)).toEqual({ status: "pending", words: "The index’s operator approves new servers." });
+    expect(await listBox(INDEX)).toEqual({ status: "pending" });
     expect(desk().pending).toMatchObject([{ prefix: "stadeum", reason: "host" }]);
     let html = await page();
     expect(html).toContain("Waiting for approval");
-    expect(html).toContain("The index’s operator approves new servers.");
     expect(html).toContain("Withdraw");
 
-    // Withdraw: the request alone goes.
-    expect(await unlistPackage(CANVAS, INDEX)).toEqual({});
+    // Withdraw: the request goes.
+    expect(await unlistBox(INDEX)).toEqual({});
     expect(desk().pending).toEqual([]);
-    expect(await page()).toContain("List on index.stakwork.ai");
+    expect(await page()).toContain(">List<");
 
     // Asked again and approved: listed, read off the index's card.
-    await listPackage(CANVAS, INDEX);
+    await listBox(INDEX);
     approveListing(desk(), "stadeum");
     html = await page();
     expect(html).toContain("Listed");
     expect(html).not.toContain("Waiting for approval");
-    await unlistPackage(CANVAS, INDEX);
+    await unlistBox(INDEX);
 
-    // Asked again and refused: the next ask says so, and the row shows it.
-    await listPackage(CANVAS, INDEX);
+    // Asked again and refused: the next ask says so, and the line shows it.
+    await listBox(INDEX);
     refuseListing(desk(), "stadeum", "Not a package we list");
-    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^The index refused it\. Strut says: Not a package we list/);
+    expect((await listBox(INDEX)).error).toMatch(/^The index refused it\. Strut says: Not a package we list/);
     html = await page();
     expect(html).toContain("Refused");
     expect(html).toContain("Not a package we list");
   });
 
-  it("says plainly when the box isn't at a public https address, and when the index can't read the repo", async () => {
+  it("says plainly when the box isn't at a public https address, and when the index can't read a repo", async () => {
     await edit();
     // No STRUT_PUBLIC_URL: the box's strut is reached at its address on the network alone.
     delete process.env.STRUT_PUBLIC_URL;
-    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^This box isn’t at a public https address, so an index can’t read it\. Strut says: base "http:\/\/127\.0\.0\.1:\d+\/strut" is not https/);
+    expect((await listBox(INDEX)).error).toMatch(/^This box isn’t at a public https address, so an index can’t read it\. Strut says: base "http:\/\/127\.0\.0\.1:\d+\/strut" is not https/);
     expect(desk().rows).toEqual({});
 
     process.env.STRUT_PUBLIC_URL = SWARM;
     fake.state.repos.get(STRUT_CANVAS_REPO)!.private = true;
-    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^The index can’t read that repo\. It must be public\. Strut says: /);
+    expect((await listBox(INDEX)).error).toMatch(/^The index can’t read that repo\. It must be public\. Strut says: /);
     expect(desk().rows).toEqual({});
     expect(await page()).toContain("The index can’t read that repo.");
   });
 
-  it("lists only packages under the box's name, and shows a name another key holds", async () => {
+  it("shows a name another key holds, says where to follow an index, and asks nothing of one whose card is a file", async () => {
+    expect(await listBox(INDEX)).toEqual({ error: "Add a package first." });
     await edit();
-    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
-    expect(await page()).toContain("Only acme/ packages can be listed from this box.");
-    expect(await listPackage(CANVAS, INDEX)).toEqual({ error: "This box lists only packages named acme/…." });
-    expect(asks()).toEqual([]);
-
-    fake.state.publisher = { key: "k".repeat(52), name: "stadeum", public: "p".repeat(52), publicChannels: [] };
     desk().rows.stadeum = { key: "o".repeat(52), urls: ["https://other.example.com/packages/catalog?public=1"] };
-    const html = await page();
-    expect(html).toContain("Name held by another key");
-    expect(html).not.toContain("List on index.stakwork.ai");
-  });
-
-  it("asks nothing of an index whose card is a file, and says where to follow one when the box follows none", async () => {
-    await edit();
-    delete fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk;
+    fake.state.publisher = { key: "k".repeat(52), name: "stadeum", public: "p".repeat(52), publicChannels: [] };
     let html = await page();
-    expect(html).toContain("Only its operator lists packages there.");
-    expect(html).not.toContain("List on index.stakwork.ai");
+    expect(html).toContain("Name held by another key");
+    expect(html).not.toContain(">List<");
+
+    delete fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk;
+    expect(await page()).not.toContain(" on index.stakwork.ai");
 
     fake.state.followed = [];
     html = await page();
-    expect(html).toMatch(/To list these, follow an index on <a [^>]*href="\/packages#indexes"/);
+    expect(html).toMatch(/To list your packages, follow an index on <a [^>]*href="\/packages#indexes"/);
+    expect(asks()).toEqual([]);
   });
 
   it("refuses a member every read and write, sending them home, and strut sees nothing", async () => {
@@ -396,8 +402,8 @@ describe("listed on an index", () => {
     await expect(commitRepo(CANVAS, "x", true)).rejects.toEqual(home);
     await expect(pullRepo(CANVAS)).rejects.toEqual(home);
     await expect(closeRepo(CANVAS)).rejects.toEqual(home);
-    await expect(listPackage(CANVAS, INDEX)).rejects.toEqual(home);
-    await expect(unlistPackage(CANVAS, INDEX)).rejects.toEqual(home);
+    await expect(listBox(INDEX)).rejects.toEqual(home);
+    await expect(unlistBox(INDEX)).rejects.toEqual(home);
     await expect(PublishingPage()).rejects.toEqual(home);
     expect(packageCalls()).toEqual([]);
     expect(fake.state.publisher).toBeNull();

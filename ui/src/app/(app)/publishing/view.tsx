@@ -9,20 +9,20 @@ import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { parseRepositoryRef, repoConnectFor, repoEdits, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
-import { canList, listingState, type ListingState } from "@/lib/publishing";
+import { boxName, boxRepos, listingState } from "@/lib/publishing";
 import type { ListingLine, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
 import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
-import { closeRepo, commitRepo, editRepository, listPackage, pullRepo, repoChanges, unlistPackage } from "./actions";
+import { closeRepo, commitRepo, editRepository, listBox, pullRepo, repoChanges, unlistBox } from "./actions";
 
 /** Where the connect seam brings a person back. */
 const BACK = "/publishing";
 
 /**
- * The page: "Your packages", the repositories the box works on (strut
- * `specs/API.md` §16, "Working on a repository"), one more added by its
- * repository above them. Each is changed here by anyone, from any door
- * (the builder, Jamie, an app's own pages), committed back by an admin,
- * and listed on each index the box follows.
+ * The page: the box's listing, one line per index it follows, then its
+ * sections, Packages alone for now: the repositories the box works on
+ * (strut `specs/API.md` §16, "Working on a repository"), one more added by
+ * its repository above them. Each is changed here by anyone, from any door
+ * (the builder, Jamie, an app's own pages), and committed back by an admin.
  */
 export function PublishingView(props: {
   repos: PackageRepo[];
@@ -33,7 +33,7 @@ export function PublishingView(props: {
   /** The accounts a person can connect here, for a repository strut couldn't read or push to. */
   connect: ConnectOffer[];
 }) {
-  const { listings, connect } = props;
+  const { connect } = props;
   // Added here and not yet in the page's reading of strut; closed here, and gone from it.
   const [addedNow, setAddedNow] = useState<PackageRepo[]>([]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -51,25 +51,25 @@ export function PublishingView(props: {
   };
 
   return (
-    <section aria-labelledby="your-packages" className="flex flex-col gap-3">
-      <SectionLabel id="your-packages">Your packages</SectionLabel>
-      <AddPackage connect={connect} onAdded={onAdded} />
-      {notice && (
-        <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
-          {notice}
-        </p>
-      )}
-      {repos.length === 0 ? (
-        <p className={empty}>No packages yet.</p>
-      ) : (
-        <>
+    <>
+      {props.listings && <Listing name={boxName(props.name, repos)} wanted={boxRepos(boxName(props.name, repos), repos)} lines={props.listings} />}
+
+      <section aria-labelledby="packages" className="flex flex-col gap-3">
+        <SectionLabel id="packages">Packages</SectionLabel>
+        <AddPackage connect={connect} onAdded={onAdded} />
+        {notice && (
+          <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
+            {notice}
+          </p>
+        )}
+        {repos.length === 0 ? (
+          <p className={empty}>No packages yet.</p>
+        ) : (
           <ul className={`${card} divide-y divide-rule-soft`}>
             {repos.map((r) => (
               <PackageRow
                 key={r.package}
                 repo={r}
-                name={props.name}
-                listings={listings}
                 connect={connect}
                 onClosed={() => {
                   setClosed((now) => new Set(now).add(r.package));
@@ -78,20 +78,110 @@ export function PublishingView(props: {
               />
             ))}
           </ul>
-          {listings === null ? (
-            <p className="text-[13.5px] text-ink-3">The indexes can’t be read now.</p>
-          ) : listings.length === 0 ? (
-            <p className="text-[13.5px] text-ink-3">
-              To list these, follow an index on{" "}
-              <Link href="/packages#indexes" className="text-ink underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
-                Packages
-              </Link>
-              .
-            </p>
-          ) : null}
-        </>
+        )}
+      </section>
+    </>
+  );
+}
+
+// ── the box's listing ───────────────────────────────────────────────────
+
+/**
+ * One line per index the box follows (an index strut, which takes
+ * requests): the box's name there and how it stands, with List, Update
+ * (the box's packages changed since), Take off or Withdraw. A line shows
+ * once there is something to list, or something listed.
+ */
+function Listing({ name, wanted, lines }: { name: string | undefined; wanted: Record<string, string>; lines: ListingLine[] }) {
+  const some = Object.keys(wanted).length > 0;
+  const shown = lines.filter((l) => l.requests && (some || l.listed || l.asked?.status === "pending"));
+  if (!lines.length) {
+    return some ? (
+      <p className="text-[14px] text-ink-2">
+        To list your packages, follow an index on{" "}
+        <Link href="/packages#indexes" className="text-ink underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
+          Packages
+        </Link>
+        .
+      </p>
+    ) : null;
+  }
+  if (!shown.length || !name) return null;
+  return (
+    <ul aria-label="Listed on" className={`${card} divide-y divide-rule-soft`}>
+      {shown.map((l) => (
+        <ListingRow key={l.index} name={name} line={l} wanted={wanted} />
+      ))}
+    </ul>
+  );
+}
+
+function ListingRow({ name, line, wanted }: { name: string; line: ListingLine; wanted: Record<string, string> }) {
+  const s = listingState(line, wanted);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const run = (act: () => Promise<{ error?: string }>) =>
+    start(async () => {
+      setError(undefined);
+      const r = await act();
+      if (r.error !== undefined) setError(r.error);
+    });
+  const list = () => run(() => listBox(line.index));
+  const off = () => run(() => unlistBox(line.index));
+  const dot =
+    s.state === "listed"
+      ? ({ tone: "ok", label: "Listed" } as const)
+      : s.state === "waiting"
+        ? ({ tone: "pending", label: "Waiting for approval" } as const)
+        : s.state === "held"
+          ? ({ tone: "attention", label: "Name held by another key" } as const)
+          : s.state === "refused"
+            ? ({ tone: "attention", label: "Refused" } as const)
+            : null;
+
+  return (
+    <li className="flex flex-col gap-1.5 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[14px]">
+          <span className="text-ink">
+            <code className="font-mono">{name}</code> <span className="text-ink-2">on {line.label ?? line.index}</span>
+          </span>
+          {dot && (
+            <span className="text-[13px]">
+              <Dot tone={dot.tone} label={dot.label} />
+            </span>
+          )}
+        </span>
+        <span className="flex items-center gap-2">
+          {(s.state === "listed" || s.state === "waiting") && s.stale && (
+            <button type="button" disabled={pending} onClick={list} className={small}>
+              Update
+            </button>
+          )}
+          {s.state === "listed" && (
+            <button type="button" disabled={pending} onClick={off} className={small}>
+              Take off
+            </button>
+          )}
+          {s.state === "waiting" && (
+            <button type="button" disabled={pending} onClick={off} className={small}>
+              Withdraw
+            </button>
+          )}
+          {(s.state === "none" || s.state === "refused" || s.state === "failed") && (
+            <button type="button" disabled={pending} onClick={list} className={`${buttonClass.primary} h-8 px-3 text-[13px]`}>
+              {pending ? "Listing…" : "List"}
+            </button>
+          )}
+        </span>
+      </div>
+      {(s.state === "refused" || s.state === "failed") && s.words && <p className={`text-[13px] break-words ${s.state === "failed" ? "text-warn" : "text-ink-3"}`}>{s.words}</p>}
+      {error && (
+        <p role="alert" className="text-[13.5px] break-words text-warn">
+          {error}
+        </p>
       )}
-    </section>
+    </li>
   );
 }
 
@@ -131,7 +221,7 @@ function AddPackage({ connect, onAdded }: { connect: ConnectOffer[]; onAdded: (r
       className={`${card} flex flex-col gap-3 p-5`}
     >
       <label htmlFor="repository" className="text-[14px] text-ink-2">
-        Add one by its git repo. Add @branch or #folder if needed.
+        A git repo’s address. Add @branch or #folder if needed.
       </label>
       <input
         id="repository"
@@ -157,9 +247,7 @@ function AddPackage({ connect, onAdded }: { connect: ConnectOffer[]; onAdded: (r
             <span className="text-ink-2">
               Added <code className="font-mono break-all">{added.pkg}</code>.
             </span>
-          ) : (
-            <span className="text-ink-3">Change it here, then commit back to the branch.</span>
-          )}
+          ) : null}
         </p>
         <button type="submit" disabled={pending || !ref.trim()} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
           {pending ? "Adding…" : "Add"}
@@ -190,10 +278,9 @@ function Mark({ mark }: { mark: keyof typeof MARKS }) {
 
 /**
  * One package: the repo and branch, the commit installed, what changed
- * here since, how it stands on each index the box follows, and Commit…,
- * Pull and Close.
+ * here since, and Commit…, Pull and Close.
  */
-function PackageRow(props: { repo: PackageRepo; name: string | undefined; listings: ListingLine[] | null; connect: ConnectOffer[]; onClosed: () => void }) {
+function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClosed: () => void }) {
   const { repo: r, connect } = props;
   const [committing, setCommitting] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -275,8 +362,6 @@ function PackageRow(props: { repo: PackageRepo; name: string | undefined; listin
       )}
       {offer && <ConnectLine offer={offer} then="try again" back={BACK} />}
 
-      {props.listings && props.listings.length > 0 && <Listings pkg={r.package} name={props.name} lines={props.listings} />}
-
       {asking && <p className="text-[13.5px] text-ink-2">Close it? It stays installed. A commit made here and not pushed is lost.</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {asking ? (
@@ -304,98 +389,6 @@ function PackageRow(props: { repo: PackageRepo; name: string | undefined; listin
       </div>
 
       {committing && <CommitDialog repo={r} connect={connect} onClose={() => setCommitting(false)} />}
-    </li>
-  );
-}
-
-// ── listed on each index ────────────────────────────────────────────────
-
-/** How a package stands on each index the box follows; none for a package under another name than the box's. */
-function Listings({ pkg, name, lines }: { pkg: string; name: string | undefined; lines: ListingLine[] }) {
-  if (!canList(pkg, name)) return name ? <p className="text-[13px] text-ink-3">Only {name}/ packages can be listed from this box.</p> : null;
-  return (
-    <ul aria-label="Indexes" className="flex flex-col gap-2 border-t border-rule-soft pt-3">
-      {lines.map((l) => (
-        <ListingRow key={l.index} pkg={pkg} line={l} />
-      ))}
-    </ul>
-  );
-}
-
-const STATE_DOTS: Partial<Record<ListingState["state"], { tone: "ok" | "attention" | "pending"; label: string }>> = {
-  listed: { tone: "ok", label: "Listed" },
-  waiting: { tone: "pending", label: "Waiting for approval" },
-  held: { tone: "attention", label: "Name held by another key" },
-  refused: { tone: "attention", label: "Refused" },
-};
-
-function ListingRow({ pkg, line }: { pkg: string; line: ListingLine }) {
-  const label = line.label ?? line.index;
-  const s = listingState(line, pkg);
-  const dot = STATE_DOTS[s.state];
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string>();
-  const [pending, start] = useTransition();
-
-  const list = () =>
-    start(async () => {
-      setError(undefined);
-      const r = await listPackage(pkg, line.index);
-      if (r.error !== undefined) setError(r.error);
-    });
-  const takeOff = () =>
-    start(async () => {
-      setError(undefined);
-      const r = await unlistPackage(pkg, line.index);
-      if (r.error) setError(r.error);
-      setAsking(false);
-    });
-  const words = s.state === "waiting" || s.state === "refused" || s.state === "failed" ? s.words : undefined;
-
-  return (
-    <li className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
-          <span className="text-ink">{label}</span>
-          {dot && <Dot tone={dot.tone} label={dot.label} />}
-        </span>
-        <span className="flex items-center gap-2">
-          {s.state === "listed" && !asking && (
-            <button type="button" disabled={pending} onClick={() => setAsking(true)} className={small}>
-              Take off
-            </button>
-          )}
-          {s.state === "listed" && asking && (
-            <>
-              <button type="button" disabled={pending} onClick={() => setAsking(false)} className={buttonClass.quiet}>
-                Cancel
-              </button>
-              <button type="button" disabled={pending} onClick={takeOff} className={small}>
-                {pending ? "Taking off…" : "Take off"}
-              </button>
-            </>
-          )}
-          {s.state === "waiting" && (
-            <button type="button" disabled={pending} onClick={takeOff} className={small}>
-              {pending ? "Withdrawing…" : "Withdraw"}
-            </button>
-          )}
-          {(s.state === "none" || s.state === "refused" || s.state === "failed") && (
-            <button type="button" disabled={pending} onClick={list} className={small}>
-              {pending ? "Asking…" : `List on ${label}`}
-            </button>
-          )}
-        </span>
-      </div>
-      {s.state === "by-hand" && <p className="text-[13px] text-ink-3">Only its operator lists packages there.</p>}
-      {words && <p className={`text-[13px] break-words ${s.state === "failed" ? "text-warn" : "text-ink-3"}`}>{words}</p>}
-      {line.cardError && <p className="text-[13px] break-words text-ink-3">Can’t be read now.</p>}
-      {asking && <p className="text-[13px] text-ink-2">Take it off {label}? New boxes stop finding it. Boxes that have it keep it.</p>}
-      {error && (
-        <p role="alert" className="text-[13.5px] break-words text-warn">
-          {error}
-        </p>
-      )}
     </li>
   );
 }
