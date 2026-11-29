@@ -26,6 +26,7 @@ export const SETTINGS: { you: SettingsItem[]; organisation: SettingsItem[] } = {
       pages: [
         { href: "/apps", label: "Apps" },
         { href: "/packages", label: "Packages" },
+        { href: "/publishing", label: "Publishing" },
       ],
     },
     { label: "Branding", pages: [{ href: "/branding", label: "Branding" }] },

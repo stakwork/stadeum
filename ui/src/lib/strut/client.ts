@@ -50,10 +50,9 @@ async function strutFetch(method: Method, path: string, body?: unknown, timeoutM
   });
 }
 
-const errorText = async (res: Response) => (await res.text().catch(() => "")).slice(0, 300);
-
 async function fail(method: Method, path: string, res: Response): Promise<never> {
-  const text = await errorText(res);
+  // The whole body is read for strut's `{ error }`: a listing's refusal carries its `record` beside it, past the cut the message takes.
+  const text = (await res.text().catch(() => "")).slice(0, 64 * 1024);
   let detail: string | undefined;
   try {
     const { error } = JSON.parse(text) as { error?: unknown };
@@ -61,7 +60,7 @@ async function fail(method: Method, path: string, res: Response): Promise<never>
   } catch {
     // Not JSON: no message of strut's to show.
   }
-  throw new StrutHttpError(res.status, `${method} ${path} returned ${res.status}: ${text}`, detail);
+  throw new StrutHttpError(res.status, `${method} ${path} returned ${res.status}: ${text.slice(0, 300)}`, detail);
 }
 
 // ── health ──────────────────────────────────────────────────────────────
@@ -803,6 +802,8 @@ export interface PackageRepo {
   branch: string;
   /** The folder holding its `strut.yaml`; absent: the root. */
   path?: string;
+  /** `git+<url>@<branch>[#<path>]`, as strut records it; absent from a strut that doesn't say. */
+  ref?: string;
   /** The commit last installed. */
   commit: string;
   openedAt?: string;
@@ -857,6 +858,7 @@ function readRepo(r: Record<string, unknown>): PackageRepo {
     url: String(r.url ?? ""),
     branch: String(r.branch ?? ""),
     ...(str(r.path) ? { path: r.path as string } : {}),
+    ...(str(r.ref) ? { ref: r.ref as string } : {}),
     commit: String(r.commit ?? ""),
     ...(str(r.openedAt) ? { openedAt: r.openedAt as string } : {}),
     workdir: String(r.workdir ?? ""),
@@ -968,6 +970,174 @@ export async function closePackageRepo(pkg: string, actor: string): Promise<bool
   if (res.status === 404) return false;
   if (!res.ok) await fail("DELETE", path, res);
   return true;
+}
+
+// ── the publisher and its listings (strut specs/API.md §16, plans/index-listing.md) ──
+
+/** Strut waits a minute for an index's answer to a listing request. */
+const LISTING_TIMEOUT_MS = 90_000;
+
+/** `GET /publisher` (strut `src/packages/publisher.ts`): the box as a publisher. */
+export interface PublisherInfo {
+  /** The fleet key: what a subscribing strut follows. */
+  key: string;
+  /** The first segment of every package it lists, once set. */
+  name?: string;
+  /** The public key, once a channel was made public or an index was asked. */
+  public?: string;
+  /** The channels in its public catalog. */
+  publicChannels: string[];
+}
+
+/** A row on an index's card (strut `src/packages/card.ts`, `IndexRow`): `repos` the packages kept in git, name → `git+https://…` ref. */
+export interface ListingRow {
+  key: string;
+  urls: string[];
+  description?: string;
+  url?: string;
+  repos?: Record<string, string>;
+}
+
+/** The last answer an index gave this box (`ListingRecord`). */
+export interface ListingAsked {
+  status: "listed" | "pending" | "removed" | "refused" | "error";
+  /** Why it waits (`host`, `takeover`, …), or why it was refused or failed. */
+  reason?: string;
+  base?: string;
+  description?: string;
+  url?: string;
+  live?: boolean;
+  repos?: Record<string, string>;
+  at: string;
+}
+
+/** One index the box follows, as `GET /publisher/listings` draws it (`ListingLine`). */
+export interface ListingLine {
+  index: string;
+  label?: string;
+  /** Where requests go; absent when the card is a file no index serves. */
+  requests?: string;
+  /** The publisher's name with its public key on the index's card, read now. */
+  listed: boolean;
+  row?: ListingRow;
+  /** Another key holds the name there. */
+  heldBy?: string;
+  /** The card's live row under the name: the store shows the box's public view. */
+  live?: { url: string; description?: string };
+  cardError?: string;
+  asked?: ListingAsked;
+}
+
+const stringMap = (v: unknown): Record<string, string> | undefined => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+};
+
+function readPublisher(d: Record<string, unknown>): PublisherInfo {
+  return {
+    key: String(d.key ?? ""),
+    ...(str(d.name) ? { name: d.name as string } : {}),
+    ...(str(d.public) ? { public: d.public as string } : {}),
+    publicChannels: strings(d.publicChannels),
+  };
+}
+
+/** `GET /publisher`; `null` before strut has a publisher key. */
+export async function getPublisher(): Promise<PublisherInfo | null> {
+  const res = await strutFetch("GET", "/publisher");
+  if (res.status === 404) return null;
+  if (!res.ok) await fail("GET", "/publisher", res);
+  return readPublisher((await res.json()) as Record<string, unknown>);
+}
+
+/** `PUT /publisher { name }`: the publisher's name, `[a-z][a-z0-9-]*`. Strut mints the key first when there is none. */
+export async function setPublisherName(name: string, actor: string): Promise<PublisherInfo> {
+  const res = await strutFetch("PUT", "/publisher", { name }, STRUT_HTTP_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("PUT", "/publisher", res);
+  return readPublisher((await res.json()) as Record<string, unknown>);
+}
+
+/** `GET /publisher/listings`: one line per index the box follows, each card read now. */
+export async function listPublisherListings(): Promise<ListingLine[]> {
+  const res = await strutFetch("GET", "/publisher/listings", undefined, PACKAGE_READ_TIMEOUT_MS);
+  if (!res.ok) await fail("GET", "/publisher/listings", res);
+  const { listings } = (await res.json()) as { listings?: unknown };
+  if (!Array.isArray(listings)) throw new Error("GET /publisher/listings returned no listings list");
+  return records(listings)
+    .filter((l) => typeof l.index === "string")
+    .map((l) => {
+      const row = l.row as Record<string, unknown> | undefined;
+      const live = l.live as Record<string, unknown> | undefined;
+      const asked = l.asked as Record<string, unknown> | undefined;
+      const repos = stringMap(row?.repos);
+      const askedRepos = stringMap(asked?.repos);
+      const STATUSES = ["listed", "pending", "removed", "refused", "error"];
+      return {
+        index: l.index as string,
+        ...(str(l.label) ? { label: l.label as string } : {}),
+        ...(str(l.requests) ? { requests: l.requests as string } : {}),
+        listed: l.listed === true,
+        ...(row && typeof row === "object" && typeof row.key === "string"
+          ? {
+              row: {
+                key: row.key,
+                urls: strings(row.urls),
+                ...(str(row.description) ? { description: row.description as string } : {}),
+                ...(str(row.url) ? { url: row.url as string } : {}),
+                ...(repos ? { repos } : {}),
+              },
+            }
+          : {}),
+        ...(str(l.heldBy) ? { heldBy: l.heldBy as string } : {}),
+        ...(live && typeof live === "object" && typeof live.url === "string" ? { live: { url: live.url, ...(str(live.description) ? { description: live.description as string } : {}) } } : {}),
+        ...(str(l.cardError) ? { cardError: l.cardError as string } : {}),
+        ...(asked && typeof asked === "object" && STATUSES.includes(asked.status as string)
+          ? {
+              asked: {
+                status: asked.status as ListingAsked["status"],
+                ...(str(asked.reason) ? { reason: asked.reason as string } : {}),
+                ...(str(asked.base) ? { base: asked.base as string } : {}),
+                ...(str(asked.description) ? { description: asked.description as string } : {}),
+                ...(str(asked.url) ? { url: asked.url as string } : {}),
+                ...(typeof asked.live === "boolean" ? { live: asked.live } : {}),
+                ...(askedRepos ? { repos: askedRepos } : {}),
+                at: String(asked.at ?? ""),
+              },
+            }
+          : {}),
+      };
+    });
+}
+
+/** What a listing request asks: the box's address, the row's words, and the packages it keeps in git (the whole list; `{}` drops it). */
+export interface ListingAsk {
+  index: string;
+  base: string;
+  description?: string;
+  url?: string;
+  live?: boolean;
+  repos?: Record<string, string>;
+}
+
+/**
+ * `POST /publisher/listings` as `actor`: ask a followed index to list the
+ * box's name, or change its row. `listed` at once, or `pending` with the
+ * reason it waits for the index's operator. Strut mints the public key
+ * and an empty public catalog on the first ask; the index's refusals come
+ * back as strut passes them on.
+ */
+export async function askPublisherListing(body: ListingAsk, actor: string): Promise<{ status: "listed" | "pending"; reason?: string }> {
+  const res = await strutFetch("POST", "/publisher/listings", body, LISTING_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("POST", "/publisher/listings", res);
+  const d = (await res.json()) as { status?: unknown; reason?: unknown };
+  return { status: d.status === "listed" ? "listed" : "pending", ...(str(d.reason) ? { reason: d.reason as string } : {}) };
+}
+
+/** `DELETE /publisher/listings/:index` as `actor`: the box's row taken off that index, or its waiting request withdrawn. */
+export async function withdrawPublisherListing(index: string, actor: string): Promise<void> {
+  const path = `/publisher/listings/${encodeURIComponent(index)}`;
+  const res = await strutFetch("DELETE", path, undefined, LISTING_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("DELETE", path, res);
 }
 
 // ── apps (strut specs/API.md §14) ───────────────────────────────────────

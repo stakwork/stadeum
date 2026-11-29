@@ -6,6 +6,8 @@
  * them (`IndexHit`, `detail` from `src/packages/detail.ts`).
  */
 
+import type { FakeIndexDesk } from "./strut-listings";
+
 const Z32_KEY = /^[ybndrfg8ejkmcpqxot1uwisza345h769]{52}$/;
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -57,10 +59,12 @@ export const requiredSecrets = (r: FakeRelease): string[] => (r.requires ? (r.re
 /** What its steps may read, as `GET /packages` says it (strut's `readableSecrets`): required and optional together. */
 export const readableSecrets = (r: FakeRelease): string[] => [...new Set([...requiredSecrets(r), ...(r.requires?.optional ?? [])])];
 
-/** An index strut can reach: where its card is served, and what it lists. */
+/** An index strut can reach: where its card is served, what it lists, and, on an index strut that takes listing requests, its desk. */
 export interface FakeIndex {
   urls: string[];
   releases: FakeRelease[];
+  /** Absent: the card is a file, and only its operator lists anyone. */
+  desk?: FakeIndexDesk;
 }
 
 /** Stakwork's index as the fake knows it. The real one has no key yet: this one is made up. */
@@ -118,8 +122,20 @@ export const DOCS_DIGEST: FakeRelease = {
 };
 
 /** The indexes the fake strut can reach, by key. */
+/** The hosts Stakwork's index lists with no person: its swarms. */
+export const STAKWORK_AUTO_HOSTS = ["*.sphinx.chat"];
+
 export const fakeIndexes = (): Map<string, FakeIndex> =>
-  new Map([[STAKWORK_INDEX_KEY, { urls: [STAKWORK_INDEX_URL], releases: [structuredClone(LEGAL_DESK), structuredClone(DOCS_DIGEST)] }]]);
+  new Map([
+    [
+      STAKWORK_INDEX_KEY,
+      {
+        urls: [STAKWORK_INDEX_URL],
+        releases: [structuredClone(LEGAL_DESK), structuredClone(DOCS_DIGEST)],
+        desk: { rows: {}, pending: [], refused: {}, autoHosts: [...STAKWORK_AUTO_HOSTS] },
+      },
+    ],
+  ]);
 
 /** Strut's search matcher: every word of `q` in the name, the description or the publisher. */
 export const matches = (r: FakeRelease, q: string) => {

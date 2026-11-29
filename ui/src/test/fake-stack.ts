@@ -20,7 +20,9 @@
  *               subscriptions that follow a branch or a bundle's parts,
  *               over the repositories in `state.repos`, each read with the
  *               token for its host; a package opened as a repo, edited,
- *               committed and pushed, pulled and closed), /voice/calls (strut
+ *               committed and pushed, pulled and closed), /publisher and
+ *               its listings on the indexes it follows (each index's desk
+ *               decides as strut's does), /voice/calls (strut
  *               specs/API.md): a call's answer carries a real LiveKit token
  *               for `livekit` (default `livekit-server --dev`), but no agent
  *               joins the room, unless the call is forwarded to a voice
@@ -58,6 +60,7 @@ import {
   type FakeRelease,
   type FakeRepo,
 } from "./strut-packages";
+import { baseProblem, decideListing, normalizeBase, PUBLISHER_NAME, reposProblem, type FakeIndexAnswer } from "./strut-listings";
 import { checkDelegationShape } from "./strut-shape";
 
 /** Strut's answer to a `tokenSecret` in a request (`src/packages/git-source.ts`, gone 2026-11-20). */
@@ -400,6 +403,12 @@ export interface FakeState {
   pullConflict: string[] | null;
   /** Each push a Commit made: the package, the branch, the message, who, and the pull request's number. */
   pushes: Array<{ package: string; branch: string; message: string; actor?: string; pr?: number }>;
+  /** `GET /publisher`: the box as a publisher; null before strut has a key (404). */
+  publisher: FakePublisher | null;
+  /** The last answer each index gave a listing request, by the followed index's id (`listings.json`). */
+  listingRecords: Record<string, FakeListingRecord>;
+  /** Each `POST /publisher/listings` and `DELETE` as it came: who, and the body (the index for a DELETE). */
+  listingAsks: Array<{ actor?: string; body: unknown }>;
   /** `GET /packages/subscriptions`: each git branch strut follows, whose it is, and its last read; a bundle's parts on it. */
   subscriptions: FakeSubscription[];
   /** Each `PUT /packages/subscriptions/:id` as it came: the actor beside the key, and the body. */
@@ -500,6 +509,29 @@ export interface FakeSubscription {
   parts?: FakeSubscription[];
 }
 
+/** The box as a publisher (strut `PublisherInfo`). */
+export interface FakePublisher {
+  key: string;
+  name?: string;
+  public?: string;
+  publicChannels: string[];
+}
+
+/** The last answer an index gave (strut `ListingRecord`). */
+export interface FakeListingRecord {
+  index: string;
+  indexKey: string;
+  prefix: string;
+  base?: string;
+  description?: string;
+  url?: string;
+  live?: boolean;
+  repos?: Record<string, string>;
+  status: "listed" | "pending" | "removed" | "refused" | "error";
+  reason?: string;
+  at: string;
+}
+
 /** A package opened here as a repo (strut `RepoRecord` and `RepoView`), and the fake's own reading of its working copy. */
 export interface FakeOpened {
   package: string;
@@ -579,6 +611,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     opened: [],
     pullConflict: null,
     pushes: [],
+    publisher: null,
+    listingRecords: {},
+    listingAsks: [],
     subscriptions: [],
     subscriptionPuts: [],
     refusePackage: null,
@@ -996,6 +1031,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return send(res, 200, { secrets: [...state.deploymentSecrets.keys()].sort().map((name) => ({ name, createdAt: "2026-11-05T12:00:00.000Z", updatedAt: "2026-11-05T12:00:00.000Z" })) });
     }
     if (path === "/packages" || path.startsWith("/packages/")) return packagesRoute(req, res, path, url, body);
+    if (path === "/publisher" || path.startsWith("/publisher/")) return publisherRoute(req, res, path, body);
     const setting = path.match(/^\/secrets\/([A-Za-z_][A-Za-z0-9_]*)$/);
     if (setting && m === "PUT") {
       if (typeof body?.value !== "string" || !body.value) return send(res, 400, { error: "value (non-empty string) is required" });
@@ -1511,6 +1547,123 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         state.appRecords.delete(app.name);
       }
       return send(res, 200, { ok: true, package: pkg, removed, kept });
+    }
+    send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * The box as a publisher (strut `src/packages/publisher.ts`) and its
+   * listings (`publisher-listings.ts`): its name, set once and minting the
+   * key; one line per followed index, "listed" read off that index's card;
+   * a request sent to the index's desk (`strut-listings.ts`), its answer
+   * kept, strut's refusals before it word for word where they matter.
+   */
+  function publisherRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
+    const m = req.method;
+    const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
+    const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
+    const info = (p: FakePublisher) => ({ key: p.key, ...(p.name ? { name: p.name } : {}), host: "self", createdAt: "2026-11-20T12:00:00.000Z", ...(p.public ? { public: p.public } : {}), publicChannels: p.publicChannels });
+    const ensure = () => (state.publisher ??= { key: z32(), publicChannels: [] });
+    const deskOf = (id: string) => {
+      const sub = state.followed.find((s) => s.id === id);
+      return { sub, ix: sub ? cardOf(sub) : undefined };
+    };
+    /** An index reads a repository as anyone would: no token, the package its name says. */
+    const readAsAnyone = (name: string, ref: string) => {
+      const got = readRepo(ref, { token: () => undefined, branch: true });
+      if ("error" in got) return got.error.replace(/^[a-z_]+: /, "");
+      return got.release.package === name ? undefined : `${ref} holds ${got.release.package}, not ${name}`;
+    };
+    /** Send a request to the index, and keep its answer as strut does. */
+    const askIndex = (id: string, fields: Omit<FakeListingRecord, "index" | "indexKey" | "prefix" | "status" | "at" | "reason">, remove: boolean) => {
+      const { sub, ix } = deskOf(id);
+      const pub = state.publisher!;
+      let answer: FakeIndexAnswer;
+      if (!ix) answer = { status: 502, body: { error: `listing_index_unreachable: ${sub!.urls[0]}: fetch failed` } };
+      else
+        answer = decideListing(ix.desk!, { prefix: pub.name!, key: pub.public!, ...(fields.base ? { base: fields.base } : {}), ...(fields.description !== undefined ? { description: fields.description } : {}), ...(fields.url !== undefined ? { url: fields.url } : {}), ...(fields.repos ? { repos: fields.repos } : {}), ...(remove ? { remove: true as const } : {}) }, {
+          used: pub.publicChannels.length > 0 || fields.live === true,
+          readRepo: readAsAnyone,
+        });
+      const error = typeof answer.body.error === "string" ? answer.body.error : undefined;
+      const said = answer.body.status;
+      const record: FakeListingRecord = {
+        index: id,
+        indexKey: sub!.key,
+        prefix: pub.name!,
+        ...fields,
+        status: error ? (/^listing_refused:/.test(error) ? "refused" : "error") : said === "listed" || said === "pending" || said === "removed" ? said : "error",
+        ...(error ? { reason: error } : typeof answer.body.reason === "string" ? { reason: answer.body.reason } : {}),
+        at: new Date().toISOString(),
+      };
+      state.listingRecords[id] = record;
+      if (answer.status < 300) return send(res, answer.status, { ...answer.body, record });
+      return send(res, answer.status < 500 ? answer.status : 502, { error: error ?? `the index answered ${answer.status}`, record });
+    };
+    const refuse = (err: string) => {
+      const code = /^([a-z_]+):/.exec(err)?.[1] ?? "";
+      return send(res, ({ publisher_no_name: 409, listing_nothing_public: 409, listing_invalid: 400, listing_no_route: 409, package_index_unknown: 404 } as Record<string, number>)[code] ?? 500, { error: err });
+    };
+
+    if (path === "/publisher" && m === "GET") return state.publisher ? send(res, 200, info(state.publisher)) : send(res, 404, { error: "this strut server has no publisher key yet: POST /publisher, or publish a package" });
+    if (path === "/publisher" && m === "PUT") {
+      if (typeof body?.name !== "string" || !PUBLISHER_NAME.test(body.name)) {
+        return send(res, 400, { error: "name is the publisher's prefix segment, lowercase [a-z][a-z0-9-]* (`stakwork` in `stakwork/tools`)" });
+      }
+      ensure().name = body.name;
+      return send(res, 200, info(state.publisher!));
+    }
+    if (path === "/publisher/listings" && m === "GET") {
+      const pub = state.publisher;
+      return send(res, 200, {
+        listings: state.followed.map((sub) => {
+          const ix = cardOf(sub);
+          const asked = state.listingRecords[sub.id];
+          const row = pub?.name && ix?.desk ? ix.desk.rows[pub.name] : undefined;
+          return {
+            index: sub.id,
+            ...(sub.label !== undefined ? { label: sub.label } : {}),
+            indexKey: sub.key,
+            ...(ix?.desk ? { requests: sub.urls[0]!.replace(/\/index\/catalog$/, "/index/requests") } : {}),
+            listed: !!row && !!pub?.public && row.key === pub.public,
+            ...(row ? { row } : {}),
+            ...(row && row.key !== pub?.public ? { heldBy: row.key } : {}),
+            ...(ix ? {} : { cardError: `package_index_unreachable: no card for ${sub.key.slice(0, 8)}… at ${sub.urls.join(", ")}` }),
+            ...(asked ? { asked } : {}),
+          };
+        }),
+      });
+    }
+    if (path === "/publisher/listings" && m === "POST") {
+      state.listingAsks.push({ ...(actor ? { actor } : {}), body });
+      if (typeof body?.index !== "string") return send(res, 400, { error: "index is the id of an index this strut server follows (GET /packages/indexes)" });
+      if (typeof body.base !== "string") return send(res, 400, { error: "base is where this server is reached: an origin and at most one path segment (https://<swarm>:3355/lab)" });
+      const { sub, ix } = deskOf(body.index);
+      if (!sub) return refuse(`package_index_unknown: this strut server follows no index "${body.index}"`);
+      const name = state.publisher?.name;
+      if (!name) return refuse("publisher_no_name: set the publisher's name first — it is the name an index lists");
+      const badRepos = body.repos === undefined ? undefined : reposProblem(name, body.repos, { local: true });
+      if (badRepos) return refuse(`listing_invalid: ${badRepos}`);
+      const inGit = !!body.repos && Object.keys(body.repos).length > 0;
+      if (body.live !== true && !inGit && !state.publisher!.publicChannels.length) {
+        return refuse(`listing_nothing_public: this strut server has made no package under ${name}/ public — make one public, name the packages it keeps in git (repos), or ask for its public view (live: true)`);
+      }
+      const badBase = baseProblem(body.base, { allowHttp: true });
+      if (badBase) return refuse(`listing_invalid: ${badBase}`);
+      if (ix && !ix.desk) return refuse(`listing_no_route: the index "${sub.id}" serves its card as a file, not from an index strut server — ask its operator to list this server`);
+      state.publisher!.public ??= z32();
+      return askIndex(sub.id, { base: normalizeBase(body.base), ...(body.description ? { description: body.description } : {}), ...(body.url ? { url: body.url } : {}), ...(body.live !== undefined ? { live: body.live } : {}), ...(body.repos !== undefined ? { repos: body.repos } : {}) }, false);
+    }
+    const one = path.match(/^\/publisher\/listings\/([^/]+)$/);
+    if (one && m === "DELETE") {
+      const id = decodeURIComponent(one[1]!);
+      state.listingAsks.push({ ...(actor ? { actor } : {}), body: { remove: id } });
+      const { sub, ix } = deskOf(id);
+      if (!sub) return refuse(`package_index_unknown: this strut server follows no index "${id}"`);
+      if (!state.publisher?.name) return refuse("publisher_no_name: set the publisher's name first — it is the name an index lists");
+      if (!state.publisher.public) return send(res, 409, { error: "publisher_not_public: nothing of this server's is public yet" });
+      if (ix && !ix.desk) return refuse(`listing_no_route: the index "${id}" serves its card as a file, not from an index strut server — ask its operator to list this server`);
+      return askIndex(id, {}, true);
     }
     send(res, 404, { error: "not found" });
   }

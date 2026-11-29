@@ -207,7 +207,7 @@ const LEADS: Record<string, string> = {
   package_ref_not_found: "That branch or tag doesn’t exist.",
   subscription_invalid: "Strut won’t follow that.",
   subscription_unknown: "That isn’t followed any more.",
-  package_repo_owned: "It’s open for editing here. Close it under Editing first.",
+  package_repo_owned: "It’s open for editing here. Close it on the Publishing page first.",
   package_repo_open: "It’s already open for editing here.",
   package_repo_not_open: "It isn’t open for editing here any more.",
   package_repo_branch: "That isn’t a branch. Name a branch to edit.",
@@ -216,6 +216,10 @@ const LEADS: Record<string, string> = {
   package_repo_message: "Say what changed first.",
   push_rejected: "The branch has new commits. Pull, then commit again.",
   no_push_permission: "Your account can’t push to that repo.",
+  listing_invalid: "The index won’t take that.",
+  listing_repo_invalid: "The index can’t read that repo. It must be public.",
+  listing_refused: "The index refused it.",
+  listing_index_unreachable: "The index isn’t answering. Try again later.",
 };
 
 /** The code a refusal of strut's starts with (`package_repo_denied: …` → `package_repo_denied`). */
@@ -469,8 +473,8 @@ export function connectFor(code: string | undefined, words: string, providers: r
   return providers.find((p) => p.secrets.some(named));
 }
 
-/** The seam's link for a person to connect their own account, back to this page. */
-export const connectHref = (p: Pick<ConnectOffer, "id">) => `/api/connect/${encodeURIComponent(p.id)}?${new URLSearchParams({ return: "/packages" })}`;
+/** The seam's link for a person to connect their own account, back to the page they were on. */
+export const connectHref = (p: Pick<ConnectOffer, "id">, back = "/packages") => `/api/connect/${encodeURIComponent(p.id)}?${new URLSearchParams({ return: back })}`;
 
 /** A subscription's id, as strut takes it (`peerIdProblem`). */
 export const SUBSCRIPTION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
