@@ -17,12 +17,13 @@ const warn = (what: string) => (err: unknown) => {
 };
 
 /**
- * Strut's packages on this box, for an admin: the installs going on (any
+ * What the box takes from others, for an admin: the installs going on (any
  * door's: this page, a proposal someone accepted, the boot list, the
- * distro), what is installed and the keys it still needs, the Software
- * card, a package from a repository, what the box follows (a bundle
- * with its parts) and the packages edited here as git repos, a search over
- * the indexes the box follows (once the admin types), and those indexes. The store's Install link lands here
+ * distro), what is installed and the keys it still needs (a package edited
+ * here marked, with a link to Publishing, which holds those), the Software
+ * card, a package from a repository, what the box follows (a bundle with
+ * its parts), a search over the indexes the box follows (once the admin
+ * types), and those indexes. The store's Install link lands here
  * (`?install=<publisher/name>&index=<key>&index_url=<url>`): it opens the
  * package's confirmation, after following its index when the box does not
  * yet, and nothing installs until the admin says so. Strut keeps all of it.

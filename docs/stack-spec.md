@@ -754,7 +754,7 @@ checked".
   repo[@<branch>][#<folder>]` (`git+` may be left off), checked as strut
   checks it before anything is sent (`parseRepositoryRef`: http(s), no
   name or password in it, an owner and a name, a branch and a folder
-  that can be one). Then one of three. **Follow**, the default, follows
+  that can be one). Then one of two. **Follow**, the default, follows
   the branch: `PUT /packages/subscriptions/:id { ref }` with the admin as
   `x-strut-actor`, never a person in the body. That admin is then the
   subscription's person (strut `specs/API.md` §16, "Whose a subscription
@@ -774,8 +774,8 @@ checked".
   every second until the read is done. **Install once** is one
   install, `POST /packages/install { ref, wait: false }` as the admin,
   followed as any install is (a tag or a commit after @ is fine there; a
-  commit is refused for following, as strut refuses it). **Edit here**
-  opens it to change on the box and commit back (Editing, below). Followed lists
+  commit is refused for following, as strut refuses it). Opening one to
+  change on the box and commit back is Publishing's (below). Followed lists
   every subscription strut has: where it comes from, whose it is, when it
   was last checked, the commit and the packages it is at, the keys a
   package waits for (each settable there; setting one reads it again at
@@ -804,35 +804,69 @@ checked".
   it, or the secret its words name; none for a host no secret serves)
   (`connectOffers`, `ui/src/lib/connect.ts`): the Packages page names no
   forge.
-- **Editing** (the Packages page, admins; strut `specs/API.md` §16,
-  "Working on a repository"). A package opened as a git repo: changed on
-  the box by anyone, from any door (the builder, Jamie, an app's own
-  pages), and committed back by an admin. **Edit here** is `POST
-  /packages/repos { url, ref?, path? }` as the admin, a branch only (a
-  commit is refused before anything is sent; strut refuses a tag):
-  strut fetches it with the admin's own token for its host, installs it
-  through the repo's door, and answers once installed. Editing, shown
-  while one is open (`GET /packages/repos`), has a row each: the repo and
-  branch, the commit installed, and what was added, edited or deleted
-  there since (`added`, `forked`, `deleted`). **Commit…** asks first: the
-  files strut would push (`GET …/diff`, the patch behind a toggle), a
-  message, and **Push straight to <branch>**, on by default, which sends
-  the branch strut has on file (the browser never names one); off, strut
-  pushes a new branch and opens a pull request into it on GitHub, whose
-  link the result shows. A branch that moved is refused (`push_rejected`:
-  Pull, then commit again), never forced. **Pull** (`POST …/pull`)
-  commits what changed here first, then merges and installs; a conflict
-  installs nothing and the row names its files and strut's copy
-  (`workdir`) to resolve them in, and Commit… waits until a Pull finishes
-  the merge. **Close** (`DELETE /packages/repos/:publisher/:name`) asks
-  first: the package stays installed (uninstalled as any is), and a
-  commit made there and never pushed is lost. While one is open, Installed
-  says "Edited here, from" it, with no Uninstall: strut refuses any other
-  door's write to it (`package_repo_owned`). When strut can't read the
-  repository or push to it with the admin's account (`package_repo_denied`,
-  or strut's `package_repo_unreachable` with git asking for credentials;
-  `no_push_permission`), **Connect** offers the seam's provider whose
-  token serves the repository's host (its `hosts`, `ui/src/lib/connect.ts`).
+- **Publishing** (admins; `ui/src/app/(app)/publishing/`, strut
+  `specs/API.md` §16, "Working on a repository", and strut
+  `plans/index-listing.md`). What the box publishes, on its own page beside
+  Apps and Packages; Packages keeps what the box takes from others. Its
+  head shows the box's publisher name once set (`GET /publisher`). **Your
+  packages** lists the packages opened as git repos (`GET /packages/repos`):
+  changed on the box by anyone, from any door (the builder, Jamie, an app's
+  own pages), and committed back by an admin. **Add**, above them, takes
+  one by its repository: `POST /packages/repos { url, ref?, path? }` as the
+  admin, a branch only (a commit is refused before anything is sent; strut
+  refuses a tag): strut fetches it with the admin's own token for its
+  host, installs it through the repo's door, and answers once installed.
+  Each row: the repo and branch, the commit installed, and what was added,
+  edited or deleted there since (`added`, `forked`, `deleted`).
+  **Commit…** asks first: the files strut would push (`GET …/diff`, the
+  patch behind a toggle), a message, and **Push straight to <branch>**, on
+  by default, which sends the branch strut has on file (the browser never
+  names one); off, strut pushes a new branch and opens a pull request into
+  it on GitHub, whose link the result shows. A branch that moved is
+  refused (`push_rejected`: Pull, then commit again), never forced.
+  **Pull** (`POST …/pull`) commits what changed here first, then merges
+  and installs; a conflict installs nothing and the row names its files
+  and strut's copy (`workdir`) to resolve them in, and Commit… waits until
+  a Pull finishes the merge. **Close** (`DELETE
+  /packages/repos/:publisher/:name`) asks first: the package stays
+  installed (uninstalled as any is), and a commit made there and never
+  pushed is lost. While one is open, Packages' Installed says "Edited
+  here, from" it, the mark a link to Publishing, with no Uninstall: strut
+  refuses any other door's write to it (`package_repo_owned`). When strut
+  can't read the repository or push to it with the admin's account
+  (`package_repo_denied`, or strut's `package_repo_unreachable` with git
+  asking for credentials; `no_push_permission`), **Connect** offers the
+  seam's provider whose token serves the repository's host (its `hosts`,
+  `ui/src/lib/connect.ts`), and brings the admin back to Publishing.
+  Each row also has a line per index the box follows (`GET
+  /publisher/listings`, each card read now). An index lists the box under
+  one name, the publisher's, in one row whose `repos` name the packages
+  the box keeps in git (`ui/src/lib/publishing.ts`). **List on <index>**
+  is `POST /publisher/listings { index, base, repos }` as the admin: the
+  row as it stands, its words kept, with this package's ref added (`git+`
+  its url, `@` the branch the box follows, `#` its folder). The admin types
+  nothing: `base` is `STRUT_PUBLIC_URL`, and the name is the package's
+  first segment, set with `PUT /publisher { name }` on the first listing
+  when the box has none. A package under another name than the box's has
+  no List button. The first ask mints the public key and an empty public
+  catalog, which the index fetches at `<base>/packages/catalog?public=1`
+  to prove the key. No description goes with it: strut reports none for
+  an installed package, and the index reads each package's page from its
+  repository. The line then reads **Listed** (the name with the box's
+  public key on the index's signed card, the row naming this package),
+  **Waiting for approval** with the reason in words (`host`: the index's
+  operator approves new servers; Stakwork's lists its swarms' hosts with
+  no person), **Name held by another key**, or **Refused** with the
+  operator's reason; an index whose card is a file lists only by its
+  operator. **Take off** (asked first) and **Withdraw** ask for the row
+  without the package, or, when nothing else keeps it there (no other
+  package in git, no public package or public view), take the row or the
+  request off (`DELETE /publisher/listings/:index`); boxes that installed
+  it keep it. Strut's refusals are said plainly: `listing_invalid` on the
+  base (the box isn't at a public https address, so an index can't read
+  it), `listing_repo_invalid` (the index reads the repository as anyone
+  would, so it must be public), `listing_refused`. The key binds the name,
+  so the same box changes its own row later with no approval.
 - **The Software card** (the Packages page, admins; `plans/software.md`
   §4). One sentence, and **Add Software**: From a repository's follow of
   one constant ref, `SOFTWARE_REF` in `ui/src/lib/packages.ts`

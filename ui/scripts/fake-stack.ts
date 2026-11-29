@@ -24,11 +24,14 @@
  * (made up: the real one does not exist yet): three parts on `stable`,
  * one of which waits for PODS_URL and PODS_TOKEN.
  *
- * Editing: stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
+ * Publishing: stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
  * here, with a new app, an edited workflow and a deleted step since its
  * commit. A Commit pushes with the admin's own GitHub token, so the first
  * one asks to connect the fake GitHub. FAKE_PULL_CONFLICT=<file,…> makes
- * every Pull stop on a conflict in those files.
+ * every Pull stop on a conflict in those files. Once Stakwork's index is
+ * followed, List on lists it at once when stadeum-ui's STRUT_PUBLIC_URL is
+ * a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
+ * operator at any other https name, and is refused at an http address.
  *
  * A fake GitHub App answers the connect seam (`/api/connect/github`): it
  * prints the CONNECT_GITHUB_* lines for ui/.env. Its one callback URL is
@@ -84,7 +87,7 @@ console.log(
   `the store's Install link: /packages?install=openlaw/legal-desk&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`,
 );
 console.log(`from a repository: git+${STRUT_CODE_REPO}@main (public), git+${ACME_TOOLS_REPO}#package (private); Software: git+${STRUT_SOFTWARE_REPO}@stable (a bundle)`);
-console.log(`editing: stadeum/canvas from ${STRUT_CANVAS_REPO}@main, changed here`);
+console.log(`publishing: stadeum/canvas from ${STRUT_CANVAS_REPO}@main, changed here; Stakwork's index key ${STAKWORK_INDEX_KEY} at ${STAKWORK_INDEX_URL}`);
 console.log(`calls: ${STRUT_VOICE_URL ? `handed to ${STRUT_VOICE_URL}` : `tokens for ${livekit.url}`}${FAKE_VOICE ? `, FAKE_VOICE=${FAKE_VOICE}` : ""}`);
 const app = fake.state.github.app;
 console.log(

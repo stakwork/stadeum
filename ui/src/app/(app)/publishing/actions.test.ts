@@ -1,0 +1,405 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { admit } from "@/lib/access";
+import { connectOffers } from "@/lib/connect";
+import { db } from "@/lib/db";
+import { repoConnectFor, repoEdits, repoWhere } from "@/lib/packages";
+import { listApps, listPackageRepos, listPackages, listPublisherListings } from "@/lib/strut/client";
+import { startFakeStack, type FakeStack } from "@/test/fake-stack";
+import { approveListing, refuseListing } from "@/test/strut-listings";
+import { ACME_TOOLS_REPO, fakeIndexes, fakeRepos, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO } from "@/test/strut-packages";
+
+// Who is signed in: the real role check runs (lib/session.ts) on the person this email names.
+const who = vi.hoisted(() => ({ email: null as string | null }));
+vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.email } } : null) }));
+vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+
+const { closeRepo, commitRepo, editRepository, listPackage, pullRepo, repoChanges, unlistPackage } = await import("./actions");
+const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
+const { default: PublishingPage } = await import("./page");
+const { default: PackagesPage } = await import("../packages/page");
+
+/** The pages as the admin signed in gets them, rendered. */
+const page = async () => renderToStaticMarkup(await PublishingPage());
+const packagesPage = async () => renderToStaticMarkup(await PackagesPage({ searchParams: Promise.resolve({}) }));
+
+let fake: FakeStack;
+const saved = { ...process.env };
+let adminActor = "";
+
+beforeAll(async () => {
+  fake = await startFakeStack({ token: "publishing-test-token" });
+});
+afterAll(async () => {
+  await fake.close();
+  await db.$disconnect();
+});
+beforeEach(async () => {
+  Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl, STADEUM_ALLOWED_DOMAINS: "acme.test" });
+  await db.mothershipUser.deleteMany();
+  await db.invite.deleteMany();
+  await db.user.deleteMany();
+  adminActor = (await admit("ada@acme.test")).user!.actor; // the first person: an admin
+  await admit("ben@acme.test"); // a member
+  who.email = "ada@acme.test";
+  Object.assign(fake.state, { indexes: fakeIndexes(), followed: [], installed: [], refusePackage: null, installMs: 0, installs: [], installWaits: false, requests: [] });
+  Object.assign(fake.state, { repos: fakeRepos(), subscriptions: [], subscriptionPuts: [], opened: [], pullConflict: null, pushes: [] });
+  Object.assign(fake.state, { publisher: null, listingRecords: {}, listingAsks: [] });
+  fake.state.deploymentSecrets.clear();
+  fake.state.secrets.clear();
+  fake.state.apps = fake.state.apps.filter((a) => a.name.startsWith("strut/"));
+});
+afterEach(() => {
+  process.env = { ...saved };
+});
+
+const packageCalls = () => fake.state.requests.filter((r) => r.includes("/strut/packages") || r.includes("/strut/publisher"));
+
+const CANVAS = "stadeum/canvas";
+const opened = () => fake.state.opened.find((o) => o.package === CANVAS)!;
+const main = () => fake.state.repos.get(STRUT_CANVAS_REPO)!.refs.main!;
+/** The admin's own GitHub account, connected: what strut pushes with. */
+const connected = () => fake.state.secrets.set(`${adminActor}/GITHUB_TOKEN`, "gho_ada");
+async function edit(ref = STRUT_CANVAS_REPO) {
+  const r = await editRepository(ref);
+  if (r.error !== undefined) throw new Error(r.error);
+  return r.repo;
+}
+
+describe("a package edited here", () => {
+  /** What the builder and Jamie change in the package, as strut reads it off the versions. */
+  const change = () =>
+    Object.assign(opened(), {
+      added: [{ kind: "app", name: `${CANVAS}/sticky` }],
+      forked: [{ kind: "workflow", name: `${CANVAS}/brainstorm` }],
+      deleted: [{ kind: "step", name: `${CANVAS}/layout` }],
+    });
+
+  it("opens a branch as this admin: strut installs its package, Publishing lists it, and Packages marks it with a link here", async () => {
+    expect(await page()).toContain("No packages yet.");
+    const repo = await edit();
+    expect(repo).toMatchObject({ package: CANVAS, url: STRUT_CANVAS_REPO, branch: "main", ref: `git+${STRUT_CANVAS_REPO}@main`, commit: "c3".repeat(20), added: [], forked: [], deleted: [], workdir: expect.stringContaining(CANVAS) });
+    expect(packageCalls()).toContain("POST /strut/packages/repos");
+    expect(opened()).toMatchObject({ by: adminActor, ref: `git+${STRUT_CANVAS_REPO}@main` });
+    expect(fake.state.installed.map((p) => [p.release.package, p.door, p.actor])).toEqual([[CANVAS, "repo", adminActor]]);
+    expect((await listPackages())[0]).toMatchObject({ package: CANVAS, door: "repo", source: { ref: `git+${STRUT_CANVAS_REPO}@main` } });
+    expect((await listApps()).map((a) => a.name)).toContain(`${CANVAS}/canvas`);
+    expect(await listPackageRepos()).toEqual([repo]);
+    expect(repoWhere(repo)).toBe("github.com/stakwork/strut-canvas");
+
+    const html = await page();
+    expect(html).toContain('id="your-packages"');
+    expect(html).toContain("Commit…");
+    expect(html).toMatch(/github\.com\/stakwork\/strut-canvas @ main · at <span[^>]*>c3c3c3c<\/span>/);
+    expect(html).toContain("No changes");
+
+    // Packages keeps what the box takes from others: the mark links here, and there is no Edit here, no Commit.
+    const pkgs = await packagesPage();
+    expect(pkgs).toMatch(/<a [^>]*href="\/publishing"[^>]*>Edited here<\/a>, from github\.com\/stakwork\/strut-canvas @ main/);
+    expect(pkgs).not.toContain('value="edit"');
+    expect(pkgs).not.toContain("Commit…");
+    expect(pkgs).toContain('value="follow"');
+    expect(pkgs).toContain('value="once"');
+
+    // While it's open, nothing else writes it: not an uninstall, not an install of the same name.
+    expect((await uninstall(CANVAS)).error).toMatch(/^It’s open for editing here\. Close it on the Publishing page first\./);
+    const again = await installFromRepository(STRUT_CANVAS_REPO);
+    if (again.status === undefined) throw new Error(again.error);
+    expect(await installProgress(again.id)).toMatchObject({ status: "failed", error: expect.stringMatching(/^It’s open for editing here/) });
+  });
+
+  it("says what is wrong before asking strut, and plainly when strut refuses: a tag, a package installed another way, one already open", async () => {
+    expect((await editRepository("")).error).toMatch(/Enter the repo’s address/);
+    expect((await editRepository(`${STRUT_CANVAS_REPO}@${"c3".repeat(20)}`)).error).toBe("A commit can’t be edited. Name a branch.");
+    expect(packageCalls()).toEqual([]);
+
+    expect((await editRepository(`${STRUT_CODE_REPO}@v0.1.0`)).error).toMatch(/^That isn’t a branch\. Name a branch to edit\./);
+
+    const once = await installFromRepository(`${STRUT_CODE_REPO}@main`);
+    if (once.status === undefined) throw new Error(once.error);
+    await installProgress(once.id);
+    const taken = await editRepository(`${STRUT_CODE_REPO}@main`);
+    expect(taken.error).toMatch(/^It’s already installed here another way\. Uninstall it, or stop following it, first\. Strut says: stadeum\/code is installed here already/);
+    expect(fake.state.opened).toEqual([]);
+
+    await edit();
+    expect((await editRepository(STRUT_CANVAS_REPO)).error).toMatch(/^It’s already open for editing here\./);
+  });
+
+  it("commits what changed here straight to the branch by default, as this admin, or to a new branch with a pull request", async () => {
+    connected();
+    await edit();
+    change();
+    const [repo] = await listPackageRepos();
+    expect(repoEdits(repo!).map((e) => [e.name, e.mark])).toEqual([
+      [`${CANVAS}/sticky`, "new"],
+      [`${CANVAS}/brainstorm`, "edited"],
+      [`${CANVAS}/layout`, "deleted"],
+    ]);
+    expect(await page()).toMatch(/sticky.*new/);
+
+    const changes = await repoChanges(CANVAS);
+    if (changes.error !== undefined) throw new Error(changes.error);
+    expect(changes.diff.files).toEqual([
+      { path: "apps/sticky/index.html", status: "added" },
+      { path: "workflows/brainstorm.json", status: "modified" },
+      { path: "steps/layout.ts", status: "deleted" },
+    ]);
+    expect(changes.diff.patch).toContain("diff --git a/apps/sticky/index.html");
+
+    expect((await commitRepo(CANVAS, "  ", true)).error).toBe("Say what changed first.");
+    expect(fake.state.pushes).toEqual([]);
+
+    // Straight to main: the branch the page read from strut, never one the browser names.
+    const straight = await commitRepo(CANVAS, " Sticky notes ", true);
+    if (straight.error !== undefined) throw new Error(straight.error);
+    expect(straight.commit).toMatchObject({ package: CANVAS, committed: true, branch: "main", pushed: true });
+    expect(straight.commit.pr).toBeUndefined();
+    expect(fake.state.pushes).toEqual([{ package: CANVAS, branch: "main", message: "Sticky notes", actor: adminActor }]);
+    expect(main().commit).toBe(straight.commit.commit);
+    expect((await listPackageRepos())[0]).toMatchObject({ commit: straight.commit.commit, added: [], forked: [], deleted: [] });
+
+    // Nothing changed since: nothing to push.
+    const none = await commitRepo(CANVAS, "Again", true);
+    expect(none.commit).toMatchObject({ committed: false });
+
+    // Off: a new branch, and a pull request into main; main stays.
+    change();
+    const pr = await commitRepo(CANVAS, "Try a darker theme", false);
+    if (pr.error !== undefined) throw new Error(pr.error);
+    expect(pr.commit.branch).toMatch(/^strut\/canvas-[0-9a-f]{7}$/);
+    expect(pr.commit.pr).toEqual({ url: `${STRUT_CANVAS_REPO}/pull/42`, number: 42 });
+    expect(main().commit).toBe(straight.commit.commit);
+  });
+
+  it("says what stops a push, offers the account to connect, and takes a pull before a branch that moved", async () => {
+    Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
+    const offers = connectOffers();
+    const repo = await edit();
+    change();
+
+    // No account of the admin's for github.com: strut can't push.
+    const refused = await commitRepo(CANVAS, "Sticky notes", true);
+    expect(refused).toMatchObject({ error: expect.stringMatching(/^Your account can’t push to that repo\./), code: "no_push_permission" });
+    expect(repoConnectFor(refused.code, refused.error!, offers, repo.url)).toEqual(offers[0]);
+
+    // Connected, but main moved on GitHub: never forced.
+    connected();
+    const theirs = "d4".repeat(20);
+    Object.assign(main(), { commit: theirs });
+    const moved = await commitRepo(CANVAS, "Sticky notes", true);
+    expect(moved).toMatchObject({ error: expect.stringMatching(/^The branch has new commits\. Pull, then commit again\./), code: "push_rejected" });
+    expect(repoConnectFor(moved.code, moved.error!, offers, repo.url)).toBeUndefined();
+
+    // Pull: what was edited here is committed first, then main is merged and installed.
+    const pulled = await pullRepo(CANVAS);
+    if (pulled.error !== undefined) throw new Error(pulled.error);
+    expect(pulled).toMatchObject({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), local: expect.stringMatching(/^[0-9a-f]{40}$/), missingSecrets: [] });
+    expect(pulled.conflict).toBeUndefined();
+    expect(fake.state.installed[0]!.commit).toBe(pulled.commit);
+
+    // Then the commit that waits goes straight on top of main.
+    const pushed = await commitRepo(CANVAS, "Sticky notes", true);
+    expect(pushed.commit).toMatchObject({ committed: true, branch: "main" });
+    expect(main().commit).toBe(pushed.commit!.commit);
+  });
+
+  it("says when a pull stops on a conflict, installs nothing, and holds Commit until a pull finishes it", async () => {
+    connected();
+    const repo = await edit();
+    change();
+    Object.assign(main(), { commit: "d4".repeat(20) });
+    fake.state.pullConflict = ["apps/canvas/index.html"];
+
+    const stopped = await pullRepo(CANVAS);
+    expect(stopped).toMatchObject({ conflict: ["apps/canvas/index.html"], local: expect.any(String) });
+    expect(fake.state.installed[0]!.commit).toBe(repo.commit);
+    expect((await listPackageRepos())[0]).toMatchObject({ conflict: ["apps/canvas/index.html"], merge: expect.any(String) });
+    const html = await page();
+    expect(html).toContain("Pull stopped on a conflict in");
+    expect(html).toContain(`/data/packages/work/${CANVAS}`);
+
+    expect((await repoChanges(CANVAS)).error).toMatch(/^A pull is waiting on a conflict\. Resolve it, then pull again\./);
+    expect((await commitRepo(CANVAS, "Sticky notes", true)).error).toMatch(/^A pull is waiting on a conflict/);
+
+    // Resolved in strut's copy: the next pull finishes the merge.
+    fake.state.pullConflict = null;
+    const done = await pullRepo(CANVAS);
+    if (done.error !== undefined) throw new Error(done.error);
+    expect(done.conflict).toBeUndefined();
+    const [after] = await listPackageRepos();
+    expect(after).toMatchObject({ commit: done.commit });
+    expect(after!.conflict).toBeUndefined();
+    expect(after!.merge).toBeUndefined();
+  });
+
+  it("reads a private repo with this admin's own account, and offers it to connect when strut can't", async () => {
+    Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
+    const offers = connectOffers();
+    const ref = `git+${ACME_TOOLS_REPO}#package`;
+
+    const denied = await editRepository(ref);
+    expect(denied).toMatchObject({ error: expect.stringMatching(/^Can’t read that repo\. It may be private, or not exist\. Strut says: could not fetch/), code: "package_repo_denied" });
+    expect(repoConnectFor(denied.code, denied.error!, offers, ACME_TOOLS_REPO)).toEqual(offers[0]);
+    // A repo that isn't answering is no account's to fix.
+    expect(repoConnectFor("package_repo_unreachable", "The repo isn’t answering.", offers, ACME_TOOLS_REPO)).toBeUndefined();
+
+    connected();
+    const r = await editRepository(ref);
+    if (r.error !== undefined) throw new Error(r.error);
+    expect(r).toMatchObject({ repo: { package: "acme/tools", path: "package", branch: "main" }, missingSecrets: ["ACME_API_KEY"] });
+    expect(repoWhere(r.repo)).toBe("github.com/acme/tools#package");
+  });
+
+  it("closes it: what it installed stays, and can be uninstalled then", async () => {
+    await edit();
+    expect(await closeRepo(CANVAS)).toEqual({});
+    expect(await listPackageRepos()).toEqual([]);
+    expect(fake.state.installed.map((p) => [p.release.package, p.door])).toEqual([[CANVAS, "repo"]]);
+    expect(await page()).toContain("No packages yet.");
+    expect((await uninstall(CANVAS)).error).toBeUndefined();
+    expect((await closeRepo("../../secrets")).error).toBe("That isn’t a package name.");
+  });
+});
+
+describe("listed on an index", () => {
+  const INDEX = "index-stakwork-ai";
+  /** This box at a swarm's address: Stakwork's index lists it with no person. */
+  const SWARM = "https://strut-acme.sphinx.chat";
+  const desk = () => fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk!;
+  const asks = () => fake.state.listingAsks;
+  async function followStakwork() {
+    const r = await followIndex(STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL);
+    if (r.error !== undefined) throw new Error(r.error);
+  }
+  beforeEach(async () => {
+    process.env.STRUT_PUBLIC_URL = SWARM;
+    await followStakwork();
+  });
+
+  it("lists a package on an index the box follows: the box's address, the branch it follows and its name, nothing typed", async () => {
+    await edit();
+    let html = await page();
+    expect(html).toContain("List on index.stakwork.ai");
+    expect(html).not.toContain("Publisher name");
+    expect(fake.state.publisher).toBeNull();
+
+    expect(await listPackage(CANVAS, INDEX)).toEqual({ status: "listed" });
+    // The name is the package's first segment, set as this admin; the ask names the repo and the box's address.
+    expect(fake.state.publisher).toMatchObject({ name: "stadeum", public: expect.any(String) });
+    expect(asks()).toEqual([{ actor: adminActor, body: { index: INDEX, base: SWARM, repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } } }]);
+    expect(desk().rows.stadeum).toEqual({ key: fake.state.publisher!.public, urls: [`${SWARM}/packages/catalog?public=1`], repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
+
+    html = await page();
+    expect(html).toMatch(/Publisher name <code[^>]*>stadeum<\/code>/);
+    expect(html).toContain("Listed");
+    expect(html).toContain("Take off");
+    expect(html).not.toContain("List on index.stakwork.ai");
+
+    // A second package joins the same row; the first stays.
+    await edit(`${STRUT_CODE_REPO}@main`);
+    expect(await page()).toContain("List on index.stakwork.ai");
+    expect(await listPackage("stadeum/code", INDEX)).toEqual({ status: "listed" });
+    expect(desk().rows.stadeum!.repos).toEqual({ [CANVAS]: `git+${STRUT_CANVAS_REPO}@main`, "stadeum/code": `git+${STRUT_CODE_REPO}@main` });
+
+    // Take off: the row asked for again without it; the last one takes the row off.
+    expect(await unlistPackage(CANVAS, INDEX)).toEqual({});
+    expect(asks().at(-1)!.body).toEqual({ index: INDEX, base: SWARM, repos: { "stadeum/code": `git+${STRUT_CODE_REPO}@main` } });
+    expect(desk().rows.stadeum!.repos).toEqual({ "stadeum/code": `git+${STRUT_CODE_REPO}@main` });
+    expect(await unlistPackage("stadeum/code", INDEX)).toEqual({});
+    expect(asks().at(-1)!.body).toEqual({ remove: INDEX });
+    expect(desk().rows.stadeum).toBeUndefined();
+    expect((await listPublisherListings())[0]).toMatchObject({ listed: false, asked: { status: "removed" } });
+    expect(await unlistPackage(CANVAS, INDEX)).toEqual({ error: "It isn’t listed there." });
+  });
+
+  it("waits for the index's operator on an address it doesn't list by itself, says why, withdraws, and shows the operator's answer", async () => {
+    process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
+    await edit();
+    expect(await listPackage(CANVAS, INDEX)).toEqual({ status: "pending", words: "The index’s operator approves new servers." });
+    expect(desk().pending).toMatchObject([{ prefix: "stadeum", reason: "host" }]);
+    let html = await page();
+    expect(html).toContain("Waiting for approval");
+    expect(html).toContain("The index’s operator approves new servers.");
+    expect(html).toContain("Withdraw");
+
+    // Withdraw: the request alone goes.
+    expect(await unlistPackage(CANVAS, INDEX)).toEqual({});
+    expect(desk().pending).toEqual([]);
+    expect(await page()).toContain("List on index.stakwork.ai");
+
+    // Asked again and approved: listed, read off the index's card.
+    await listPackage(CANVAS, INDEX);
+    approveListing(desk(), "stadeum");
+    html = await page();
+    expect(html).toContain("Listed");
+    expect(html).not.toContain("Waiting for approval");
+    await unlistPackage(CANVAS, INDEX);
+
+    // Asked again and refused: the next ask says so, and the row shows it.
+    await listPackage(CANVAS, INDEX);
+    refuseListing(desk(), "stadeum", "Not a package we list");
+    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^The index refused it\. Strut says: Not a package we list/);
+    html = await page();
+    expect(html).toContain("Refused");
+    expect(html).toContain("Not a package we list");
+  });
+
+  it("says plainly when the box isn't at a public https address, and when the index can't read the repo", async () => {
+    await edit();
+    // No STRUT_PUBLIC_URL: the box's strut is reached at its address on the network alone.
+    delete process.env.STRUT_PUBLIC_URL;
+    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^This box isn’t at a public https address, so an index can’t read it\. Strut says: base "http:\/\/127\.0\.0\.1:\d+\/strut" is not https/);
+    expect(desk().rows).toEqual({});
+
+    process.env.STRUT_PUBLIC_URL = SWARM;
+    fake.state.repos.get(STRUT_CANVAS_REPO)!.private = true;
+    expect((await listPackage(CANVAS, INDEX)).error).toMatch(/^The index can’t read that repo\. It must be public\. Strut says: /);
+    expect(desk().rows).toEqual({});
+    expect(await page()).toContain("The index can’t read that repo.");
+  });
+
+  it("lists only packages under the box's name, and shows a name another key holds", async () => {
+    await edit();
+    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
+    expect(await page()).toContain("Only acme/ packages can be listed from this box.");
+    expect(await listPackage(CANVAS, INDEX)).toEqual({ error: "This box lists only packages named acme/…." });
+    expect(asks()).toEqual([]);
+
+    fake.state.publisher = { key: "k".repeat(52), name: "stadeum", public: "p".repeat(52), publicChannels: [] };
+    desk().rows.stadeum = { key: "o".repeat(52), urls: ["https://other.example.com/packages/catalog?public=1"] };
+    const html = await page();
+    expect(html).toContain("Name held by another key");
+    expect(html).not.toContain("List on index.stakwork.ai");
+  });
+
+  it("asks nothing of an index whose card is a file, and says where to follow one when the box follows none", async () => {
+    await edit();
+    delete fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk;
+    let html = await page();
+    expect(html).toContain("Only its operator lists packages there.");
+    expect(html).not.toContain("List on index.stakwork.ai");
+
+    fake.state.followed = [];
+    html = await page();
+    expect(html).toMatch(/To list these, follow an index on <a [^>]*href="\/packages#indexes"/);
+  });
+
+  it("refuses a member every read and write, sending them home, and strut sees nothing", async () => {
+    await edit();
+    fake.state.requests = [];
+    who.email = "ben@acme.test";
+    const home = expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/;/) });
+    await expect(editRepository(STRUT_CANVAS_REPO)).rejects.toEqual(home);
+    await expect(repoChanges(CANVAS)).rejects.toEqual(home);
+    await expect(commitRepo(CANVAS, "x", true)).rejects.toEqual(home);
+    await expect(pullRepo(CANVAS)).rejects.toEqual(home);
+    await expect(closeRepo(CANVAS)).rejects.toEqual(home);
+    await expect(listPackage(CANVAS, INDEX)).rejects.toEqual(home);
+    await expect(unlistPackage(CANVAS, INDEX)).rejects.toEqual(home);
+    await expect(PublishingPage()).rejects.toEqual(home);
+    expect(packageCalls()).toEqual([]);
+    expect(fake.state.publisher).toBeNull();
+  });
+});
