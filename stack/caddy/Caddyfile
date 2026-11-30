@@ -2,6 +2,13 @@
 # SCHEME, HOST and ACME_EMAIL come from stack/stadeum.yml (stack/dev.yml:
 # plain http on *.localhost). With https, Caddy fetches and renews the
 # certificates itself.
+#
+# A box that moved to HOST from another name (OLD_HOST in .env) answers on
+# the old one's three names too: stack/stadeum.yml makes OLD_UI, OLD_STRUT
+# and OLD_MOTHERSHIP from it (", https://<old name>"), each added to its
+# site's addresses here, and empty without one. Caddy puts an environment
+# variable in before it reads the file, so an empty one leaves the site as
+# it was. docs/stack-spec.md, "A box's old name".
 {
 	email "{$ACME_EMAIL}"
 	# No HTTP/3. Over QUIC, Caddy 2.11.8 sometimes cannot deliver a
@@ -42,8 +49,18 @@
 }
 
 # stadeum-ui: sign-in, the person, calls, the members, the admin pages.
-{$SCHEME}://{$HOST} {
+{$SCHEME}://{$HOST}{$OLD_UI} {
 	import access_log
+	# The old name sends people on to HOST, path and query kept: sign-in
+	# keeps its state in a cookie on one host, so the pages are on HOST
+	# alone. 308 keeps a POST a POST. Another Stadeum's calls to this one
+	# follow no redirect (ui/src/lib/stadeums.ts), so those three are
+	# answered on the old name as they are.
+	@moved {
+		not host {$HOST}
+		not path /.well-known/stadeum /api/stadeums/token /api/stadeums/revoke
+	}
+	redir @moved {$SCHEME}://{$HOST}{uri} 308
 	# Routes for the box's network only, never through here: ops's (settings
 	# with the backup credentials, its status) and strut's (a grant's model
 	# key, /api/mothership/keys; a person's token refreshed by the connect
@@ -56,7 +73,11 @@
 
 # strut: its API and the UI stadeum-ui frames. A subdomain of HOST, so the
 # two are the same site and strut's session cookie reaches the frame.
-{$SCHEME}://strut.{$HOST} {
+# The old name's is served as it is, never redirected: Peel keeps the
+# address of an app a person opened (a worker's Tasks) and follows no
+# redirect to another host, and strut signs a visitor in on the host they
+# asked.
+{$SCHEME}://strut.{$HOST}{$OLD_STRUT} {
 	import access_log
 	reverse_proxy strut:3000 {
 		# Run tails and the chat are SSE: pass every chunk on at once.
@@ -78,7 +99,10 @@
 # Also the gateway's two issuer documents, for Anthropic to check the
 # identity tokens it signs (docs/models.md, "Anthropic without a key"):
 # public keys only, and nothing else under /.well-known/.
-{$SCHEME}://mothership.{$HOST} {
+#
+# The old name's is served as it is: a pod's key, granted before the move,
+# names it until it is renewed.
+{$SCHEME}://mothership.{$HOST}{$OLD_MOTHERSHIP} {
 	import access_log
 	@provider path /openai/* /anthropic/* /genai/*
 	handle @provider {
