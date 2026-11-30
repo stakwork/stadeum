@@ -547,8 +547,9 @@ checked".
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
   connect seam's), `POST /auth/ticket` (the frame, and
-  a call's artifact), `POST /peers/tokens`, `GET /peers` and
-  `PUT/DELETE /peers/:id` (other Stadeums), `POST /voice/calls` with the person as
+  a call's artifact), `POST /peers/tokens`, `GET /peers`,
+  `PUT/DELETE /peers/:id` and `PUT/DELETE /peers/:id/people/:actor` (other
+  Stadeums), `POST /voice/calls` with the person as
   `x-strut-actor` (a call), and for the Packages page `GET /packages`,
   `GET /packages/search`, `GET/PUT/DELETE /packages/indexes[/:id]`,
   `POST /packages/install` and `DELETE /packages/:publisher/:name` with
@@ -701,14 +702,20 @@ checked".
   sides with nothing registered in advance.
   - `GET /.well-known/stadeum`, public: `{ name, strut }`, the org's name
     (already on the sign-in page) and strut's public URL.
-  - **Connect** (an admin, on the Account page): the address must be
+  - **Two kinds of link.** The box's, for everyone here, an admin's: its
+    token is the peer record's own. A person's own: strut keeps it under
+    their actor and uses it in place of the box's for their work. Every
+    link to one box shares one peer id.
+  - **Connect** (anyone, on the Account page; **For everyone here**, an
+    admin's alone, makes the box's link): the address must be
     https at a DNS name, never an IP address or a bare name (plain http
     only at a local name, in local mode), and answer the well-known
     document with a strut address at its own host or under it. The box
     signs a state (HMAC under a key derived from `AUTH_SECRET`, an hour)
     and sends the browser to the other's `/allow` with `client_id` (its
     own origin), `redirect_uri` (`<origin>/api/stadeums/callback`), the
-    state, a PKCE S256 challenge and `for=everyone`. The verifier is an
+    state, a PKCE S256 challenge and, for the box's link, `for=everyone`.
+    The verifier is an
     HMAC of the state's nonce, so nothing is kept until the exchange.
   - **Allow** (`/allow`, an admin's, never framed): it names the asking
     box by its host and says what it may do. Its button posts from the
@@ -722,14 +729,22 @@ checked".
     Each mints a person token through strut (`POST /peers/tokens`, one
     day) for the person who allowed it, while they are an admin, and
     answers `{ access_token, expires_in, refresh_token?, name, strut }`.
-    Anything else is `invalid_grant`.
-  - The callback trades the code server to server, puts the token in
-    strut's peer record (`PUT /peers/:id { baseUrl, token, label }`, the id
-    the other box's name as a slug) and keeps the link (`PeerLink`, the
+    Anything else is `invalid_grant`. A new grant for the asking box's
+    link replaces the one before it; a person's own are each their own,
+    since the box that allows can't tell the people there apart.
+  - The callback trades the code server to server and puts the token in
+    strut: the box's in the peer record (`PUT /peers/:id { baseUrl, token,
+    label }`), a person's under their actor (`PUT
+    /peers/:id/people/:actor { token }`, the record made first with no
+    token when strut has none). The id is the one the box's other links
+    have, else its name as a slug. It keeps the link (`PeerLink`, the
     renewal credential AES-256-GCM). The upkeep loop renews each token
     every hour once less than half a day is left; `invalid_grant` means the
     other box removed it, and the link goes here and in strut.
-  - Remove on the asking box deletes the peer record at once and tells the
+  - Remove on the asking box (the box's link by an admin, a person's own by
+    them, and a person's own when they are removed here) takes the token
+    out of strut at once: the person's, or the record's, keeping the record
+    for those with their own; the last link takes the record. It tells the
     other box (`POST /api/stadeums/revoke`, a form), which drops the grant.
     Remove on the box that allowed, or removing the person there, drops the
     grant: the token out there ends within a day. No token is ever in a

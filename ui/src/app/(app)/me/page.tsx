@@ -30,7 +30,8 @@ export default async function MePage() {
   const user = await requireUser();
   const [m, links, grants] = await Promise.all([
     db.mothershipUser.findUnique({ where: { userId: user.id } }),
-    db.peerLink.findMany({ orderBy: { createdAt: "asc" } }),
+    // The box's links, everyone's, then this person's own.
+    db.peerLink.findMany({ where: { OR: [{ userId: null }, { userId: user.id }] }, orderBy: [{ origin: "asc" }, { createdAt: "asc" }] }),
     grantsOf(user.id),
   ]);
   const access = describeDelegation(m);
@@ -101,54 +102,53 @@ export default async function MePage() {
         </div>
       </section>
 
-      {(admin || links.length > 0 || grants.length > 0) && (
-        <section aria-labelledby="stadeums" className="flex max-w-3xl flex-col gap-3">
-          <SectionLabel id="stadeums">Other Stadeums</SectionLabel>
-          <div className="flex flex-col gap-2 rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
-            {admin && <ConnectForm />}
-            {(links.length > 0 || grants.length > 0) && (
-              <ul className={`divide-y divide-rule-soft ${admin ? "mt-4 border-t border-rule-soft" : ""}`}>
-                {links.map((link) => (
-                  <li key={link.id} className="flex items-start justify-between gap-4 py-4 last:pb-0">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-[15px] font-medium text-ink">{link.name}</span>
-                      <span className="truncate text-[14px] text-ink-3">{hostOf(link.origin)}</span>
-                      <span className="text-[13px] text-ink-3">
-                        Ask for it as <code className="font-mono text-[12.5px] text-ink-2">@{link.peerId}</code>
-                      </span>
-                      {link.tokenExp < now && <span className="text-[13px] text-warn">Not reachable</span>}
-                    </div>
-                    {admin && (
-                      <form action={removeStadeum}>
-                        <input type="hidden" name="id" value={link.id} />
-                        <button type="submit" className={buttonClass.danger}>
-                          Remove
-                        </button>
-                      </form>
-                    )}
-                  </li>
-                ))}
-                {grants.map((grant) => (
-                  <li key={grant.id} className="flex items-start justify-between gap-4 py-4 last:pb-0">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-[15px] font-medium text-ink">{hostOf(grant.clientOrigin)}</span>
-                      <span className="text-[14px] text-ink-3">
-                        {grant.everyone ? "Everyone there works here as you" : "Works here as you"}
-                      </span>
-                    </div>
-                    <form action={removeAllowed}>
-                      <input type="hidden" name="id" value={grant.id} />
+      <section aria-labelledby="stadeums" className="flex max-w-3xl flex-col gap-3">
+        <SectionLabel id="stadeums">Other Stadeums</SectionLabel>
+        <div className="flex flex-col gap-2 rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
+          <ConnectForm admin={admin} />
+          {(links.length > 0 || grants.length > 0) && (
+            <ul className="mt-4 divide-y divide-rule-soft border-t border-rule-soft">
+              {links.map((link) => (
+                <li key={link.id} className="flex items-start justify-between gap-4 py-4 last:pb-0">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-[15px] font-medium text-ink">{link.name}</span>
+                    <span className="truncate text-[14px] text-ink-3">{hostOf(link.origin)}</span>
+                    <span className="text-[13px] text-ink-3">
+                      {link.userId ? "Just you" : "For everyone here"} · Ask for it as{" "}
+                      <code className="font-mono text-[12.5px] text-ink-2">@{link.peerId}</code>
+                    </span>
+                    {link.tokenExp < now && <span className="text-[13px] text-warn">Not reachable</span>}
+                  </div>
+                  {(link.userId || admin) && (
+                    <form action={removeStadeum}>
+                      <input type="hidden" name="id" value={link.id} />
                       <button type="submit" className={buttonClass.danger}>
                         Remove
                       </button>
                     </form>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-      )}
+                  )}
+                </li>
+              ))}
+              {grants.map((grant) => (
+                <li key={grant.id} className="flex items-start justify-between gap-4 py-4 last:pb-0">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-[15px] font-medium text-ink">{hostOf(grant.clientOrigin)}</span>
+                    <span className="text-[14px] text-ink-3">
+                      {grant.everyone ? "Everyone there works here as you" : "Works here as you"}
+                    </span>
+                  </div>
+                  <form action={removeAllowed}>
+                    <input type="hidden" name="id" value={grant.id} />
+                    <button type="submit" className={buttonClass.danger}>
+                      Remove
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
 
       <section aria-labelledby="appearance" className="flex max-w-3xl flex-col gap-3">
         <SectionLabel id="appearance">Appearance</SectionLabel>

@@ -24,6 +24,7 @@ model User {
   mothership MothershipUser?
   invitesSent Invite[] @relation("InvitedBy")
   peerGrants PeerGrant[]
+  peerLinks  PeerLink[]
 }
 
 model Invite {
@@ -156,16 +157,21 @@ model OpsEvent {
   @@index([kind, endedAt])
 }
 
-/// Another Stadeum this box works on, for everyone here (lib/stadeums.ts):
-/// its token is in strut's peer record `peerId`, and renewed from here.
+/// Another Stadeum this box works on (lib/stadeums.ts): the box's link,
+/// for everyone here, or a person's own. Its token is in strut's peer
+/// record `peerId` (a person's under their actor), and renewed from here.
+/// Every link to one box shares its peer id.
 model PeerLink {
   id              String    @id @default(cuid())
   /// The other box's origin, as typed and checked: `https://team.example.com`.
-  origin          String    @unique
+  origin          String
+  /// Whose link: null for the box's, for everyone here (one for each origin); else that person's own.
+  userId          String?
+  user            User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Its name, as it gives it.
   name            String
   /// Strut's peer id, what people ask for it by: `@example-team`.
-  peerId          String    @unique
+  peerId          String
   /// Its strut's public URL: the peer record's `baseUrl`.
   strutUrl        String
   /// What renews the token there, AES-256-GCM (lib/crypto.ts).
@@ -174,6 +180,9 @@ model PeerLink {
   tokenExp        DateTime
   createdAt       DateTime  @default(now())
   renewedAt       DateTime?
+
+  @@unique([origin, userId])
+  @@index([peerId])
 }
 
 /// Another Stadeum a person here let work here as them (lib/stadeums.ts).

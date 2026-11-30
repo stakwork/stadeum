@@ -5,23 +5,23 @@ import { decryptField, encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { isAdmin } from "@/lib/roles";
-import { deletePeer, listPeerIds, mintPersonToken, putPeer } from "@/lib/strut/client";
+import { deletePeer, deletePeerPerson, listPeerIds, mintPersonToken, putPeer, putPeerPerson } from "@/lib/strut/client";
 
 /**
  * Other Stadeums (plans/peering.md): one box works on another through
  * strut's peers. Every Stadeum plays both sides, and none registers with
  * another in advance.
  *
- * - **The box that asks.** An admin types the other's address on the
- *   Account page. This box reads `<address>/.well-known/stadeum` for its
- *   name, signs a state and sends the browser to the other's `/allow`,
- *   with this box's origin as `client_id` and a PKCE challenge. The
- *   verifier is derived from the state's nonce under this box's key, so
- *   nothing is kept until the exchange and the verifier never leaves the
- *   box. The callback trades the one-use code for a person token at the
- *   other's token route, server to server, writes it to strut's peer
- *   record, and keeps the link (`PeerLink`). The upkeep loop renews the
- *   token before it ends.
+ * - **The box that asks.** A person types the other's address on the
+ *   Account page; an admin may tick For everyone here. This box reads
+ *   `<address>/.well-known/stadeum` for its name, signs a state and sends
+ *   the browser to the other's `/allow`, with this box's origin as
+ *   `client_id` and a PKCE challenge. The verifier is derived from the
+ *   state's nonce under this box's key, so nothing is kept until the
+ *   exchange and the verifier never leaves the box. The callback trades
+ *   the one-use code for a person token at the other's token route, server
+ *   to server, writes it to strut's peer record, and keeps the link
+ *   (`PeerLink`). The upkeep loop renews the token before it ends.
  * - **The box that allows.** `/allow` names who asks by its host, and an
  *   admin's Allow makes a grant (`PeerGrant`) with a code good once for a
  *   minute, sent only to the callback on the asking origin. The token route
@@ -30,9 +30,12 @@ import { deletePeer, listPeerIds, mintPersonToken, putPeer } from "@/lib/strut/c
  *   grant stands. Remove here deletes the grant: the token the other box
  *   holds ends within a day.
  *
- * Every link is the box's, for everyone on it; a person's own link waits
- * for strut (plans/peering.md §4, §5). No token is ever in a URL, and
- * nothing here logs a code or a token.
+ * Two kinds of link (plans/peering.md §4): the box's, whose token is the
+ * peer record's own, for everyone here; and a person's own, which strut
+ * keeps under their actor and uses in place of the box's for their work.
+ * Every link to one box shares one peer id, so people ask for it the same
+ * way either way. No token is ever in a URL, and nothing here logs a code
+ * or a token.
  */
 
 /** A person token's life, in days: Remove on the box that allowed takes effect within it. */
@@ -129,10 +132,11 @@ export const wellKnown = () => ({ name: env.orgName(), strut: env.strutPublicUrl
 
 // ── the state and the verifier ─────────────────────────────────────────
 
-/** What the state carries: which box is asked, for whom, and when. */
+/** What the state carries: which box is asked, for whom, whether for everyone here, and when. */
 export interface LinkState {
   origin: string;
   actor: string;
+  everyone: boolean;
   nonce: string;
   /** When it was signed, ms. */
   iat: number;
@@ -148,7 +152,7 @@ const mac = (s: string) => createHmac("sha256", stateKey()).update(s).digest();
 const sha256 = (s: string) => createHash("sha256").update(s).digest("base64url");
 
 /** `<body>.<sig>`: base64url JSON, HMAC-SHA256 under a key derived from AUTH_SECRET, apart from the connect seam's. */
-export function signState(s: Pick<LinkState, "origin" | "actor">, now = Date.now()): { state: string; nonce: string } {
+export function signState(s: Pick<LinkState, "origin" | "actor" | "everyone">, now = Date.now()): { state: string; nonce: string } {
   const nonce = randomBytes(16).toString("base64url");
   const body = Buffer.from(JSON.stringify({ ...s, nonce, iat: now } satisfies LinkState)).toString("base64url");
   return { state: `${body}.${mac(body).toString("base64url")}`, nonce };
@@ -170,7 +174,9 @@ export function verifyState(raw: string | null, actor: string, now = Date.now())
   } catch {
     return { ok: false, why: "bad" };
   }
-  if (typeof s.origin !== "string" || typeof s.nonce !== "string" || typeof s.iat !== "number") return { ok: false, why: "bad" };
+  if (typeof s.origin !== "string" || typeof s.nonce !== "string" || typeof s.iat !== "number" || typeof s.everyone !== "boolean") {
+    return { ok: false, why: "bad" };
+  }
   if (now - s.iat > STATE_TTL_MS) return { ok: false, why: "expired" };
   if (s.actor !== actor) return { ok: false, why: "someone else" };
   return { ok: true, state: s };
@@ -256,33 +262,37 @@ export type Started = { ok: true; url: string } | { ok: false; error: string };
 
 /**
  * Connect: checks the address is another Stadeum, and where to send the
- * browser to allow it there. Only an admin connects, and the link is for
- * everyone here.
+ * browser to allow it there. Anyone connects their own account there; only
+ * an admin connects for everyone here.
  */
-export async function startConnect(user: Pick<User, "actor" | "role">, typed: string): Promise<Started> {
-  if (!isAdmin(user.role)) return { ok: false, error: "Only an admin can connect another Stadeum." };
+export async function startConnect(user: Pick<User, "id" | "actor" | "role">, typed: string, everyone: boolean): Promise<Started> {
+  if (everyone && !isAdmin(user.role)) return { ok: false, error: "Only an admin can connect for everyone." };
   const origin = asOrigin(typed);
   if (!origin) return { ok: false, error: `No Stadeum at ${typed.trim().slice(0, NAME_MAX)}.` };
   if (origin === ownOrigin()) return { ok: false, error: "That's this Stadeum." };
-  if (await db.peerLink.findUnique({ where: { origin } })) return { ok: false, error: "Already connected." };
+  if (await db.peerLink.findFirst({ where: { origin, userId: everyone ? null : user.id } })) return { ok: false, error: "Already connected." };
   if (!(await lookUp(origin))) return { ok: false, error: `No Stadeum at ${hostOf(origin)}.` };
 
   const own = ownOrigin();
-  const { state, nonce } = signState({ origin, actor: user.actor });
+  const { state, nonce } = signState({ origin, actor: user.actor, everyone });
   const url = new URL(`${origin}/allow`);
   url.searchParams.set("client_id", own);
   url.searchParams.set("redirect_uri", `${own}${CALLBACK_PATH}`);
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challengeOf(verifierFor(nonce)));
   url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("for", "everyone");
+  if (everyone) url.searchParams.set("for", "everyone");
   return { ok: true, url: url.toString() };
 }
 
 export type Finished = { ok: true } | { ok: false; status: number; message: string };
 
-/** The callback's work: the code traded for a token, the token into strut's peer record, the link kept. */
-export async function finishConnect(state: LinkState, code: string): Promise<Finished> {
+/**
+ * The callback's work: the code traded for a token, the token into strut's
+ * peer record (the box's) or under the person's actor (their own), the link
+ * kept. `user` is the person the state was signed for.
+ */
+export async function finishConnect(state: LinkState, code: string, user: Pick<User, "id" | "actor">): Promise<Finished> {
   const host = hostOf(state.origin);
   const own = ownOrigin();
   let got: { status: number; data: unknown };
@@ -303,9 +313,12 @@ export async function finishConnect(state: LinkState, code: string): Promise<Fin
     console.warn(`[stadeums] ${host}: no token for the code (${got.status}${errorOf(got.data) ? `, ${errorOf(got.data)}` : ""})`);
     return { ok: false, status: 502, message: `${host} gave no token. Connect again.` };
   }
+  const userId = state.everyone ? null : user.id;
   try {
     const peerId = await peerIdFor(token.name, state.origin);
-    await putPeer(peerId, { baseUrl: token.strut, token: token.access_token, label: token.name });
+    const peer = { baseUrl: token.strut, label: token.name };
+    if (userId) await putPersonToken(peerId, user.actor, token.access_token, peer);
+    else await putPeer(peerId, { ...peer, token: token.access_token });
     const kept = {
       name: token.name,
       peerId,
@@ -314,7 +327,11 @@ export async function finishConnect(state: LinkState, code: string): Promise<Fin
       tokenExp: new Date(Date.now() + token.expires_in * 1000),
       renewedAt: null,
     };
-    await db.peerLink.upsert({ where: { origin: state.origin }, create: { origin: state.origin, ...kept }, update: kept });
+    await db.$transaction(async (tx) => {
+      const before = await tx.peerLink.findFirst({ where: { origin: state.origin, userId } });
+      if (before) await tx.peerLink.update({ where: { id: before.id }, data: kept });
+      else await tx.peerLink.create({ data: { origin: state.origin, userId, ...kept } });
+    });
   } catch (err) {
     console.warn(`[stadeums] ${host}: the link was not kept: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`);
     return { ok: false, status: 502, message: "The link couldn't be saved. Try again." };
@@ -322,10 +339,20 @@ export async function finishConnect(state: LinkState, code: string): Promise<Fin
   return { ok: true };
 }
 
-/** Strut's peer id for a box: its name as a slug, numbered when another peer has it. A box connected before keeps its own. */
+/** A person's own token into strut, under their actor; the record made first, with no box token, when strut has none for the peer. */
+async function putPersonToken(peerId: string, actor: string, token: string, peer: { baseUrl: string; label: string }): Promise<void> {
+  if (await putPeerPerson(peerId, actor, token)) return;
+  await putPeer(peerId, peer);
+  if (!(await putPeerPerson(peerId, actor, token))) throw new Error(`strut has no peer ${peerId}`);
+}
+
+/**
+ * Strut's peer id for a box: the one its other links have, else its name as
+ * a slug, numbered when another peer has it.
+ */
 async function peerIdFor(name: string, origin: string): Promise<string> {
-  const mine = await db.peerLink.findUnique({ where: { origin } });
-  if (mine) return mine.peerId;
+  const linked = await db.peerLink.findFirst({ where: { origin }, orderBy: { createdAt: "asc" } });
+  if (linked) return linked.peerId;
   const base = slug(name) || slug(new URL(origin).hostname.split(".")[0] ?? "") || "stadeum";
   const links = await db.peerLink.findMany({ select: { peerId: true } });
   const taken = new Set([...(await listPeerIds()), ...links.map((l) => l.peerId)]);
@@ -335,13 +362,19 @@ async function peerIdFor(name: string, origin: string): Promise<string> {
   }
 }
 
+/** A link with its person's actor, when it is someone's own. */
+type Link = PeerLink & { user: Pick<User, "actor"> | null };
+
 /**
  * Renews each link whose token ends within RENEW_WITHIN_MS: the upkeep
  * loop, every hour. `invalid_grant` means the other box removed it, so the
  * link goes, here and in strut. Anything else is tried again next time.
  */
 export async function renewLinks(now = Date.now()): Promise<void> {
-  const due = await db.peerLink.findMany({ where: { tokenExp: { lt: new Date(now + RENEW_WITHIN_MS) } } });
+  const due = await db.peerLink.findMany({
+    where: { tokenExp: { lt: new Date(now + RENEW_WITHIN_MS) } },
+    include: { user: { select: { actor: true } } },
+  });
   for (const link of due) {
     await renewLink(link).catch((err) =>
       console.warn(`[stadeums] ${hostOf(link.origin)}: not renewed: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`),
@@ -349,37 +382,79 @@ export async function renewLinks(now = Date.now()): Promise<void> {
   }
 }
 
-async function renewLink(link: PeerLink): Promise<void> {
+async function renewLink(link: Link): Promise<void> {
   const { status, data } = await call(`${link.origin}${TOKEN_PATH}`, {
     grant_type: "refresh_token",
     refresh_token: decryptField("PeerLink.refreshToken", link.refreshTokenEnc),
     client_id: ownOrigin(),
   });
   if (status === 400 && errorOf(data) === "invalid_grant") {
-    await deletePeer(link.peerId);
+    await dropFromStrut(link);
     await db.peerLink.deleteMany({ where: { id: link.id } });
     console.warn(`[stadeums] ${hostOf(link.origin)} removed the link: it is gone here too`);
     return;
   }
   const token = status === 200 ? readToken(data, link.origin) : null;
   if (!token) throw new Error(`the token route answered ${status}${errorOf(data) ? ` (${errorOf(data)})` : ""}`);
-  await putPeer(link.peerId, { baseUrl: token.strut, token: token.access_token, label: token.name });
+  const peer = { baseUrl: token.strut, label: token.name };
+  if (link.user) {
+    await putPersonToken(link.peerId, link.user.actor, token.access_token, peer);
+    // The box's own link keeps the record's address; with none, a person's renewal follows a box that moved.
+    const moved = token.strut !== link.strutUrl || token.name !== link.name;
+    if (moved && !(await db.peerLink.findFirst({ where: { origin: link.origin, userId: null } }))) await putPeer(link.peerId, peer);
+  } else {
+    await putPeer(link.peerId, { ...peer, token: token.access_token });
+  }
   await db.peerLink.update({
     where: { id: link.id },
     data: { name: token.name, strutUrl: token.strut, tokenExp: new Date(Date.now() + token.expires_in * 1000), renewedAt: new Date() },
   });
 }
 
-/** Remove, here: strut forgets the token at once, and the other box is told, best effort, so it drops the grant too. */
-export async function removeLink(id: string): Promise<void> {
-  const link = await db.peerLink.findUnique({ where: { id } });
-  if (!link) return;
-  await deletePeer(link.peerId);
-  await db.peerLink.deleteMany({ where: { id } });
-  await call(`${link.origin}${REVOKE_PATH}`, {
+/**
+ * A link out of strut. A person's own: their token. The box's: the
+ * record's token, the record kept for the people who hold their own. The
+ * last link to the box: the record, with every token on it.
+ */
+async function dropFromStrut(link: Link): Promise<void> {
+  const others = await db.peerLink.count({ where: { origin: link.origin, id: { not: link.id } } });
+  if (!others) await deletePeer(link.peerId);
+  else if (link.user) await deletePeerPerson(link.peerId, link.user.actor);
+  else await putPeer(link.peerId, { baseUrl: link.strutUrl, label: link.name });
+}
+
+/** The other box is told, best effort, so it drops the grant too. */
+const revokeThere = (link: PeerLink) =>
+  call(`${link.origin}${REVOKE_PATH}`, {
     token: decryptField("PeerLink.refreshToken", link.refreshTokenEnc),
     client_id: ownOrigin(),
   }).catch(() => undefined);
+
+/**
+ * Remove, here: strut forgets the token at once, and the other box drops
+ * the grant. The box's link is an admin's to remove; a person's own, theirs.
+ */
+export async function removeLink(user: Pick<User, "id" | "role">, id: string): Promise<void> {
+  const link = await db.peerLink.findUnique({ where: { id }, include: { user: { select: { actor: true } } } });
+  if (!link || (link.userId ? link.userId !== user.id : !isAdmin(user.role))) return;
+  await dropFromStrut(link);
+  await db.peerLink.deleteMany({ where: { id } });
+  await revokeThere(link);
+}
+
+/** A person's own links, read before they are removed here: their rows go with them. */
+export const linksOf = (userId: string): Promise<Link[]> =>
+  db.peerLink.findMany({ where: { userId }, include: { user: { select: { actor: true } } } });
+
+/** After a person is removed: their tokens out of strut, and each other box told. */
+export async function forgetLinks(links: Link[]): Promise<void> {
+  for (const link of links) {
+    await db.peerLink.deleteMany({ where: { id: link.id } });
+    await dropFromStrut(link).catch((err) =>
+      console.warn(`[stadeums] ${hostOf(link.origin)}: not removed from strut: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`),
+    );
+    await revokeThere(link);
+  }
 }
 
 // ── the box that allows ────────────────────────────────────────────────
@@ -521,8 +596,11 @@ async function exchangeCode(form: URLSearchParams, client: string, now: number):
   }
   const renewal = randomBytes(32).toString("base64url");
   await db.peerGrant.update({ where: { id: grant.id }, data: { refreshHash: sha256(renewal), renewedAt: new Date(now) } });
-  // One grant for each asking box and person: a new one replaces any before it.
-  await db.peerGrant.deleteMany({ where: { clientOrigin: grant.clientOrigin, userId: grant.userId, id: { not: grant.id } } });
+  // The asking box has one link for everyone, so a new grant for it replaces any before it. A person's
+  // own are each their own: this box can't tell the people there apart, and one must not end another's.
+  if (grant.everyone) {
+    await db.peerGrant.deleteMany({ where: { clientOrigin: grant.clientOrigin, userId: grant.userId, everyone: true, id: { not: grant.id } } });
+  }
   return { status: 200, body: answer(minted, now, renewal) };
 }
 

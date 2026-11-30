@@ -1367,16 +1367,43 @@ export async function listPeerIds(): Promise<string[]> {
   return (peers ?? []).map((p) => p.id).filter((id): id is string => typeof id === "string");
 }
 
-/** `PUT /peers/:id { baseUrl, token, label }`: another strut this one may call, with the token it holds there. */
-export async function putPeer(id: string, peer: { baseUrl: string; token: string; label: string }): Promise<void> {
+/**
+ * `PUT /peers/:id { baseUrl, token?, label }`: another strut this one may
+ * call. `token` is the box's, for everyone here; without one the record is
+ * only where the peer is, for the people who hold their own, and a box's
+ * token already there is dropped. People's own tokens are kept either way.
+ */
+export async function putPeer(id: string, peer: { baseUrl: string; token?: string; label: string }): Promise<void> {
   const path = `/peers/${encodeURIComponent(id)}`;
   const res = await strutFetch("PUT", path, peer);
   if (!res.ok) await fail("PUT", path, res);
 }
 
-/** `DELETE /peers/:id`; `false` when strut held none. */
+/** `DELETE /peers/:id`: the record and every person's token on it; `false` when strut held none. */
 export async function deletePeer(id: string): Promise<boolean> {
   const path = `/peers/${encodeURIComponent(id)}`;
+  const res = await strutFetch("DELETE", path);
+  if (res.status === 404) return false;
+  if (!res.ok) await fail("DELETE", path, res);
+  return true;
+}
+
+/**
+ * `PUT /peers/:id/people/:actor { token }`: a person's own token for the
+ * peer, used in place of the box's for their runs and requests. `false`
+ * when strut has no record for `id` (`putPeer` first).
+ */
+export async function putPeerPerson(id: string, actor: string, token: string): Promise<boolean> {
+  const path = `/peers/${encodeURIComponent(id)}/people/${encodeURIComponent(actor)}`;
+  const res = await strutFetch("PUT", path, { token });
+  if (res.status === 404) return false;
+  if (!res.ok) await fail("PUT", path, res);
+  return true;
+}
+
+/** `DELETE /peers/:id/people/:actor`; `false` when the person held none. */
+export async function deletePeerPerson(id: string, actor: string): Promise<boolean> {
+  const path = `/peers/${encodeURIComponent(id)}/people/${encodeURIComponent(actor)}`;
   const res = await strutFetch("DELETE", path);
   if (res.status === 404) return false;
   if (!res.ok) await fail("DELETE", path, res);
