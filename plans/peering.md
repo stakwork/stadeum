@@ -1,6 +1,10 @@
 # Other Stadeums: one box working on another
 
-> **Status (2026-11-29): proposed.** Nothing is built.
+> **Status (2026-11-29): steps 1 and 2 built,** the link for everyone,
+> both sides, in stakwork/stadeum#131 (one PR, at Evan's word, in place of
+> two). Steps 3 to 5 are not built: a person's own link waits for strut.
+> What is built follows the proposals under **Open** as written; they are
+> still Evan's to overrule.
 >
 > - **The goal (Evan):** one central Stadeum works on the org's other
 >   Stadeums through strut's peers, in place of a developer session with
@@ -133,8 +137,8 @@ one. A person's own links are theirs alone.
 
 Not one of the three approved screens, but Remove on B needs a place.
 The same section on B's Account page lists each box working there as
-the person: **dev.example.com**, **Works here as you**, **Remove**
-(Open, proposal 8).
+the person: **dev.example.com**, **Works here as you** (for a box's link,
+**Everyone there works here as you**), **Remove** (Open, proposal 8).
 
 ## 3. The flow
 
@@ -375,6 +379,9 @@ No new container, setting or secret.
 Each is its own PR against its repo's `main`, never stacked.
 
 0. This plan.
+
+Steps 1 and 2 are built, together, in stakwork/stadeum#131.
+
 1. **Stadeum, the side that allows:** `/.well-known/stadeum`, the Allow
    page, `POST /api/stadeums/token` and `/revoke`, the grants (a Prisma
    migration), what a person allowed on the Account page (§2.4),

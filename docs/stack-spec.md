@@ -547,7 +547,8 @@ checked".
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
   connect seam's), `POST /auth/ticket` (the frame, and
-  a call's artifact), `POST /voice/calls` with the person as
+  a call's artifact), `POST /peers/tokens`, `GET /peers` and
+  `PUT/DELETE /peers/:id` (other Stadeums), `POST /voice/calls` with the person as
   `x-strut-actor` (a call), and for the Packages page `GET /packages`,
   `GET /packages/search`, `GET/PUT/DELETE /packages/indexes[/:id]`,
   `POST /packages/install` and `DELETE /packages/:publisher/:name` with
@@ -695,6 +696,44 @@ checked".
     refresh token for a new access token. Google's two URLs are on two
     hosts, so `CONNECT_GOOGLE_URL` puts both under the fake's; compose
     never hands that to a box either.
+- **Other Stadeums** (`ui/src/lib/stadeums.ts`; `plans/peering.md`). One
+  box works on another through strut's peers, and every Stadeum plays both
+  sides with nothing registered in advance.
+  - `GET /.well-known/stadeum`, public: `{ name, strut }`, the org's name
+    (already on the sign-in page) and strut's public URL.
+  - **Connect** (an admin, on the Account page): the address must be
+    https at a DNS name, never an IP address or a bare name (plain http
+    only at a local name, in local mode), and answer the well-known
+    document with a strut address at its own host or under it. The box
+    signs a state (HMAC under a key derived from `AUTH_SECRET`, an hour)
+    and sends the browser to the other's `/allow` with `client_id` (its
+    own origin), `redirect_uri` (`<origin>/api/stadeums/callback`), the
+    state, a PKCE S256 challenge and `for=everyone`. The verifier is an
+    HMAC of the state's nonce, so nothing is kept until the exchange.
+  - **Allow** (`/allow`, an admin's, never framed): it names the asking
+    box by its host and says what it may do. Its button posts from the
+    box's own origin to `/api/stadeums/allow`, which keeps a grant
+    (`PeerGrant`) with a code's hash, good once for a minute, and sends the
+    browser back to the callback with the code and the state. Cancel sends
+    it back with `error=access_denied`.
+  - `POST /api/stadeums/token`, a form, public: `authorization_code` (the
+    code, `client_id`, `redirect_uri` and the verifier, checked against the
+    grant) or `refresh_token` (the renewal credential and `client_id`).
+    Each mints a person token through strut (`POST /peers/tokens`, one
+    day) for the person who allowed it, while they are an admin, and
+    answers `{ access_token, expires_in, refresh_token?, name, strut }`.
+    Anything else is `invalid_grant`.
+  - The callback trades the code server to server, puts the token in
+    strut's peer record (`PUT /peers/:id { baseUrl, token, label }`, the id
+    the other box's name as a slug) and keeps the link (`PeerLink`, the
+    renewal credential AES-256-GCM). The upkeep loop renews each token
+    every hour once less than half a day is left; `invalid_grant` means the
+    other box removed it, and the link goes here and in strut.
+  - Remove on the asking box deletes the peer record at once and tells the
+    other box (`POST /api/stadeums/revoke`, a form), which drops the grant.
+    Remove on the box that allowed, or removing the person there, drops the
+    grant: the token out there ends within a day. No token is ever in a
+    URL, and nothing logs a code or a token.
 - **The frame.** Per page load the server mints a sign-in ticket for the
   person (`POST /auth/ticket { actor, role }` → `{ ticket, expiresAt }`, good
   once for 60 s; `role` is the person's stadeum role, `admin` or `member`:

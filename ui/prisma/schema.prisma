@@ -23,6 +23,7 @@ model User {
 
   mothership MothershipUser?
   invitesSent Invite[] @relation("InvitedBy")
+  peerGrants PeerGrant[]
 }
 
 model Invite {
@@ -153,6 +154,51 @@ model OpsEvent {
   createdAt  DateTime @default(now())
 
   @@index([kind, endedAt])
+}
+
+/// Another Stadeum this box works on, for everyone here (lib/stadeums.ts):
+/// its token is in strut's peer record `peerId`, and renewed from here.
+model PeerLink {
+  id              String    @id @default(cuid())
+  /// The other box's origin, as typed and checked: `https://team.example.com`.
+  origin          String    @unique
+  /// Its name, as it gives it.
+  name            String
+  /// Strut's peer id, what people ask for it by: `@example-team`.
+  peerId          String    @unique
+  /// Its strut's public URL: the peer record's `baseUrl`.
+  strutUrl        String
+  /// What renews the token there, AES-256-GCM (lib/crypto.ts).
+  refreshTokenEnc String
+  /// When the token in strut ends.
+  tokenExp        DateTime
+  createdAt       DateTime  @default(now())
+  renewedAt       DateTime?
+}
+
+/// Another Stadeum a person here let work here as them (lib/stadeums.ts).
+/// Made at Allow with a one-use code; the exchange spends the code and sets `refreshHash`.
+model PeerGrant {
+  id            String    @id @default(cuid())
+  /// The asking box's origin.
+  clientOrigin  String
+  /// Where its code went: `<clientOrigin>/api/stadeums/callback`.
+  redirectUri   String
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Asked for everyone on the asking box, as it said.
+  everyone      Boolean   @default(false)
+  /// SHA-256 of the one-use code, until it is spent or ends.
+  codeHash      String?   @unique
+  codeExp       DateTime?
+  /// PKCE (S256): the asking box proves it with the verifier at the exchange.
+  codeChallenge String?
+  /// SHA-256 of what renews the token; set at the exchange.
+  refreshHash   String?   @unique
+  createdAt     DateTime  @default(now())
+  renewedAt     DateTime?
+
+  @@index([userId])
 }
 
 /// Every change to a spending limit, newest last: who made it, whose limit, and what it was and became.

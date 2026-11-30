@@ -17,7 +17,7 @@ work on it. Read the rules before adding anything.
 | **bifrost** + **redis** (`ghcr.io/stakwork/mothership`) | Every model call: provider keys, a virtual key and a cap per person; its own OIDC identity, for Anthropic without a key | Lets a call through without a valid delegation |
 | **voice** (`sphinxlightning/sphinx-voice`) | A person's voice call with the assistant, or an encrypted group call it is asked into: the LiveKit room, the agent in it, each turn run through strut as the person | Has a published port, holds the org key or the Docker socket, or keeps what was said: strut's conversation does |
 | **treasury** (`ghcr.io/stakwork/sphinx-daemon`) | The Lightning wallet strut sells through, the "Support" contact workers DM, and "Jamie" in the tribes people link from Peel: an account of its own, its seed, the payments it took, the messages and each `@jamie`, handed to strut with its host key, and the replies strut posts back | Has a published port, answers anyone but strut, or runs beside another box on the same account |
-| **stadeum-ui** (`ui/`) | Who people are (sign-in, members, roles), the org signing key's use, each person's delegation, the admin pages, the Calls page | Draws an app, or knows what a workflow or document is |
+| **stadeum-ui** (`ui/`) | Who people are (sign-in, members, roles), the org signing key's use, each person's delegation, the admin pages, the Calls page, the links to other Stadeums and the leave they were given here | Draws an app, or knows what a workflow or document is |
 | **ops** (`ops/`) | The box's upkeep: stadeum's releases (its image carries the stack files), strut's updates, old images, backups, restores | Has an open port, or touches an image it never named |
 | **caddy** | TLS and routing; the only published ports | Holds any credential but its certificates |
 | **bootstrap** | One shot at first boot: the org signing key | Runs again unasked |
@@ -33,8 +33,8 @@ work on it. Read the rules before adding anything.
 
 2. **Stadeum never draws an app.** An app runs in strut's own host page,
    framed, signed in as the person. Stadeum's own pages are sign-in, the
-   person, Calls, the connect seam's confirm page, the members and the
-   admin pages. The list of apps comes
+   person, Calls, the connect seam's confirm page, the Allow page another
+   Stadeum sends a person to, the members and the admin pages. The list of apps comes
    from strut, never from a list in this repo.
    - **The rail** holds every app strut lists, so a new one is in it,
      until an admin unpins it on the Apps page. That is stadeum's alone
@@ -119,8 +119,13 @@ work on it. Read the rules before adding anything.
      each person's Google token and its refresh token, so an agent could
      read a person's mail and send as them: accepted, with the person's
      revocation or their Google admin's (`plans/gmail.md`, ruling 11).
-     There is no box token: every token the seam writes is a person's. The
-     treasury's admin token and seed stay in the treasury's container.
+     There is no box token: every token the seam writes is a person's. It
+     holds the token for each other Stadeum this box is linked to, in its
+     peer record, so an agent could act there as the person who allowed it:
+     accepted, with Remove on either side, and a token that lasts a day
+     (`plans/peering.md` §6). The renewal credential behind it is in
+     stadeum-ui's database alone. The treasury's admin token and seed stay
+     in the treasury's container.
 
 5. **Any cloud.** One compose file is the deployment: stock images, every
    setting in `.env` with a comment in `.env.example`. Nothing depends on
@@ -136,7 +141,8 @@ work on it. Read the rules before adding anything.
    nobody else can write. Its database holds people, invites, roles, the
    org's settings (the upkeep window, the backup destination and the
    spending limits among them), each person's gateway records, the status
-   checks, what ops did and who changed a spending limit, nothing more.
+   checks, what ops did, who changed a spending limit, and the links to and
+   from other Stadeums, nothing more.
 
 7. **Pinned, moved on purpose, reversible.** Every image is pinned to a
    version or a channel (`stable`), never `latest`. A release is
@@ -239,6 +245,7 @@ order of the work, each step its own PR:
 | `ui/src/app/(app)/apps/` | A strut app framed for the person (`strut-frame.tsx`) and its one-use ticket (`open.ts`); the assistant's frame is the `(app)` layout's (`home-frame.tsx`), kept open across stadeum's pages. `ui/src/app/(app)/earnings/` frames strut's Earnings the same way, for an admin |
 | `ui/src/components/call.tsx`, `ui/src/lib/call*.ts` | A call: held by the `(app)` layout, its key and its checks, its LiveKit room (loaded only on a call), its transcript and artifacts; `ui/src/app/api/calls/` hands it to strut, `ui/src/app/(app)/calls/` draws it |
 | `ui/src/lib/connect.ts`, `ui/src/app/api/connect/`, `ui/src/app/connect/` | The connect seam: the provider table (GitHub's and Google's entries), the signed state, the confirm page whose Continue sends a person to the provider, the callback that trades the code it sends back for tokens written to strut (with the refresh token, for Google's), and the refresh route strut alone calls for a new access token |
+| `ui/src/lib/stadeums.ts`, `ui/src/app/allow/`, `ui/src/app/api/stadeums/`, `ui/src/app/.well-known/stadeum/` | Other Stadeums (`plans/peering.md`), both sides: an admin's Connect on the Account page, which reads the other box's `/.well-known/stadeum` and sends the browser to its Allow page; the callback that trades its one-use code (PKCE, nothing registered) for a person token put in strut's peer record, renewed hourly by the upkeep loop; and the Allow page, its grants and the token and revoke routes another Stadeum calls |
 | `ui/src/lib/ops/` | ops's settings, status and history, and the routes it calls (`/api/ops/*`); the Updates and Backups pages |
 | `ui/src/lib/models/` | The Models page's work: each provider's key in the gateway, the org's model list and default, carried to every person's virtual key and to strut |
 | `ui/src/app/(app)/packages/`, `ui/src/lib/packages.ts` | The Packages page, what the box takes from others: strut's packages installed, searched, installed and uninstalled, their missing secrets set, the Software card (one bundle followed by its ref, `SOFTWARE_REF`), a package from a repository (followed, as the admin's subscription, or installed once) and what the box follows (a bundle as one row with its parts; checked now, stopped), the indexes followed, and the store's Install link (`?install=`) read |
@@ -247,7 +254,7 @@ order of the work, each step its own PR:
 | `.github/workflows/` | Checks, and stadeum's images: published from main, promoted to `stable` |
 | `scripts/` | `install.sh` (a box on a fresh VM, in one command: Docker, the release's stack files from stadeum-ops's image, `.env`, the DNS check, the stack; or a restore), `install-test.sh` (the install's answers on a re-run, kept or replaced), `init-env.sh` (generates `.env`'s secrets), `promote.sh` (moves strut's or stadeum's `stable` to main's newest images, the Sphinx daemon's to stakwork/sphinx master's newest, or sphinx-voice's or the gateway's to its newest release), the gateway end-to-end check, the backup-and-restore proof, the release proof |
 | `docs/` | `stack-spec.md` (the stack, service by service), `mothership-spec.md` (the gateway contract), `models.md` (who picks a model, where the keys live) |
-| `plans/` | Work not built yet, one file each, with what is decided and what is open: `software.md` (roadmap step 7: GitHub, repositories and pods as packages, through the connect seam), `github-app.md` (the App, the state and the exchange `software.md` generalises), `treasury.md` (step 9: built, kept for its decisions and what is open), `pods.md` (what Stadeum does for pods, a machine for every coding job; the plan itself is `stakwork/pods`'s `PLAN.md`, proposed), `group-calls.md` (Jamie from a box in a group call, end-to-end encrypted, heard and spoken by strut's own models: the box's `voice` service joins it; built in strut and sphinx-voice 0.44, Peel and meet open), `call-canvas.md` (Jamie records a group call on the Infinite Canvas, from chunks of it cut at pauses, and shows the canvas to the call as a shared screen; the recording built in sphinx-voice 0.44, the screen share and the canvas's own part open), `experiments.md` (experiments in strut's Knowledge app: a person gives a goal and a budget, and Jamie makes up the cases and tests changes to the pages until it stops improving or the budget is spent; how a workspace is set up in a pod is its first use, proposed), `anthropic-federation.md` (Anthropic without a key: the box's gateway is its own OIDC issuer and Bifrost trades its JWT for an hour's token; built for a box, `docs/models.md`; fleet making each box's issuer and rule in place of its key pool is still proposed), `jamie-in-slack.md` (Jamie in a company's Slack workspace: stadeum-ui is the box's Slack host, and the connect seam links each person's Slack account in strut and installs the box's own Slack app, proposed), `gmail.md` (a person's own Gmail, through the connect seam: a strut package with mail steps any workflow can use, and ready-made workflows that answer mail and take mail to Jamie, their rules in Concept pages; being built as `stakwork/strut-gmail`), `peering.md` (one Stadeum working on another through strut's peers: a person types the other's address on their Account page and allows it there, and a token comes back to their box's peer record; a link for everyone first, then a person's own, proposed) |
+| `plans/` | Work not built yet, one file each, with what is decided and what is open: `software.md` (roadmap step 7: GitHub, repositories and pods as packages, through the connect seam), `github-app.md` (the App, the state and the exchange `software.md` generalises), `treasury.md` (step 9: built, kept for its decisions and what is open), `pods.md` (what Stadeum does for pods, a machine for every coding job; the plan itself is `stakwork/pods`'s `PLAN.md`, proposed), `group-calls.md` (Jamie from a box in a group call, end-to-end encrypted, heard and spoken by strut's own models: the box's `voice` service joins it; built in strut and sphinx-voice 0.44, Peel and meet open), `call-canvas.md` (Jamie records a group call on the Infinite Canvas, from chunks of it cut at pauses, and shows the canvas to the call as a shared screen; the recording built in sphinx-voice 0.44, the screen share and the canvas's own part open), `experiments.md` (experiments in strut's Knowledge app: a person gives a goal and a budget, and Jamie makes up the cases and tests changes to the pages until it stops improving or the budget is spent; how a workspace is set up in a pod is its first use, proposed), `anthropic-federation.md` (Anthropic without a key: the box's gateway is its own OIDC issuer and Bifrost trades its JWT for an hour's token; built for a box, `docs/models.md`; fleet making each box's issuer and rule in place of its key pool is still proposed), `jamie-in-slack.md` (Jamie in a company's Slack workspace: stadeum-ui is the box's Slack host, and the connect seam links each person's Slack account in strut and installs the box's own Slack app, proposed), `gmail.md` (a person's own Gmail, through the connect seam: a strut package with mail steps any workflow can use, and ready-made workflows that answer mail and take mail to Jamie, their rules in Concept pages; being built as `stakwork/strut-gmail`), `peering.md` (one Stadeum working on another through strut's peers: an admin types the other's address on the Account page and allows it there, and a token comes back to the box's peer record; the link for everyone built, a person's own waiting for strut) |
 
 ## Running
 
