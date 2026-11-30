@@ -397,4 +397,14 @@ Steps 1 and 2 are built, together, in stakwork/stadeum#131.
 4. **Stadeum, a person's own link:** the section for everyone, **For
    everyone here** for an admin, the person's token pushed with step 3's
    call, and a member's links removed with them. After step 3 is released.
+   Strut's side is written, not yet pushed or released (strut branch
+   `feature/peer-person-links`, `plans/peer-person-links.md` §2):
+   `PUT /peers/:id/people/:actor { token }` sets and renews a person's
+   token, `DELETE` the same path removes it, and `PUT /peers/:id` may
+   leave out `token`. Two things change for the box's link then:
+   - **Its Remove** becomes `PUT /peers/:id { baseUrl, label }` with no
+     token while anyone keeps their own link, and `DELETE /peers/:id` only
+     when none does: `DELETE` drops every person's token with the record.
+   - **Every `PUT /peers/:id` for it carries its token,** as connect and
+     renewal do now: one sent without `token` drops the box's link.
 5. **Only if chosen:** Remove at once (question 1), in strut, then here.
