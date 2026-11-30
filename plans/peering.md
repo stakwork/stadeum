@@ -1,10 +1,11 @@
 # Other Stadeums: one box working on another
 
-> **Status (2026-11-29): steps 1 and 2 built,** the link for everyone,
-> both sides, in stakwork/stadeum#131 (one PR, at Evan's word, in place of
-> two). Steps 3 to 5 are not built: a person's own link waits for strut.
-> What is built follows the proposals under **Open** as written; they are
-> still Evan's to overrule.
+> **Status (2026-11-30): steps 1 to 4 built.** The link for everyone, both
+> sides, in stakwork/stadeum#131 (one PR, at Evan's word, in place of
+> two); strut's half of a person's own in stakwork/strut#961; Stadeum's
+> half on `feature/peering-person-links`. Step 5 is only if chosen. What is
+> built follows the proposals under **Open** as written; they are still
+> Evan's to overrule.
 >
 > - **The goal (Evan):** one central Stadeum works on the org's other
 >   Stadeums through strut's peers, in place of a developer session with
@@ -93,15 +94,17 @@ access.
 
 - Label: **Other Stadeums**
 - A field labelled **Address**, placeholder `team.example.com`
-- For an admin, a checkbox: **For everyone here** (from step 4; until
-  then every link is the box's, and only an admin sees the form)
+- For an admin, a checkbox: **For everyone here**, unticked: a link is
+  the person's own unless an admin makes it everyone's
 - A button: **Connect**
 
 What it says when it can't go on, under the field:
 
 - **No Stadeum at team.example.com.** (with the address typed)
 - **That's this Stadeum.**
-- **Already connected.**
+- **Already connected.** (a link of that kind: a person's own beside the
+  box's is fine)
+- **Only an admin can connect for everyone.**
 
 ### 2.2 On B: Allow
 
@@ -129,9 +132,10 @@ When it can't be allowed:
 ### 2.3 On A: the link
 
 Back on A, the section lists each link: B's name, its address, and
-**Remove**, with the hint **Ask for it as @example-team**. Everyone on A
-sees the box's links, so they know what to ask for; only an admin removes
-one. A person's own links are theirs alone.
+**Remove**, with the line **For everyone here** or **Just you** and the
+hint **Ask for it as @example-team**. Everyone on A sees the box's links,
+so they know what to ask for; only an admin removes one. A person's own
+links are theirs alone, to see and to remove.
 
 ### 2.4 On B: what you allowed (proposed)
 
@@ -345,6 +349,7 @@ No new container, setting or secret.
 | 6 | **A box's link connected with an account made for it** | All the spending on B lands on that account's cap, and its name in B's records says what it is |
 | 7 | **With a box's link, B doesn't know who on A asked** | B sees the account that allowed it. Who asked is only on A, in the job that started the work |
 | 8 | **B lists what a person allowed, with Remove** (§2.4) | Remove on B needs a place. Not one of the three approved screens |
+| 9 | **For everyone here starts unticked** | The box's link makes everyone on A work on B as the account that allowed it, the larger grant, so it is the one an admin ticks on purpose |
 
 ### Questions
 
@@ -380,7 +385,8 @@ Each is its own PR against its repo's `main`, never stacked.
 
 0. This plan.
 
-Steps 1 and 2 are built, together, in stakwork/stadeum#131.
+Steps 1 and 2 are built, together, in stakwork/stadeum#131; step 3 in
+stakwork/strut#961; step 4 on `feature/peering-person-links`.
 
 1. **Stadeum, the side that allows:** `/.well-known/stadeum`, the Allow
    page, `POST /api/stadeums/token` and `/revoke`, the grants (a Prisma
@@ -396,15 +402,20 @@ Steps 1 and 2 are built, together, in stakwork/stadeum#131.
    items 1 and 2), with its own plan.
 4. **Stadeum, a person's own link:** the section for everyone, **For
    everyone here** for an admin, the person's token pushed with step 3's
-   call, and a member's links removed with them. After step 3 is released.
-   Strut's side is written, not yet pushed or released (strut branch
-   `feature/peer-person-links`, `plans/peer-person-links.md` §2):
-   `PUT /peers/:id/people/:actor { token }` sets and renews a person's
-   token, `DELETE` the same path removes it, and `PUT /peers/:id` may
-   leave out `token`. Two things change for the box's link then:
-   - **Its Remove** becomes `PUT /peers/:id { baseUrl, label }` with no
-     token while anyone keeps their own link, and `DELETE /peers/:id` only
-     when none does: `DELETE` drops every person's token with the record.
-   - **Every `PUT /peers/:id` for it carries its token,** as connect and
-     renewal do now: one sent without `token` drops the box's link.
+   call, and a member's links removed with them. Built on
+   `feature/peering-person-links`, on strut's calls (stakwork/strut#961,
+   `plans/peer-person-links.md` §2):
+   - **Connect and renewal:** `PUT /peers/:id/people/:actor { token }`;
+     when strut has no record, `PUT /peers/:id { baseUrl, label }` first,
+     with no token. Every `PUT /peers/:id` for the box's link carries its
+     token: one sent without drops it.
+   - **Remove:** a person's own is `DELETE /peers/:id/people/:actor`; the
+     box's is `PUT /peers/:id { baseUrl, label }` with no token while
+     anyone keeps their own; the last link of either kind is
+     `DELETE /peers/:id`, which drops every person's token with the
+     record.
+   - **On B,** a new grant replaces an older one only for the box's link,
+     which A has one of. A person's own are each their own grant: B can't
+     tell the people on A apart, and one person's link must not end
+     another's.
 5. **Only if chosen:** Remove at once (question 1), in strut, then here.

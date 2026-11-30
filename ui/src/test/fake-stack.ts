@@ -23,7 +23,9 @@
  *               committed and pushed, pulled and closed), /publisher and
  *               its listings on the indexes it follows (each index's desk
  *               decides as strut's does), /peers (the records, never a
- *               token) and /peers/tokens (a person token, kept to check),
+ *               token; a box's token or none, and people's own under
+ *               /peers/:id/people/:actor) and /peers/tokens (a person
+ *               token, kept to check),
  *               /voice/calls (strut
  *               specs/API.md): a call's answer carries a real LiveKit token
  *               for `livekit` (default `livekit-server --dev`), but no agent
@@ -352,8 +354,10 @@ export interface FakeState {
   keySetUnread: boolean;
   /** strut's deployment secret store (`PUT /secrets/:name`). */
   deploymentSecrets: Map<string, string>;
-  /** Strut's peer records (`PUT /peers/:id`), the other struts it may call, with the token it holds for each. */
-  peers: Map<string, { id: string; baseUrl: string; token: string; label?: string }>;
+  /** Strut's peer records (`PUT /peers/:id`), the other struts it may call, with the box's token for each, or none. */
+  peers: Map<string, { id: string; baseUrl: string; token?: string; label?: string }>;
+  /** People's own tokens for a peer (`PUT /peers/:id/people/:actor`), by `<id>/<actor>`. */
+  peerPeople: Map<string, string>;
   /** Each person token strut minted (`POST /peers/tokens`): whom it stands for, until when (ms). Strut keeps none; the fake does, to check. */
   personTokens: Map<string, { actor: string; exp: number }>;
   /** Names strut has a value for in its environment, which `GET /secrets` never lists: what compose hands it, as a box's `PODS_URL` and `PODS_TOKEN`. */
@@ -596,6 +600,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     keySetUnread: false,
     deploymentSecrets: new Map(),
     peers: new Map(),
+    peerPeople: new Map(),
     personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
@@ -1048,7 +1053,12 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     }
     // Peers (strut src/peers.ts): GET never returns a token; a person token
     // lives `days` (0 < days ≤ 365), and strut keeps none.
-    const peerInfo = (p: { id: string; baseUrl: string; label?: string }) => ({ id: p.id, baseUrl: p.baseUrl, ...(p.label ? { label: p.label } : {}) });
+    const peerInfo = (p: { id: string; baseUrl: string; token?: string; label?: string }) => ({
+      id: p.id,
+      baseUrl: p.baseUrl,
+      ...(p.token ? { token: true } : {}),
+      ...(p.label ? { label: p.label } : {}),
+    });
     if (path === "/peers" && m === "GET") {
       const listed = [...state.peers.values()].sort((a, b) => a.id.localeCompare(b.id)).map(peerInfo);
       return send(res, 200, { peers: listed });
@@ -1067,14 +1077,35 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (peer && m === "PUT") {
       const id = peer[1]!;
       if (typeof body?.baseUrl !== "string" || !/^https?:\/\/\S+$/.test(body.baseUrl)) return send(res, 400, { error: "baseUrl must be an http(s) URL" });
-      if (typeof body?.token !== "string" || !body.token) return send(res, 400, { error: "token (non-empty string) is required" });
-      const record = { id, baseUrl: body.baseUrl.replace(/\/+$/, ""), token: body.token, ...(typeof body.label === "string" && body.label ? { label: body.label } : {}) };
+      if (body?.token !== undefined && (typeof body.token !== "string" || !body.token)) return send(res, 400, { error: "token, when given, is a non-empty string" });
+      // Replaces the record and the box's token (none without one); people's own tokens stay.
+      const record = {
+        id,
+        baseUrl: body.baseUrl.replace(/\/+$/, ""),
+        ...(typeof body.token === "string" ? { token: body.token } : {}),
+        ...(typeof body.label === "string" && body.label ? { label: body.label } : {}),
+      };
       state.peers.set(id, record);
       return send(res, 200, { ok: true, ...peerInfo(record) });
     }
     if (peer && m === "DELETE") {
       if (!state.peers.delete(peer[1]!)) return send(res, 404, { error: `peer "${peer[1]}" not found` });
+      for (const k of [...state.peerPeople.keys()]) if (k.startsWith(`${peer[1]}/`)) state.peerPeople.delete(k);
       return send(res, 200, { ok: true, id: peer[1] });
+    }
+    const person = path.match(/^\/peers\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\/people\/([^/]+)$/);
+    if (person && (m === "PUT" || m === "DELETE")) {
+      const id = person[1]!;
+      const actor = decodeURIComponent(person[2]!);
+      const key = `${id}/${actor}`;
+      if (m === "DELETE") {
+        if (!state.peerPeople.delete(key)) return send(res, 404, { error: `no token of ${actor} for peer "${id}"` });
+        return send(res, 200, { ok: true, id, actor });
+      }
+      if (!state.peers.has(id)) return send(res, 404, { error: `peer "${id}" not found` });
+      if (typeof body?.token !== "string" || !body.token) return send(res, 400, { error: "token (non-empty string) is required" });
+      state.peerPeople.set(key, body.token);
+      return send(res, 200, { ok: true, id, actor });
     }
     const mine = path.match(/^\/actors\/([^/]+)\/secrets$/);
     if (mine && m === "GET") {

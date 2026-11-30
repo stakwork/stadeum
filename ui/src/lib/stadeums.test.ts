@@ -12,10 +12,13 @@ const {
   allow,
   allowQuery,
   asOrigin,
+  forgetLinks,
+  linksOf,
   removeGrant,
   removeLink,
   renewLinks,
   readAllowAsk,
+  signState,
   slug,
   startConnect,
   strutOk,
@@ -39,6 +42,7 @@ let fake: FakeStack;
 const saved = { ...process.env };
 const realFetch = globalThis.fetch;
 let ada: User; // A's admin
+let al: User; // A's member
 let bo: User; // B's admin
 let mo: User; // B's member
 
@@ -80,9 +84,11 @@ beforeEach(async () => {
   await db.peerGrant.deleteMany();
   await db.peerLink.deleteMany();
   ada = await person("ada@dev.example.com", "ada-a1", "admin");
+  al = await person("al@dev.example.com", "al-a2", "member");
   bo = await person("bo@team.example.com", "bo-b1", "admin");
   mo = await person("mo@team.example.com", "mo-b2", "member");
   fake.state.peers.clear();
+  fake.state.peerPeople.clear();
   fake.state.personTokens.clear();
   fake.state.requests.length = 0;
   who.user = null;
@@ -92,31 +98,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Who connects on A, and whether for everyone there: A's admin for everyone, unless said. */
+type Asker = { asker?: User; everyone?: boolean };
+
 /** A's Connect, B's Allow as `allower`: where B sends the browser back to A. */
-async function allowed(allower: User = bo): Promise<URL> {
-  const started = await as(A, () => startConnect(ada, "team.example.com"));
+async function allowed(allower: User = bo, { asker = ada, everyone = true }: Asker = {}): Promise<URL> {
+  const started = await as(A, () => startConnect(asker, "team.example.com", everyone));
   if (!started.ok) throw new Error(started.error);
   const page = new URL(started.url);
   expect(page.origin + page.pathname).toBe(`${B}/allow`);
   const ask = await as(B, () => readAllowAsk(page.searchParams));
-  expect(ask).toMatchObject({ client: A, redirect: `${A}/api/stadeums/callback`, everyone: true });
+  expect(ask).toMatchObject({ client: A, redirect: `${A}/api/stadeums/callback`, everyone });
   who.user = allower;
   const res = await as(B, () => allowRoute(new NextRequest(`${B}/api/stadeums/allow?${allowQuery(ask!)}`, { method: "POST", headers: { origin: B } })));
   expect(res.status).toBe(303);
   return new URL(res.headers.get("location")!);
 }
 
-/** The browser lands back on A's callback, signed in as A's admin. */
-const land = (back: URL) => {
-  who.user = ada;
+/** The browser lands back on A's callback, signed in as the person who connected. */
+const land = (back: URL, asker: User = ada) => {
+  who.user = asker;
   return as(A, () => callbackRoute(new NextRequest(`${A}${back.pathname}${back.search}`)));
 };
 
-async function connected() {
-  const res = await land(await allowed());
+/** A link to B, allowed there by B's admin: the box's, unless said. */
+async function connected({ asker = ada, everyone = true }: Asker = {}) {
+  const res = await land(await allowed(bo, { asker, everyone }), asker);
   expect(res.status).toBe(302);
   expect(res.headers.get("location")).toBe(`${A}/me`);
-  return (await db.peerLink.findUniqueOrThrow({ where: { origin: B } }))!;
+  return db.peerLink.findFirstOrThrow({ where: { origin: B, userId: everyone ? null : asker.id } });
 }
 
 describe("connecting another Stadeum", () => {
@@ -128,32 +138,34 @@ describe("connecting another Stadeum", () => {
 
     const peer = fake.state.peers.get("example-team");
     expect(peer).toMatchObject({ baseUrl: "https://strut.team.example.com", label: "Example Team" });
-    const minted = fake.state.personTokens.get(peer!.token);
+    const minted = fake.state.personTokens.get(peer!.token!);
     expect(minted?.actor).toBe("bo-b1");
     expect(minted!.exp - Date.now()).toBeGreaterThan(23 * 3_600_000);
     expect(minted!.exp - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
 
-    const link = await db.peerLink.findUniqueOrThrow({ where: { origin: B } });
-    expect(link).toMatchObject({ name: "Example Team", peerId: "example-team", strutUrl: "https://strut.team.example.com" });
+    const link = await db.peerLink.findFirstOrThrow({ where: { origin: B } });
+    expect(link).toMatchObject({ name: "Example Team", peerId: "example-team", strutUrl: "https://strut.team.example.com", userId: null });
     expect(link.refreshTokenEnc).toMatch(/^v1:/);
     const grant = await db.peerGrant.findFirstOrThrow({ where: { clientOrigin: A } });
     expect(grant).toMatchObject({ userId: bo.id, everyone: true, codeHash: null, codeChallenge: null });
     expect(grant.refreshHash).toBeTruthy();
 
     // No token rode in a URL: not the browser's, not strut's.
-    expect(back.href).not.toContain(peer!.token);
-    for (const r of fake.state.requests) expect(r).not.toContain(peer!.token);
+    expect(back.href).not.toContain(peer!.token!);
+    for (const r of fake.state.requests) expect(r).not.toContain(peer!.token!);
   });
 
-  it("refuses an address with no Stadeum, this box, one already connected, and a member", async () => {
+  it("refuses an address with no Stadeum, this box, one already connected, and a member for everyone", async () => {
     await as(A, async () => {
-      expect(await startConnect(ada, "nothing.example.com")).toEqual({ ok: false, error: "No Stadeum at nothing.example.com." });
-      expect(await startConnect(ada, "bifrost:8181")).toEqual({ ok: false, error: "No Stadeum at bifrost:8181." });
-      expect(await startConnect(ada, "https://dev.example.com/")).toEqual({ ok: false, error: "That's this Stadeum." });
-      expect(await startConnect({ ...ada, role: "member" }, "team.example.com")).toMatchObject({ ok: false, error: "Only an admin can connect another Stadeum." });
+      expect(await startConnect(ada, "nothing.example.com", true)).toEqual({ ok: false, error: "No Stadeum at nothing.example.com." });
+      expect(await startConnect(ada, "bifrost:8181", true)).toEqual({ ok: false, error: "No Stadeum at bifrost:8181." });
+      expect(await startConnect(ada, "https://dev.example.com/", true)).toEqual({ ok: false, error: "That's this Stadeum." });
+      expect(await startConnect(al, "team.example.com", true)).toEqual({ ok: false, error: "Only an admin can connect for everyone." });
     });
     await connected();
-    expect(await as(A, () => startConnect(ada, "team.example.com"))).toEqual({ ok: false, error: "Already connected." });
+    expect(await as(A, () => startConnect(ada, "team.example.com", true))).toEqual({ ok: false, error: "Already connected." });
+    // The box's link is there: a person may still connect their own.
+    expect(await as(A, () => startConnect(ada, "team.example.com", false))).toMatchObject({ ok: true });
   });
 
   it("numbers the peer id when strut has a peer of that name", async () => {
@@ -193,7 +205,7 @@ describe("connecting another Stadeum", () => {
   });
 
   it("lets only an admin allow", async () => {
-    const started = await as(A, () => startConnect(ada, "team.example.com"));
+    const started = await as(A, () => startConnect(ada, "team.example.com", true));
     const ask = await as(B, () => readAllowAsk(new URL((started as { url: string }).url).searchParams));
     who.user = mo;
     const res = await as(B, () => allowRoute(new NextRequest(`${B}/api/stadeums/allow?${allowQuery(ask!)}`, { method: "POST", headers: { origin: B } })));
@@ -242,12 +254,12 @@ describe("renewal and Remove", () => {
 
   it("renews a token with half its life left, into the same peer record", async () => {
     const link = await connected();
-    const first = fake.state.peers.get(link.peerId)!.token;
+    const first = fake.state.peers.get(link.peerId)!.token!;
     await as(A, () => renewLinks());
     expect(fake.state.peers.get(link.peerId)!.token).toBe(first); // a day left: not yet
     await due();
     await as(A, () => renewLinks());
-    const renewed = fake.state.peers.get(link.peerId)!.token;
+    const renewed = fake.state.peers.get(link.peerId)!.token!;
     expect(renewed).not.toBe(first);
     expect(fake.state.personTokens.get(renewed)?.actor).toBe("bo-b1");
     const after = await db.peerLink.findUniqueOrThrow({ where: { id: link.id } });
@@ -291,7 +303,7 @@ describe("renewal and Remove", () => {
 
   it("removes on A at once, and tells B, which drops the grant", async () => {
     const link = await connected();
-    await as(A, () => removeLink(link.id));
+    await as(A, () => removeLink(ada, link.id));
     expect(fake.state.peers.has(link.peerId)).toBe(false);
     expect(await db.peerLink.count()).toBe(0);
     expect(await db.peerGrant.count()).toBe(0);
@@ -301,6 +313,126 @@ describe("renewal and Remove", () => {
     await connected();
     await db.user.delete({ where: { id: bo.id } });
     expect(await db.peerGrant.count()).toBe(0);
+  });
+});
+
+describe("a person's own link", () => {
+  /** A's strut: the record for B, and each person's own token on it. */
+  const record = (id = "example-team") => fake.state.peers.get(id);
+  const own = (actor: string, id = "example-team") => fake.state.peerPeople.get(`${id}/${actor}`);
+
+  it("puts a member's own token under their actor, on a record with no box token", async () => {
+    const link = await connected({ asker: al, everyone: false });
+    expect(link).toMatchObject({ userId: al.id, peerId: "example-team" });
+    expect(record()).toEqual({ id: "example-team", baseUrl: "https://strut.team.example.com", label: "Example Team" });
+    expect(fake.state.personTokens.get(own("al-a2")!)?.actor).toBe("bo-b1");
+    const grant = await db.peerGrant.findFirstOrThrow({ where: { clientOrigin: A } });
+    expect(grant.everyone).toBe(false);
+    expect(await as(A, () => startConnect(al, "team.example.com", false))).toEqual({ ok: false, error: "Already connected." });
+  });
+
+  it("shares the box's peer id, whichever came first, and keeps each kind's token", async () => {
+    const box = await connected();
+    const boxToken = record()!.token;
+    const mine = await connected({ asker: al, everyone: false });
+    expect(mine.peerId).toBe(box.peerId);
+    expect(record()!.token).toBe(boxToken);
+    expect(own("al-a2")).toBeTruthy();
+    // On B, two grants for its admin: one of each kind.
+    expect(await db.peerGrant.count({ where: { userId: bo.id, refreshHash: { not: null } } })).toBe(2);
+
+    await db.peerLink.delete({ where: { id: box.id } });
+    fake.state.peers.set("example-team", { ...record()!, token: undefined });
+    const again = await connected();
+    expect(again.peerId).toBe("example-team");
+    expect(record()!.token).toBeTruthy();
+    expect(own("al-a2")).toBeTruthy();
+  });
+
+  it("keeps two people's own links allowed by one account there", async () => {
+    await connected({ asker: ada, everyone: false });
+    await connected({ asker: al, everyone: false });
+    expect(await db.peerGrant.count({ where: { everyone: false, refreshHash: { not: null } } })).toBe(2);
+    await db.peerLink.updateMany({ data: { tokenExp: new Date(Date.now() + 3_600_000) } });
+    await as(A, () => renewLinks());
+    expect(await db.peerLink.count()).toBe(2);
+    expect(own("ada-a1")).toBeTruthy();
+    expect(own("al-a2")).toBeTruthy();
+  });
+
+  it("renews each kind into its own place", async () => {
+    await connected();
+    await connected({ asker: al, everyone: false });
+    const [boxToken, alToken] = [record()!.token, own("al-a2")];
+    await db.peerLink.updateMany({ data: { tokenExp: new Date(Date.now() + 3_600_000) } });
+    await as(A, () => renewLinks());
+    expect(record()!.token).not.toBe(boxToken);
+    expect(own("al-a2")).not.toBe(alToken);
+    expect(fake.state.personTokens.get(own("al-a2")!)?.actor).toBe("bo-b1");
+  });
+
+  it("drops only the person's token when B ends their grant", async () => {
+    await connected();
+    await connected({ asker: al, everyone: false });
+    await db.peerGrant.deleteMany({ where: { everyone: false } });
+    await db.peerLink.updateMany({ data: { tokenExp: new Date(Date.now() + 3_600_000) } });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await as(A, () => renewLinks());
+    expect(own("al-a2")).toBeUndefined();
+    expect(record()!.token).toBeTruthy();
+    expect(await db.peerLink.count()).toBe(1);
+  });
+
+  it("removes the box's link and keeps the record for those with their own, until the last goes", async () => {
+    const box = await connected();
+    const mine = await connected({ asker: al, everyone: false });
+    await as(A, () => removeLink(ada, box.id));
+    expect(record()).toEqual({ id: "example-team", baseUrl: "https://strut.team.example.com", label: "Example Team" });
+    expect(own("al-a2")).toBeTruthy();
+    expect(await db.peerGrant.count({ where: { everyone: true } })).toBe(0);
+
+    await as(A, () => removeLink(al, mine.id));
+    expect(record()).toBeUndefined();
+    expect(fake.state.peerPeople.size).toBe(0);
+    expect(await db.peerLink.count()).toBe(0);
+    expect(await db.peerGrant.count()).toBe(0);
+  });
+
+  it("removes a person's own and keeps the box's", async () => {
+    await connected();
+    const mine = await connected({ asker: al, everyone: false });
+    await as(A, () => removeLink(al, mine.id));
+    expect(own("al-a2")).toBeUndefined();
+    expect(record()!.token).toBeTruthy();
+  });
+
+  it("lets the box's link be removed by an admin alone, and a person's own by them alone", async () => {
+    const box = await connected();
+    const mine = await connected({ asker: al, everyone: false });
+    await as(A, () => removeLink(al, box.id));
+    await as(A, () => removeLink(ada, mine.id));
+    expect(await db.peerLink.count()).toBe(2);
+    expect(record()!.token).toBeTruthy();
+    expect(own("al-a2")).toBeTruthy();
+  });
+
+  it("refuses a member's state for everyone at the callback", async () => {
+    const { state } = await as(A, () => signState({ origin: B, actor: al.actor, everyone: true }));
+    const res = await land(new URL(`${A}/api/stadeums/callback?code=c&state=${encodeURIComponent(state)}`), al);
+    expect(res.status).toBe(403);
+    expect(await db.peerLink.count()).toBe(0);
+  });
+
+  it("takes a person's links out of strut, and off B, when they are removed here", async () => {
+    await connected();
+    await connected({ asker: al, everyone: false });
+    const links = await linksOf(al.id);
+    await db.user.delete({ where: { id: al.id } });
+    await as(A, () => forgetLinks(links));
+    expect(own("al-a2")).toBeUndefined();
+    expect(record()!.token).toBeTruthy();
+    expect(await db.peerGrant.count({ where: { everyone: false } })).toBe(0);
+    expect(await db.peerLink.count()).toBe(1);
   });
 });
 

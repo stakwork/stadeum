@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
 import { isRole } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
+import { forgetLinks, linksOf } from "@/lib/stadeums";
 import { deleteDelegation } from "@/lib/strut/client";
 
 export type FormState = { ok?: string; error?: string };
@@ -45,9 +46,12 @@ export async function changeRole(form: FormData) {
 export async function removeMember(form: FormData) {
   const me = await requireAdmin();
   const id = String(form.get("id"));
+  const links = await linksOf(id);
   const removed = await removeUser(me, id);
   if (!removed.user) return;
   const target = removed.user;
+  // Their own links to other Stadeums: out of strut, and each other box told.
+  await forgetLinks(links);
   // Strut should stop billing to someone who has left. Best-effort: the
   // person can no longer sign in either way.
   await deleteDelegation(target.actor).catch((err) =>

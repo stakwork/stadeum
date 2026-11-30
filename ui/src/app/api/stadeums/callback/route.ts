@@ -10,8 +10,9 @@ import { finishConnect, verifyState } from "@/lib/stadeums";
  * `GET /api/stadeums/callback?code=&state=`: the other Stadeum sends the
  * browser back here after Allow, or with `error` after Cancel. It refuses a
  * state this box didn't sign for this person within the hour, trades the
- * code server to server, puts the token in strut's peer record and keeps
- * the link (lib/stadeums.ts). Then the Account page.
+ * code server to server, puts the token in strut (the peer record's, for
+ * everyone here, or the person's own) and keeps the link (lib/stadeums.ts).
+ * Then the Account page.
  */
 export const dynamic = "force-dynamic";
 
@@ -31,8 +32,8 @@ export async function GET(req: NextRequest) {
   if (q.get("error")) return goTo(back);
   const code = q.get("code");
   if (!code) return refusal(400, "The other Stadeum sent no code.", back);
-  if (!isAdmin(user.role)) return refusal(403, "Only an admin can connect another Stadeum.", back);
-  const done = await finishConnect(checked.state, code);
+  if (checked.state.everyone && !isAdmin(user.role)) return refusal(403, "Only an admin can connect for everyone.", back);
+  const done = await finishConnect(checked.state, code, user);
   if (!done.ok) return refusal(done.status, done.message, back);
   return goTo(back);
 }
