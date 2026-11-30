@@ -1348,6 +1348,17 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   JSON through unchanged. Stream names, group and retention are as before.
   A restart of the sidecar (`docker compose --profile cloudwatch up -d
   fluent-bit`) applies a changed config.
+- **Access log.** Caddy writes a JSON access line to stdout for all three
+  sites (the `(access_log)` snippet in `stack/caddy/Caddyfile`), so the
+  shipper carries it like any other line, wrapped as
+  `{"log":"<caddy json line>",...}`. Each line has `request.remote_ip`,
+  `request.client_ip`, `request.host`, `request.method`, `request.uri` (the
+  path alone), `status`, `duration`, `size` and `ua` (the User-Agent). The
+  Cloud Advisor scan needs the client IP. Removed on purpose: the query
+  string (tokens travel there), all request headers (Authorization, Cookie,
+  `x-macaroon`), the TLS block and all response headers. Behind a load
+  balancer or proxy, set `trusted_proxies` in the Caddyfile's `servers`
+  block, or `client_ip` is the proxy's address.
 - **Why a sidecar, not the `awslogs` driver.** A logging driver is chosen
   per container in the compose file, so `.env` could turn it on only by
   changing every service's logging, and `docker compose logs` does not read
