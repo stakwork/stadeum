@@ -536,7 +536,7 @@ configure() {
     note "one sign-in provider is needed: a server has no other way in"
   done
   optional STADEUM_ADMIN_EMAIL "The first admin's email (Enter: whoever signs in first becomes admin)" check_admin_email
-  optional STADEUM_ORG_NAME "Your organisation's name, shown beside the logo (Enter to skip)" any
+  optional STADEUM_ORG_NAME "Your organisation's name, shown beside the logo (Enter: the first part of the address)" any
   [ -z "${STADEUM_MODEL_PROVIDERS:-}" ] || setting STADEUM_MODEL_PROVIDERS "Model providers" check_model_providers secret
   # Calls: the LiveKit server's keys. Without them the box runs with calls off.
   optional LIVEKIT_URL "LiveKit server for calls (Enter for wss://livekit.sphinx.chat)" any

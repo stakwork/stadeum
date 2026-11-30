@@ -701,7 +701,8 @@ checked".
   box works on another through strut's peers, and every Stadeum plays both
   sides with nothing registered in advance.
   - `GET /.well-known/stadeum`, public: `{ name, strut }`, the org's name
-    (already on the sign-in page) and strut's public URL.
+    (already on the sign-in page: `STADEUM_ORG_NAME`, else the first part
+    of the box's address) and strut's public URL.
   - **Two kinds of link.** The box's, for everyone here, an admin's: its
     token is the peer record's own. A person's own: strut keeps it under
     their actor and uses it in place of the box's for their work. Every
@@ -734,13 +735,18 @@ checked".
     since the box that allows can't tell the people there apart.
   - The callback trades the code server to server and puts the token in
     strut: the box's in the peer record (`PUT /peers/:id { baseUrl, token,
-    label }`), a person's under their actor (`PUT
+    label, description }`), a person's under their actor (`PUT
     /peers/:id/people/:actor { token }`, the record made first with no
     token when strut has none). The id is the one the box's other links
-    have, else its name as a slug. It keeps the link (`PeerLink`, the
+    have, else the first part of the address typed, numbered when taken:
+    never the other box's name, which repeats. The label is that name, the
+    description `The Stadeum at <host>`. It keeps the link (`PeerLink`, the
     renewal credential AES-256-GCM). The upkeep loop renews each token
-    every hour once less than half a day is left; `invalid_grant` means the
-    other box removed it, and the link goes here and in strut.
+    every hour once less than half a day is left, and at once a link whose
+    id doesn't follow its address: its token goes into the record at the
+    new id and out of the old one, which goes with the last link on it.
+    `invalid_grant` means the other box removed it, and the link goes here
+    and in strut.
   - Remove on the asking box (the box's link by an admin, a person's own by
     them, and a person's own when they are removed here) takes the token
     out of strut at once: the person's, or the record's, keeping the record
@@ -873,7 +879,7 @@ checked".
   types nothing: `base` is `STRUT_PUBLIC_URL`; the name is the box's
   publisher name, set with `PUT /publisher { name }` on the first listing
   to the first segment most of its packages share; the description is the
-  row's own, else `STADEUM_ORG_NAME`. The first ask mints the public key
+  row's own, else the org's name. The first ask mints the public key
   and an empty public catalog, which the index fetches at
   `<base>/packages/catalog?public=1` to prove the key. The line then reads
   **Listed** (the name with the box's public key on the index's signed

@@ -37,6 +37,7 @@ developer pastes B's key into A by hand.
 | 1 | Where the screen lives | **Stadeum**, not strut's web UI, which is Evan's debugging UI as strut's developer (Evan, 2026-11-29) |
 | 2 | What people see | **The three screens of §2.1 to §2.3** (Evan: "good UX") |
 | 3 | Kinds of link | **Both, simply:** a box's link for everyone, and a person's own. Evan: an org could have three Stadeums with "the ops guy setting them up for everyone", where users "just stay on the central one" and never see the other boxes' UI, "but i could also see links by person being useful" |
+| 4 | A box's name | **The name it was given at setup** when `STADEUM_ORG_NAME` is blank: the first part of its address (`peel` for peel.stakwork.ai), never the slug `org`. Evan, 2026-11-30, after three linked boxes each called themselves "org": "when we set up the Stadeum, we gave it a name!!! (peel, openlaw, legal-benchmarks, etc...) isnt that the org name?" |
 
 ## Design in one paragraph
 
@@ -133,7 +134,7 @@ When it can't be allowed:
 
 Back on A, the section lists each link: B's name, its address, and
 **Remove**, with the line **For everyone here** or **Just you** and the
-hint **Ask for it as @example-team**. Everyone on A sees the box's links,
+hint **Ask for it as @team**. Everyone on A sees the box's links,
 so they know what to ask for; only an admin removes one. A person's own
 links are theirs alone, to see and to remove.
 
@@ -177,10 +178,17 @@ the person: **dev.example.com**, **Works here as you** (for a box's link,
    allowed). It answers `{ access_token, expires_in, refresh_token, name,
    strut }`: the token, a credential to renew it, B's name and B's strut
    address.
-4. **Into A's strut.** A picks the peer id from B's name
-   (`example-team`; numbered if taken), writes `PUT /peers/:id { baseUrl,
-   token, label }` to its own strut, keeps the link (§3.4), and shows the
-   Account page.
+4. **Into A's strut.** A picks the peer id from the address the person
+   typed, the first part of its host (`team`; numbered if taken), not
+   from B's name: the host is what the exchange proves, and names repeat
+   (Open, proposal 10). It writes `PUT /peers/:id { baseUrl, token, label,
+   description }` to its own strut, the label B's name and the
+   description `The Stadeum at team.example.com`, so the assistant
+   matches either. It keeps the link (§3.4) and shows the Account page.
+   A link whose id doesn't follow its address (one named after its box,
+   as the first were) moves at the next hourly renewal: strut has no
+   rename, so its token goes into a record at the new id and out of the
+   old one, which goes with the last link on it.
 5. **Renewal.** Tokens last a day (Open, proposal 5). A's upkeep loop
    (`ui/src/instrumentation-node.ts`) renews each one with half its life
    left: `grant_type=refresh_token` to the same route. B mints a fresh
@@ -225,7 +233,8 @@ It can't take the rest:
 ### 3.3 How A learns B's name and strut address
 
 `GET /.well-known/stadeum` on every Stadeum, public: `{ name, strut }`,
-the org's name (`STADEUM_ORG_NAME`, already on its sign-in page) and its
+the org's name (`STADEUM_ORG_NAME`, already on its sign-in page, else
+the first part of its address: Decided 4) and its
 strut's public URL. It is stadeum-ui's, so strut needs nothing for it. A
 reads it before sending anyone to B, so a typo fails on A's own page.
 
@@ -251,7 +260,7 @@ A goes on renewing.
   shows their conversations to them.
 - **The one rule that joins them:** when a run reaches another Stadeum,
   strut uses the person's own link if they have one, else the box's. Both
-  kinds of link to one box share one peer id, `@example-team`, so a
+  kinds of link to one box share one peer id, `@team`, so a
   person asks for it the same way either way.
 
 **Order:** the box's link first (steps 1 and 2), with no strut change.
@@ -350,6 +359,7 @@ No new container, setting or secret.
 | 7 | **With a box's link, B doesn't know who on A asked** | B sees the account that allowed it. Who asked is only on A, in the job that started the work |
 | 8 | **B lists what a person allowed, with Remove** (§2.4) | Remove on B needs a place. Not one of the three approved screens |
 | 9 | **For everyone here starts unticked** | The box's link makes everyone on A work on B as the account that allowed it, the larger grant, so it is the one an admin ticks on purpose |
+| 10 | **The peer id from B's address, not its name** (§3.1, step 4), with the address in the record's `description` | The host is what the exchange proves (§6.2), and is B's own: names repeat, as an org's boxes share its name and every box left unnamed was once `org` |
 
 ### Questions
 
@@ -365,11 +375,12 @@ No new container, setting or secret.
 3. **Members allowing.** When may a member of B allow? It needs a person
    token that opens no more than the member's own session, which is a
    strut change.
-4. **The peer id.** From B's name, numbered when two boxes share one. May
+4. **The peer id.** From B's address, numbered when two share one. May
    a person rename it?
 5. **What A's assistant is told about B.** The record's `description` and
    `repos` help a model choose a peer. B could publish a sentence in
-   `/.well-known/stadeum`; at first, the label alone.
+   `/.well-known/stadeum`; at first, its name (the label) and its address
+   (the description).
 6. **A box whose address changes.** Renewal follows a new strut address,
    but not a new stadeum address. Is reconnecting enough?
 

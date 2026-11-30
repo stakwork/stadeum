@@ -10,6 +10,18 @@ const trimmed = (name: string): string | undefined => {
 
 const stripSlash = (u: string) => u.replace(/\/+$/, "");
 
+/** The first part of an address's host (`peel` for `https://peel.stakwork.ai`): the name a box was given at setup. None for an IP address. */
+export function hostName(url: string): string | undefined {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+  if (!host || host.startsWith("[") || /^[\d.]+$/.test(host)) return undefined;
+  return host.split(".")[0] || undefined;
+}
+
 export const env = {
   devLogin: () => process.env.STADEUM_DEV_LOGIN === "1",
   allowedDomains: (): string[] =>
@@ -20,8 +32,12 @@ export const env = {
   /** The first admin, named at install: lower-cased, as `admit` compares. */
   adminEmail: () => trimmed("STADEUM_ADMIN_EMAIL")?.toLowerCase(),
   orgSlug: () => trimmed("STADEUM_ORG_SLUG") ?? "org",
-  /** Shown beside the wordmark and in sign-in copy. */
-  orgName: () => trimmed("STADEUM_ORG_NAME") ?? trimmed("STADEUM_ORG_SLUG") ?? "Your organisation",
+  /**
+   * Shown beside the wordmark, on sign-in and to other Stadeums: STADEUM_ORG_NAME,
+   * else the box's name from its address (`peel` for peel.stakwork.ai). Never the
+   * slug, which names the org's signing identity and is `org` unless set.
+   */
+  orgName: () => trimmed("STADEUM_ORG_NAME") ?? hostName(env.publicUrl()) ?? "Your organisation",
   sharedToken: () => trimmed("SHARED_API_TOKEN"),
   /** The org identity file the stack's bootstrap writes (docs/mothership-spec.md). Set = the stack owns the key. */
   orgKeyFile: () => trimmed("STADEUM_ORG_KEY_FILE"),

@@ -355,7 +355,7 @@ export interface FakeState {
   /** strut's deployment secret store (`PUT /secrets/:name`). */
   deploymentSecrets: Map<string, string>;
   /** Strut's peer records (`PUT /peers/:id`), the other struts it may call, with the box's token for each, or none. */
-  peers: Map<string, { id: string; baseUrl: string; token?: string; label?: string }>;
+  peers: Map<string, { id: string; baseUrl: string; token?: string; label?: string; description?: string }>;
   /** People's own tokens for a peer (`PUT /peers/:id/people/:actor`), by `<id>/<actor>`. */
   peerPeople: Map<string, string>;
   /** Each person token strut minted (`POST /peers/tokens`): whom it stands for, until when (ms). Strut keeps none; the fake does, to check. */
@@ -1084,6 +1084,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         baseUrl: body.baseUrl.replace(/\/+$/, ""),
         ...(typeof body.token === "string" ? { token: body.token } : {}),
         ...(typeof body.label === "string" && body.label ? { label: body.label } : {}),
+        ...(typeof body.description === "string" && body.description ? { description: body.description } : {}),
       };
       state.peers.set(id, record);
       return send(res, 200, { ok: true, ...peerInfo(record) });

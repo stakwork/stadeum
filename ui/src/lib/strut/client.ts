@@ -1368,12 +1368,12 @@ export async function listPeerIds(): Promise<string[]> {
 }
 
 /**
- * `PUT /peers/:id { baseUrl, token?, label }`: another strut this one may
+ * `PUT /peers/:id { baseUrl, token?, label, description }`: another strut this one may
  * call. `token` is the box's, for everyone here; without one the record is
  * only where the peer is, for the people who hold their own, and a box's
  * token already there is dropped. People's own tokens are kept either way.
  */
-export async function putPeer(id: string, peer: { baseUrl: string; token?: string; label: string }): Promise<void> {
+export async function putPeer(id: string, peer: { baseUrl: string; token?: string; label: string; description?: string }): Promise<void> {
   const path = `/peers/${encodeURIComponent(id)}`;
   const res = await strutFetch("PUT", path, peer);
   if (!res.ok) await fail("PUT", path, res);

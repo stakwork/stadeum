@@ -12,6 +12,7 @@ const {
   allow,
   allowQuery,
   asOrigin,
+  followsAddress,
   forgetLinks,
   linksOf,
   removeGrant,
@@ -23,6 +24,7 @@ const {
   startConnect,
   strutOk,
   token,
+  wellKnown,
 } = await import("./stadeums");
 const { GET: wellKnownRoute } = await import("@/app/.well-known/stadeum/route");
 const { POST: tokenRoute } = await import("@/app/api/stadeums/token/route");
@@ -136,15 +138,21 @@ describe("connecting another Stadeum", () => {
     const res = await land(back);
     expect(res.status).toBe(302);
 
-    const peer = fake.state.peers.get("example-team");
-    expect(peer).toMatchObject({ baseUrl: "https://strut.team.example.com", label: "Example Team" });
+    const peer = fake.state.peers.get("team");
+    expect(peer).toEqual({
+      id: "team",
+      baseUrl: "https://strut.team.example.com",
+      token: expect.any(String),
+      label: "Example Team",
+      description: "The Stadeum at team.example.com",
+    });
     const minted = fake.state.personTokens.get(peer!.token!);
     expect(minted?.actor).toBe("bo-b1");
     expect(minted!.exp - Date.now()).toBeGreaterThan(23 * 3_600_000);
     expect(minted!.exp - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
 
     const link = await db.peerLink.findFirstOrThrow({ where: { origin: B } });
-    expect(link).toMatchObject({ name: "Example Team", peerId: "example-team", strutUrl: "https://strut.team.example.com", userId: null });
+    expect(link).toMatchObject({ name: "Example Team", peerId: "team", strutUrl: "https://strut.team.example.com", userId: null });
     expect(link.refreshTokenEnc).toMatch(/^v1:/);
     const grant = await db.peerGrant.findFirstOrThrow({ where: { clientOrigin: A } });
     expect(grant).toMatchObject({ userId: bo.id, everyone: true, codeHash: null, codeChallenge: null });
@@ -169,10 +177,22 @@ describe("connecting another Stadeum", () => {
   });
 
   it("numbers the peer id when strut has a peer of that name", async () => {
-    fake.state.peers.set("example-team", { id: "example-team", baseUrl: "https://elsewhere.example.org", token: "theirs" });
+    fake.state.peers.set("team", { id: "team", baseUrl: "https://elsewhere.example.org", token: "theirs" });
     const link = await connected();
-    expect(link.peerId).toBe("example-team-2");
-    expect(fake.state.peers.get("example-team")?.token).toBe("theirs");
+    expect(link.peerId).toBe("team-2");
+    expect(fake.state.peers.get("team")?.token).toBe("theirs");
+  });
+
+  it("names the peer from the address, not the name the other box gives itself", async () => {
+    // Every box left unnamed was `org`: two of them must not be told apart by a number alone.
+    Object.assign(BOXES[B]!, { STADEUM_ORG_NAME: "org" });
+    try {
+      const link = await connected();
+      expect(link).toMatchObject({ peerId: "team", name: "org" });
+      expect(fake.state.peers.get("team")?.description).toBe("The Stadeum at team.example.com");
+    } finally {
+      Object.assign(BOXES[B]!, { STADEUM_ORG_NAME: "Example Team" });
+    }
   });
 
   it("goes back to the Account page with nothing kept after Cancel", async () => {
@@ -247,6 +267,16 @@ describe("B's token route", () => {
     const res = await as(B, () => wellKnownRoute());
     expect(await res.json()).toEqual({ name: "Example Team", strut: "https://strut.team.example.com" });
   });
+
+  it("names a box with no org name after its address, never its slug", async () => {
+    await as(B, () => {
+      delete process.env.STADEUM_ORG_NAME;
+      process.env.STADEUM_ORG_SLUG = "org";
+      expect(wellKnown().name).toBe("team");
+      process.env.AUTH_URL = "https://10.0.0.5";
+      expect(wellKnown().name).toBe("Your organisation");
+    });
+  });
 });
 
 describe("renewal and Remove", () => {
@@ -265,6 +295,26 @@ describe("renewal and Remove", () => {
     const after = await db.peerLink.findUniqueOrThrow({ where: { id: link.id } });
     expect(after.tokenExp.getTime() - Date.now()).toBeGreaterThan(23 * 3_600_000);
     expect(after.renewedAt).toBeTruthy();
+  });
+
+  it("moves a link named after its box to the id its address gives, at the next upkeep", async () => {
+    const link = await connected();
+    const before = fake.state.peers.get("team")!;
+    fake.state.peers.delete("team");
+    fake.state.peers.set("org", { ...before, id: "org" });
+    await db.peerLink.update({ where: { id: link.id }, data: { peerId: "org" } });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    await as(A, () => renewLinks()); // a day left on its token, but its id is off
+    expect(fake.state.peers.has("org")).toBe(false);
+    expect(fake.state.peers.get("team")).toMatchObject({ label: "Example Team", description: "The Stadeum at team.example.com" });
+    expect(fake.state.personTokens.get(fake.state.peers.get("team")!.token!)?.actor).toBe("bo-b1");
+    expect((await db.peerLink.findUniqueOrThrow({ where: { id: link.id } })).peerId).toBe("team");
+    expect(info.mock.calls.flat().join(" ")).toContain("@org is @team now");
+
+    const renewed = fake.state.peers.get("team")!.token;
+    await as(A, () => renewLinks()); // and then it is left alone until it is due
+    expect(fake.state.peers.get("team")!.token).toBe(renewed);
   });
 
   it("drops the link on A when B removed it, at the next renewal", async () => {
@@ -318,13 +368,13 @@ describe("renewal and Remove", () => {
 
 describe("a person's own link", () => {
   /** A's strut: the record for B, and each person's own token on it. */
-  const record = (id = "example-team") => fake.state.peers.get(id);
-  const own = (actor: string, id = "example-team") => fake.state.peerPeople.get(`${id}/${actor}`);
+  const record = (id = "team") => fake.state.peers.get(id);
+  const own = (actor: string, id = "team") => fake.state.peerPeople.get(`${id}/${actor}`);
 
   it("puts a member's own token under their actor, on a record with no box token", async () => {
     const link = await connected({ asker: al, everyone: false });
-    expect(link).toMatchObject({ userId: al.id, peerId: "example-team" });
-    expect(record()).toEqual({ id: "example-team", baseUrl: "https://strut.team.example.com", label: "Example Team" });
+    expect(link).toMatchObject({ userId: al.id, peerId: "team" });
+    expect(record()).toEqual({ id: "team", baseUrl: "https://strut.team.example.com", label: "Example Team", description: "The Stadeum at team.example.com" });
     expect(fake.state.personTokens.get(own("al-a2")!)?.actor).toBe("bo-b1");
     const grant = await db.peerGrant.findFirstOrThrow({ where: { clientOrigin: A } });
     expect(grant.everyone).toBe(false);
@@ -342,9 +392,9 @@ describe("a person's own link", () => {
     expect(await db.peerGrant.count({ where: { userId: bo.id, refreshHash: { not: null } } })).toBe(2);
 
     await db.peerLink.delete({ where: { id: box.id } });
-    fake.state.peers.set("example-team", { ...record()!, token: undefined });
+    fake.state.peers.set("team", { ...record()!, token: undefined });
     const again = await connected();
-    expect(again.peerId).toBe("example-team");
+    expect(again.peerId).toBe("team");
     expect(record()!.token).toBeTruthy();
     expect(own("al-a2")).toBeTruthy();
   });
@@ -387,7 +437,7 @@ describe("a person's own link", () => {
     const box = await connected();
     const mine = await connected({ asker: al, everyone: false });
     await as(A, () => removeLink(ada, box.id));
-    expect(record()).toEqual({ id: "example-team", baseUrl: "https://strut.team.example.com", label: "Example Team" });
+    expect(record()).toEqual({ id: "team", baseUrl: "https://strut.team.example.com", label: "Example Team", description: "The Stadeum at team.example.com" });
     expect(own("al-a2")).toBeTruthy();
     expect(await db.peerGrant.count({ where: { everyone: true } })).toBe(0);
 
@@ -421,6 +471,27 @@ describe("a person's own link", () => {
     const res = await land(new URL(`${A}/api/stadeums/callback?code=c&state=${encodeURIComponent(state)}`), al);
     expect(res.status).toBe(403);
     expect(await db.peerLink.count()).toBe(0);
+  });
+
+  it("moves the box's link and a person's own together, each token to the new record", async () => {
+    await connected();
+    await connected({ asker: al, everyone: false });
+    // As before ids followed addresses: both on `org`.
+    const before = record()!;
+    fake.state.peers.delete("team");
+    fake.state.peers.set("org", { ...before, id: "org" });
+    fake.state.peerPeople.set("org/al-a2", own("al-a2")!);
+    fake.state.peerPeople.delete("team/al-a2");
+    await db.peerLink.updateMany({ data: { peerId: "org" } });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+
+    await as(A, () => renewLinks());
+    expect(record("org")).toBeUndefined();
+    expect(fake.state.peerPeople.has("org/al-a2")).toBe(false);
+    expect(record()).toMatchObject({ label: "Example Team", description: "The Stadeum at team.example.com" });
+    expect(fake.state.personTokens.get(record()!.token!)?.actor).toBe("bo-b1");
+    expect(fake.state.personTokens.get(own("al-a2")!)?.actor).toBe("bo-b1");
+    expect(await db.peerLink.count({ where: { peerId: "team" } })).toBe(2);
   });
 
   it("takes a person's links out of strut, and off B, when they are removed here", async () => {
@@ -474,6 +545,14 @@ describe("addresses", () => {
       expect(readAllowAsk(q({ code_challenge_method: "plain" }))).toBeNull();
       expect(readAllowAsk(q({ for: "someone" }))).toBeNull();
     });
+  });
+
+  it("tells a peer id that follows its address", () => {
+    expect(followsAddress("legal-benchmarks", "https://legal-benchmarks.stakwork.ai")).toBe(true);
+    expect(followsAddress("legal-benchmarks-2", "https://legal-benchmarks.stakwork.ai")).toBe(true);
+    expect(followsAddress("org", "https://legal-benchmarks.stakwork.ai")).toBe(false);
+    expect(followsAddress("org-2", "https://legal-benchmarks.stakwork.ai")).toBe(false);
+    expect(followsAddress("legal-benchmarks-x", "https://legal-benchmarks.stakwork.ai")).toBe(false);
   });
 
   it("makes a peer id strut takes", () => {
