@@ -3,7 +3,7 @@ import type { PeerLink, User } from "@prisma/client";
 
 import { decryptField, encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { env } from "@/lib/env";
+import { env, hostName } from "@/lib/env";
 import { isAdmin } from "@/lib/roles";
 import { deletePeer, deletePeerPerson, listPeerIds, mintPersonToken, putPeer, putPeerPerson } from "@/lib/strut/client";
 
@@ -126,6 +126,23 @@ export const slug = (name: string) =>
     .replace(/^-+/, "")
     .slice(0, 60)
     .replace(/-+$/, "");
+
+/**
+ * The peer id a box's address gives: the first part of its host as a slug
+ * (`legal-benchmarks` for legal-benchmarks.stakwork.ai). The host is what
+ * the exchange proves, and is the box's own, where names repeat: every box
+ * left unnamed was once `org`, and an org's boxes share its name.
+ */
+const idBase = (origin: string) => slug(hostName(origin) ?? "") || "stadeum";
+
+/** Whether a peer id is the one its box's address gives, numbered or not. */
+export function followsAddress(peerId: string, origin: string): boolean {
+  const base = idBase(origin);
+  return peerId === base || new RegExp(`^${base}-\\d+$`).test(peerId);
+}
+
+/** What strut's peer record says of a box, for the assistant to match it by: its name, and where it is. */
+const recordOf = (origin: string, strut: string, name: string) => ({ baseUrl: strut, label: name, description: `The Stadeum at ${hostOf(origin)}` });
 
 /** What `/.well-known/stadeum` says about this box: its name and its strut's public URL. */
 export const wellKnown = () => ({ name: env.orgName(), strut: env.strutPublicUrl() });
@@ -315,8 +332,8 @@ export async function finishConnect(state: LinkState, code: string, user: Pick<U
   }
   const userId = state.everyone ? null : user.id;
   try {
-    const peerId = await peerIdFor(token.name, state.origin);
-    const peer = { baseUrl: token.strut, label: token.name };
+    const peerId = await peerIdFor(state.origin);
+    const peer = recordOf(state.origin, token.strut, token.name);
     if (userId) await putPersonToken(peerId, user.actor, token.access_token, peer);
     else await putPeer(peerId, { ...peer, token: token.access_token });
     const kept = {
@@ -340,20 +357,22 @@ export async function finishConnect(state: LinkState, code: string, user: Pick<U
 }
 
 /** A person's own token into strut, under their actor; the record made first, with no box token, when strut has none for the peer. */
-async function putPersonToken(peerId: string, actor: string, token: string, peer: { baseUrl: string; label: string }): Promise<void> {
+async function putPersonToken(peerId: string, actor: string, token: string, peer: ReturnType<typeof recordOf>): Promise<void> {
   if (await putPeerPerson(peerId, actor, token)) return;
   await putPeer(peerId, peer);
   if (!(await putPeerPerson(peerId, actor, token))) throw new Error(`strut has no peer ${peerId}`);
 }
 
 /**
- * Strut's peer id for a box: the one its other links have, else its name as
- * a slug, numbered when another peer has it.
+ * Strut's peer id for a box: the one its links have, when it follows the
+ * box's address; else from the address (idBase), numbered when another
+ * peer has it.
  */
-async function peerIdFor(name: string, origin: string): Promise<string> {
-  const linked = await db.peerLink.findFirst({ where: { origin }, orderBy: { createdAt: "asc" } });
-  if (linked) return linked.peerId;
-  const base = slug(name) || slug(new URL(origin).hostname.split(".")[0] ?? "") || "stadeum";
+async function peerIdFor(origin: string): Promise<string> {
+  const linked = await db.peerLink.findMany({ where: { origin }, select: { peerId: true }, orderBy: { createdAt: "asc" } });
+  const kept = linked.find((l) => followsAddress(l.peerId, origin));
+  if (kept) return kept.peerId;
+  const base = idBase(origin);
   const links = await db.peerLink.findMany({ select: { peerId: true } });
   const taken = new Set([...(await listPeerIds()), ...links.map((l) => l.peerId)]);
   for (let n = 1; ; n++) {
@@ -366,15 +385,15 @@ async function peerIdFor(name: string, origin: string): Promise<string> {
 type Link = PeerLink & { user: Pick<User, "actor"> | null };
 
 /**
- * Renews each link whose token ends within RENEW_WITHIN_MS: the upkeep
- * loop, every hour. `invalid_grant` means the other box removed it, so the
- * link goes, here and in strut. Anything else is tried again next time.
+ * Renews each link whose token ends within RENEW_WITHIN_MS, or whose peer
+ * id doesn't follow its address (one named after its box, as links were
+ * at first): the upkeep loop, every hour. `invalid_grant` means the other
+ * box removed it, so the link goes, here and in strut. Anything else is
+ * tried again next time.
  */
 export async function renewLinks(now = Date.now()): Promise<void> {
-  const due = await db.peerLink.findMany({
-    where: { tokenExp: { lt: new Date(now + RENEW_WITHIN_MS) } },
-    include: { user: { select: { actor: true } } },
-  });
+  const links = await db.peerLink.findMany({ include: { user: { select: { actor: true } } }, orderBy: { createdAt: "asc" } });
+  const due = links.filter((l) => l.tokenExp.getTime() < now + RENEW_WITHIN_MS || !followsAddress(l.peerId, l.origin));
   for (const link of due) {
     await renewLink(link).catch((err) =>
       console.warn(`[stadeums] ${hostOf(link.origin)}: not renewed: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`),
@@ -396,31 +415,41 @@ async function renewLink(link: Link): Promise<void> {
   }
   const token = status === 200 ? readToken(data, link.origin) : null;
   if (!token) throw new Error(`the token route answered ${status}${errorOf(data) ? ` (${errorOf(data)})` : ""}`);
-  const peer = { baseUrl: token.strut, label: token.name };
+  // An id that doesn't follow the address moves: strut has no rename, so the token goes into the record
+  // at the new id, and out of the old one, which goes with the last link on it.
+  const peerId = await peerIdFor(link.origin);
+  const peer = recordOf(link.origin, token.strut, token.name);
   if (link.user) {
-    await putPersonToken(link.peerId, link.user.actor, token.access_token, peer);
-    // The box's own link keeps the record's address; with none, a person's renewal follows a box that moved.
-    const moved = token.strut !== link.strutUrl || token.name !== link.name;
-    if (moved && !(await db.peerLink.findFirst({ where: { origin: link.origin, userId: null } }))) await putPeer(link.peerId, peer);
+    await putPersonToken(peerId, link.user.actor, token.access_token, peer);
+    // The box's own link keeps the record's address; with none on it, a person's renewal follows a box that moved.
+    const changed = peerId !== link.peerId || token.strut !== link.strutUrl || token.name !== link.name;
+    if (changed && !(await db.peerLink.findFirst({ where: { peerId, userId: null } }))) await putPeer(peerId, peer);
   } else {
-    await putPeer(link.peerId, { ...peer, token: token.access_token });
+    await putPeer(peerId, { ...peer, token: token.access_token });
   }
   await db.peerLink.update({
     where: { id: link.id },
-    data: { name: token.name, strutUrl: token.strut, tokenExp: new Date(Date.now() + token.expires_in * 1000), renewedAt: new Date() },
+    data: { peerId, name: token.name, strutUrl: token.strut, tokenExp: new Date(Date.now() + token.expires_in * 1000), renewedAt: new Date() },
   });
+  if (peerId !== link.peerId) {
+    await dropFromStrut(link).catch((err) =>
+      console.warn(`[stadeums] ${hostOf(link.origin)}: not taken out of @${link.peerId}: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`),
+    );
+    console.info(`[stadeums] ${hostOf(link.origin)}: @${link.peerId} is @${peerId} now`);
+  }
 }
 
 /**
- * A link out of strut. A person's own: their token. The box's: the
- * record's token, the record kept for the people who hold their own. The
- * last link to the box: the record, with every token on it.
+ * A link out of its record in strut, `link.peerId`. A person's own: their
+ * token. The box's: the record's token, the record kept for the people who
+ * hold their own. The last link on the record: the record, with every
+ * token on it.
  */
 async function dropFromStrut(link: Link): Promise<void> {
-  const others = await db.peerLink.count({ where: { origin: link.origin, id: { not: link.id } } });
+  const others = await db.peerLink.count({ where: { peerId: link.peerId, id: { not: link.id } } });
   if (!others) await deletePeer(link.peerId);
   else if (link.user) await deletePeerPerson(link.peerId, link.user.actor);
-  else await putPeer(link.peerId, { baseUrl: link.strutUrl, label: link.name });
+  else await putPeer(link.peerId, recordOf(link.origin, link.strutUrl, link.name));
 }
 
 /** The other box is told, best effort, so it drops the grant too. */
