@@ -1344,6 +1344,45 @@ export async function startVoiceCall(actor: string, body: { key: string; voice?:
   return { status: res.status, data };
 }
 
+// ── peers: other Stadeums (lib/stadeums.ts) ─────────────────────────────
+
+/**
+ * `POST /peers/tokens { actor, days }`: a person token for `actor`, which
+ * another box's strut holds to work here as them (strut `src/auth.ts`,
+ * "Person tokens"). Strut keeps none. `exp` is ms. The token is never logged.
+ */
+export async function mintPersonToken(actor: string, days: number): Promise<{ token: string; exp: number }> {
+  const res = await strutFetch("POST", "/peers/tokens", { actor, days });
+  if (!res.ok) await fail("POST", "/peers/tokens", res);
+  const data = (await res.json()) as { token?: unknown; exp?: unknown };
+  if (typeof data.token !== "string" || !data.token || typeof data.exp !== "number") throw new Error("POST /peers/tokens returned no token or exp");
+  return { token: data.token, exp: data.exp };
+}
+
+/** The ids of strut's peer records: `GET /peers`, which never returns a token. */
+export async function listPeerIds(): Promise<string[]> {
+  const res = await strutFetch("GET", "/peers");
+  if (!res.ok) await fail("GET", "/peers", res);
+  const { peers } = (await res.json()) as { peers?: Array<{ id?: unknown }> };
+  return (peers ?? []).map((p) => p.id).filter((id): id is string => typeof id === "string");
+}
+
+/** `PUT /peers/:id { baseUrl, token, label }`: another strut this one may call, with the token it holds there. */
+export async function putPeer(id: string, peer: { baseUrl: string; token: string; label: string }): Promise<void> {
+  const path = `/peers/${encodeURIComponent(id)}`;
+  const res = await strutFetch("PUT", path, peer);
+  if (!res.ok) await fail("PUT", path, res);
+}
+
+/** `DELETE /peers/:id`; `false` when strut held none. */
+export async function deletePeer(id: string): Promise<boolean> {
+  const path = `/peers/${encodeURIComponent(id)}`;
+  const res = await strutFetch("DELETE", path);
+  if (res.status === 404) return false;
+  if (!res.ok) await fail("DELETE", path, res);
+  return true;
+}
+
 // ── the frame ───────────────────────────────────────────────────────────
 
 /** Who a frame signs in: the person's actor, stadeum role and name, if they have one. */

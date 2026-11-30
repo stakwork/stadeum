@@ -22,7 +22,9 @@
  *               token for its host; a package opened as a repo, edited,
  *               committed and pushed, pulled and closed), /publisher and
  *               its listings on the indexes it follows (each index's desk
- *               decides as strut's does), /voice/calls (strut
+ *               decides as strut's does), /peers (the records, never a
+ *               token) and /peers/tokens (a person token, kept to check),
+ *               /voice/calls (strut
  *               specs/API.md): a call's answer carries a real LiveKit token
  *               for `livekit` (default `livekit-server --dev`), but no agent
  *               joins the room, unless the call is forwarded to a voice
@@ -350,6 +352,10 @@ export interface FakeState {
   keySetUnread: boolean;
   /** strut's deployment secret store (`PUT /secrets/:name`). */
   deploymentSecrets: Map<string, string>;
+  /** Strut's peer records (`PUT /peers/:id`), the other struts it may call, with the token it holds for each. */
+  peers: Map<string, { id: string; baseUrl: string; token: string; label?: string }>;
+  /** Each person token strut minted (`POST /peers/tokens`): whom it stands for, until when (ms). Strut keeps none; the fake does, to check. */
+  personTokens: Map<string, { actor: string; exp: number }>;
   /** Names strut has a value for in its environment, which `GET /secrets` never lists: what compose hands it, as a box's `PODS_URL` and `PODS_TOKEN`. */
   strutEnv: Set<string>;
   /** Set to answer `GET /packages` as a strut from before stakwork/strut#829: no `missing`. */
@@ -589,6 +595,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     issuer: "http://mothership.fake.localhost",
     keySetUnread: false,
     deploymentSecrets: new Map(),
+    peers: new Map(),
+    personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
     customers: [],
@@ -1037,6 +1045,36 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (typeof body?.value !== "string" || !body.value) return send(res, 400, { error: "value (non-empty string) is required" });
       state.deploymentSecrets.set(setting[1]!, body.value);
       return send(res, 200, { ok: true, name: setting[1] });
+    }
+    // Peers (strut src/peers.ts): GET never returns a token; a person token
+    // lives `days` (0 < days ≤ 365), and strut keeps none.
+    const peerInfo = (p: { id: string; baseUrl: string; label?: string }) => ({ id: p.id, baseUrl: p.baseUrl, ...(p.label ? { label: p.label } : {}) });
+    if (path === "/peers" && m === "GET") {
+      const listed = [...state.peers.values()].sort((a, b) => a.id.localeCompare(b.id)).map(peerInfo);
+      return send(res, 200, { peers: listed });
+    }
+    if (path === "/peers/tokens" && m === "POST") {
+      const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
+      if (!actor || actor.length > 120) return send(res, 400, { error: "actor is required: a short string, the person the token stands for" });
+      const days = body?.days ?? 60;
+      if (typeof days !== "number" || !(days > 0) || days > 365) return send(res, 400, { error: "days must be a positive number, at most 365" });
+      const minted = `strut-person.${randomBytes(24).toString("base64url")}`;
+      const exp = Date.now() + days * 86_400_000;
+      state.personTokens.set(minted, { actor, exp });
+      return send(res, 200, { token: minted, actor, exp });
+    }
+    const peer = path.match(/^\/peers\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/);
+    if (peer && m === "PUT") {
+      const id = peer[1]!;
+      if (typeof body?.baseUrl !== "string" || !/^https?:\/\/\S+$/.test(body.baseUrl)) return send(res, 400, { error: "baseUrl must be an http(s) URL" });
+      if (typeof body?.token !== "string" || !body.token) return send(res, 400, { error: "token (non-empty string) is required" });
+      const record = { id, baseUrl: body.baseUrl.replace(/\/+$/, ""), token: body.token, ...(typeof body.label === "string" && body.label ? { label: body.label } : {}) };
+      state.peers.set(id, record);
+      return send(res, 200, { ok: true, ...peerInfo(record) });
+    }
+    if (peer && m === "DELETE") {
+      if (!state.peers.delete(peer[1]!)) return send(res, 404, { error: `peer "${peer[1]}" not found` });
+      return send(res, 200, { ok: true, id: peer[1] });
     }
     const mine = path.match(/^\/actors\/([^/]+)\/secrets$/);
     if (mine && m === "GET") {

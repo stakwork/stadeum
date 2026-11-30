@@ -5,6 +5,7 @@ import { sweepGrantKeys } from "@/lib/mothership/grant-key";
 import { renewAllDelegations } from "@/lib/mothership/renew";
 import { applyGivenBackup } from "@/lib/ops/store";
 import { applyLimits } from "@/lib/spend/limits";
+import { renewLinks } from "@/lib/stadeums";
 
 /**
  * Background upkeep, a minute after start and every six hours:
@@ -24,9 +25,12 @@ import { applyLimits } from "@/lib/spend/limits";
  *   so an edit to it is put right;
  * - grants' model keys past their expiry, which the gateway already
  *   refuses, deleted in case strut never released them.
+ * And every hour, the tokens this box holds on other Stadeums, which last
+ * a day, renewed with half their life left (lib/stadeums.ts).
  * `STADEUM_RENEWAL=0` turns it off.
  */
 const EVERY_MS = 6 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 const RECHECK_MS = 60_000;
 const RECHECKS = 15;
 
@@ -49,6 +53,8 @@ if (process.env.STADEUM_RENEWAL !== "0") {
       if (!settled && left > 1) recheck(left - 1);
     }, RECHECK_MS).unref?.();
   };
-  setTimeout(() => tick().then(() => recheck(RECHECKS)), 60_000).unref?.();
+  const links = () => renewLinks().catch(warn("links to other Stadeums"));
+  setTimeout(() => tick().then(links).then(() => recheck(RECHECKS)), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
+  setInterval(links, HOUR_MS).unref?.();
 }
