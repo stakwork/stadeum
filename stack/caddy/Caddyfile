@@ -15,8 +15,35 @@
 	}
 }
 
+# JSON access log on stdout, so Docker's json-file driver and the
+# fluent-bit/CloudWatch shipper carry it (the line arrives wrapped as
+# {"log":"<caddy json line>",...}). It exists so the client IP is recorded:
+# the Cloud Advisor scan needs it. Kept: request.remote_ip, client_ip, host,
+# method, the URI path, status, duration, size, and the User-Agent.
+# Removed on purpose: the query string (tokens travel there), every request
+# header (Authorization, Cookie, x-macaroon), the TLS block and every
+# response header.
+# Behind a load balancer or proxy, set `trusted_proxies` in the global
+# `servers` block, or client_ip is the proxy's address, not the client's.
+(access_log) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp `\?.*$` ""
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+			}
+		}
+	}
+	log_append ua {http.request.header.User-Agent}
+}
+
 # stadeum-ui: sign-in, the person, calls, the members, the admin pages.
 {$SCHEME}://{$HOST} {
+	import access_log
 	# Routes for the box's network only, never through here: ops's (settings
 	# with the backup credentials, its status) and strut's (a grant's model
 	# key, /api/mothership/keys; a person's token refreshed by the connect
@@ -30,6 +57,7 @@
 # strut: its API and the UI stadeum-ui frames. A subdomain of HOST, so the
 # two are the same site and strut's session cookie reaches the frame.
 {$SCHEME}://strut.{$HOST} {
+	import access_log
 	reverse_proxy strut:3000 {
 		# Run tails and the chat are SSE: pass every chunk on at once.
 		# WebSocket upgrades (/rooms, /channels, /audio/stream) pass as is.
@@ -51,6 +79,7 @@
 # identity tokens it signs (docs/models.md, "Anthropic without a key"):
 # public keys only, and nothing else under /.well-known/.
 {$SCHEME}://mothership.{$HOST} {
+	import access_log
 	@provider path /openai/* /anthropic/* /genai/*
 	handle @provider {
 		reverse_proxy bifrost:8181 {
