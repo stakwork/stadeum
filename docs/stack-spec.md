@@ -107,6 +107,31 @@ checked".
 - **Routes for the box's network alone**: the `{HOST}` site answers
   `/api/ops/*` (ops's), `/api/mothership/*` (strut's grant keys) and
   `/api/connect/*/refresh` (strut's refresh of a person's token) with 404.
+- **A box's old name** (`OLD_HOST`, after a move to `HOST`; a host that
+  moves boxes gives it as `STADEUM_OLD_HOST`). The compose file makes
+  `OLD_UI`, `OLD_STRUT` and `OLD_MOTHERSHIP` from it (`, https://<old
+  name>`, empty without one), and the Caddyfile adds each to its site's
+  addresses. So the old name's three answer as long as they point here:
+  - `{OLD_HOST}` sends people on to `{HOST}` with a 308, path and query
+    kept. Sign-in keeps its state in a cookie on one host, so the pages are
+    on `{HOST}` alone. Another Stadeum's calls follow no redirect
+    (`ui/src/lib/stadeums.ts`), so `/.well-known/stadeum`,
+    `/api/stadeums/token` and `/api/stadeums/revoke` are answered there
+    as they are, and the links other boxes made to this one keep renewing.
+  - `strut.{OLD_HOST}` is strut, never redirected. Peel keeps the address
+    of an app a person opened (a worker's Tasks) and follows no redirect
+    to another host; strut signs a visitor in on the host they asked.
+  - `mothership.{OLD_HOST}` is the gateway: a pod's key granted before the
+    move names it until it is renewed.
+
+  What a move does not carry: everyone signs in again at `{HOST}`; a
+  member's Peel link renews against strut's address as `STRUT_PUBLIC_URL`
+  names it, so they link Peel again; and this box's own links to other
+  Stadeums were made under its old address, which the other box checks at
+  each renewal, so they end there and are made again on the Account page.
+  The gateway signs as `https://mothership.{HOST}` from the restart on
+  (`BIFROST_IDENTITY_ISSUER`): for Anthropic without a key, its new issuer
+  is registered first (`docs/models.md`, "Anthropic without a key").
 
 ### neo4j
 - The stock `neo4j:5.26.32`: no APOC, no GDS, no index initializers. 5.26 is

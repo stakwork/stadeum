@@ -68,6 +68,10 @@
 #     STADEUM_AUTH_GOOGLE_SECRET=… bash
 #
 #   STADEUM_HOST, STADEUM_ACME_EMAIL
+#   STADEUM_OLD_HOST (optional, never asked: the box's name before it moved
+#                             to STADEUM_HOST, whose three names keep
+#                             answering here; docs/stack-spec.md, "A box's
+#                             old name")
 #   STADEUM_AUTH_GOOGLE_ID, STADEUM_AUTH_GOOGLE_SECRET
 #   STADEUM_AUTH_MICROSOFT_ENTRA_ID_ID, STADEUM_AUTH_MICROSOFT_ENTRA_ID_SECRET,
 #   STADEUM_AUTH_MICROSOFT_ENTRA_ID_ISSUER (the issuer URL, or the tenant ID)
@@ -391,6 +395,14 @@ check_host() {
   return 1
 }
 
+# The box's old name: a domain name, and not the one it has now.
+check_old_host() {
+  check_host || return 1
+  [ "$ANSWER" != "$HOST_NAME" ] && return 0
+  note "the box's old name, not the one it has now ($HOST_NAME)"
+  return 1
+}
+
 check_email() {
   [[ $ANSWER =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] && return 0
   note "an email address, e.g. admin@example.com"
@@ -526,6 +538,9 @@ configure() {
   case "$(env_get HOST)" in localhost | *.localhost) env_set HOST "" ;; esac
   setting HOST "Domain name for this server (e.g. stadeum1.example.com)" check_host
   HOST_NAME=$(env_get HOST)
+  # A box that moved to HOST from another name, as a host that moves boxes
+  # gives it: the old name's three keep answering. Taken only when given.
+  [ -z "${STADEUM_OLD_HOST:-}" ] || setting OLD_HOST "The box's old domain name" check_old_host
   setting ACME_EMAIL "Email for Let's Encrypt" check_email
   [ -z "${STADEUM_SIGNIN_BOUNCE:-}" ] || setting STADEUM_SIGNIN_BOUNCE "Sign-in bounce" check_bounce
   while :; do
@@ -634,6 +649,7 @@ check_dns() {
     if [ -z "$problems" ]; then
       say "$HOST_NAME and strut.$HOST_NAME point here${public:+ ($public)}"
       check_mothership_dns "$mine" "$public"
+      check_old_dns "$mine" "$public"
       return 0
     fi
     if [ "$problems" != "$shown" ]; then
@@ -665,6 +681,22 @@ check_mothership_dns() {
   say "$problem"
   say "  Pods can't call models until it does. At your DNS provider, create:"
   say "  A  mothership.$HOST_NAME  ${2:-<the same address as $HOST_NAME>}"
+}
+
+# OLD_HOST's names, after a move: Caddy serves them once they point here,
+# as they did before. Nothing else needs them, so the box starts without.
+check_old_dns() {
+  local old problems
+  old=$(env_get OLD_HOST)
+  [ -n "$old" ] || return 0
+  problems=$(dns_problems "$1" "$old" "strut.$old" "mothership.$old")
+  if [ -z "$problems" ]; then
+    say "$old's names point here too"
+    return 0
+  fi
+  say "$problems"
+  say "  The old name ($old) answers here once its names point here. Each wants:"
+  say "  A  <name>  ${2:-<the same address as $HOST_NAME>}"
 }
 
 # --- The stack ---

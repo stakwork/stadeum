@@ -11,6 +11,9 @@ services:
   caddy:
     environment:
       SCHEME: http
+      OLD_UI: "${OLD_HOST:+, http://${OLD_HOST}}"
+      OLD_STRUT: "${OLD_HOST:+, http://strut.${OLD_HOST}}"
+      OLD_MOTHERSHIP: "${OLD_HOST:+, http://mothership.${OLD_HOST}}"
     ports: !override
       - "${HTTP_PORT:-80}:80"
 

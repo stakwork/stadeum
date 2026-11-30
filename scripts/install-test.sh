@@ -259,3 +259,78 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "skipped - no docker compose to read the stack file with"
 fi
+
+# 13. A move, as a host that moves boxes sends it: the new name, the old one
+# and the new bounce (checked against the new name) replace what .env has,
+# and nothing else changes. The old name is never the name it has now.
+cp "$WORK/kept.env" "$WORK/before.env"
+MOVE=(STADEUM_HOST=acme.example.org STADEUM_OLD_HOST=acme.example.com STADEUM_SIGNIN_BOUNCE=https://auth.example.org)
+rerun moved.env "${MOVE[@]}" "STADEUM_REPLACE=HOST OLD_HOST STADEUM_SIGNIN_BOUNCE" || fail "a move's re-run"
+for line in HOST=acme.example.org OLD_HOST=acme.example.com STADEUM_SIGNIN_BOUNCE=https://auth.example.org; do
+  grep -qxF "$line" "$WORK/moved.env" || fail "a move's ${line%%=*}: $(grep "^${line%%=*}=" "$WORK/moved.env")"
+done
+cmp -s <(without HOST OLD_HOST STADEUM_SIGNIN_BOUNCE "$WORK/before.env") <(without HOST OLD_HOST STADEUM_SIGNIN_BOUNCE "$WORK/moved.env") ||
+  fail "a move changed another value: $(diff "$WORK/before.env" "$WORK/moved.env")"
+if rerun moved-same.env STADEUM_OLD_HOST=acme.example.com; then fail "an old name that is the name now"; fi
+grep -q 'STADEUM_OLD_HOST is not a valid OLD_HOST' "$WORK/out" || fail "an old name that is the name now says so"
+echo "ok - a move replaces the name and the bounce, and adds the old name"
+
+# 14. The Caddyfile, set up as the stack file sets it up (stack/dev.yml's
+# plain http, every upstream absent, so 502 means "proxied"), with and
+# without an old name: the old name's pages go on to HOST, path and query
+# kept; another Stadeum's three routes, strut and the gateway are served on
+# it as they are; and without one, the old name gets none of that.
+if docker info >/dev/null 2>&1; then
+  caddy_image=$(grep -m1 -oE 'caddy:[0-9.]+-alpine' "$ROOT/stack/stadeum.yml")
+  # caddy_env OLD: the caddy service's environment as compose makes it, with HOST and OLD_HOST.
+  caddy_env() {
+    "$ROOT/scripts/init-env.sh" "$WORK/caddy.env" >/dev/null
+    { grep -vE '^(HOST|OLD_HOST)=' "$WORK/caddy.env"; echo HOST=new.localhost; [ -z "$1" ] || echo "OLD_HOST=$1"; } >"$WORK/caddy-$2.env"
+    docker compose --env-file "$WORK/caddy-$2.env" -f "$ROOT/stack/stadeum.yml" -f "$ROOT/stack/dev.yml" config --format json 2>"$WORK/compose.err" |
+      python3 -c 'import json,sys; [print(f"{k}={v}") for k,v in json.load(sys.stdin)["services"]["caddy"]["environment"].items()]' ||
+      fail "compose did not make caddy's environment: $(cat "$WORK/compose.err")"
+  }
+  # answer HOSTNAME PATH: the status, and where a redirect goes.
+  answer() { curl -s -o /dev/null --max-time 5 -w '%{http_code} %{redirect_url}' -H "Host: $1" "http://$CADDY$2" || true; }
+  # serve NAME OLD: Caddy on a free port, as compose sets it up with OLD_HOST=OLD (none when empty).
+  serve() {
+    caddy_env "$2" "$1" >"$WORK/caddy-$1.vars"
+    docker run -d --rm --name "stadeum-install-test-$1-$$" --env-file "$WORK/caddy-$1.vars" -p 127.0.0.1::80 \
+      -v "$ROOT/stack/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" >/dev/null || fail "caddy did not start ($1)"
+    trap 'docker rm -f "stadeum-install-test-moved-$$" "stadeum-install-test-plain-$$" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+    CADDY=$(docker port "stadeum-install-test-$1-$$" 80/tcp | head -1)
+    for _ in $(seq 1 30); do
+      [ "$(answer new.localhost /)" = "000 " ] || return 0
+      sleep 1
+    done
+    fail "caddy does not answer ($1): $(docker logs "stadeum-install-test-$1-$$" 2>&1 | tail -5)"
+  }
+  expect() { [ "$(answer "$1" "$2")" = "$3" ] || fail "$1$2 answered '$(answer "$1" "$2")', not '$3' ($4)"; }
+
+  serve moved old.localhost
+  expect old.localhost '/members?x=1' '308 http://new.localhost/members?x=1' "an old name's page goes on to HOST"
+  expect old.localhost /api/auth/callback/google '308 http://new.localhost/api/auth/callback/google' "sign-in goes on to HOST"
+  for path in /.well-known/stadeum /api/stadeums/token /api/stadeums/revoke; do
+    expect old.localhost "$path" '502 ' "another Stadeum's route is served on the old name"
+  done
+  expect old.localhost /api/ops/settings '308 http://new.localhost/api/ops/settings' "a box-only route goes on to HOST, which refuses it"
+  expect new.localhost /members '502 ' "HOST is served"
+  expect new.localhost /api/ops/settings '404 ' "HOST still refuses a box-only route"
+  expect strut.old.localhost /health '502 ' "strut is served on the old name"
+  expect mothership.old.localhost /.well-known/openid-configuration '502 ' "the gateway's issuer document is served on the old name"
+  expect mothership.old.localhost /api/keys '404 ' "the gateway's admin API stays closed on the old name"
+  docker rm -f "stadeum-install-test-moved-$$" >/dev/null
+
+  serve plain ""
+  expect new.localhost /members '502 ' "HOST is served without an old name"
+  expect strut.new.localhost /health '502 ' "strut is served without an old name"
+  for name in old.localhost strut.old.localhost; do
+    case "$(answer "$name" /members)" in 308* | 502*) fail "$name is served without an old name" ;; esac
+  done
+  docker rm -f "stadeum-install-test-plain-$$" >/dev/null
+  echo "ok - Caddy serves the old name's three names after a move, and nothing without one"
+elif [ -n "${CI:-}" ]; then
+  fail "docker is not here to run Caddy with"
+else
+  echo "skipped - no docker to run Caddy with"
+fi
