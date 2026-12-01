@@ -2,13 +2,16 @@
 # Moves a `stable` channel, which is what a box follows in its upkeep window:
 # strut's or stadeum's to main's newest images, the Sphinx daemon's (the
 # treasury) to stakwork/sphinx master's newest, sphinx-voice's or
-# mothership's (the gateway) to its newest release. It runs that
-# repository's promote workflow (strut's promote-image.yml, stadeum's
-# promote-images.yml, sphinx's promote-daemon.yml, sphinx-voice's and
-# mothership's promote-image.yml), waits for it, and checks the tags moved.
+# mothership's (the gateway) to its newest release, and a strut package's
+# (stakwork/strut-canvas, stakwork/strut-workers) to a commit of its main.
+# For an image it runs that repository's promote workflow (strut's
+# promote-image.yml, stadeum's promote-images.yml, sphinx's
+# promote-daemon.yml, sphinx-voice's and mothership's promote-image.yml),
+# waits for it, and checks the tags moved.
 #
 #   scripts/promote.sh strut|stadeum|daemon [commit] [--dry-run]
 #   scripts/promote.sh voice|mothership [version] [--dry-run]
+#   scripts/promote.sh canvas|workers [commit] [--dry-run]
 #
 # strut, stadeum and daemon: it promotes the newest images at or before
 # COMMIT (the default branch's newest without one: main, or master for
@@ -26,6 +29,14 @@
 # built, or when its build failed. The workflow refuses an image without
 # both amd64 and arm64.
 #
+# canvas and workers: a package's `stable` is a git branch, which every box
+# that follows the package (git+https://github.com/stakwork/strut-canvas@stable)
+# reads every 10 minutes. It moves to COMMIT (main's newest without one) once
+# the repository's checks.yml passed on it, and refuses while they are still
+# running or after they failed. It moves the branch itself, with your gh
+# token, which needs the `workflow` scope: a workflow's own token cannot move
+# a branch across a change to the repository's workflows.
+#
 # --dry-run says what would move, and stops. Needs gh (signed in, allowed to
 # run the workflow), curl and jq.
 set -euo pipefail
@@ -33,6 +44,7 @@ set -euo pipefail
 usage() {
   echo "usage: $0 strut|stadeum|daemon [commit] [--dry-run]" >&2
   echo "       $0 voice|mothership [version] [--dry-run]" >&2
+  echo "       $0 canvas|workers [commit] [--dry-run]" >&2
   exit 2
 }
 
@@ -54,6 +66,8 @@ case "$project" in
   daemon) repo=stakwork/sphinx branch=master promote=promote-daemon.yml publish=publish-daemon.yml images=(sphinx-daemon) ;;
   voice) repo=stakwork/sphinx-voice branch=main promote=promote-image.yml publish=docker-release.yml images=(sphinx-voice) ;;
   mothership) repo=stakwork/mothership branch=main promote=promote-image.yml publish=publish.yml images=(mothership) ;;
+  canvas) repo=stakwork/strut-canvas branch=main ;;
+  workers) repo=stakwork/strut-workers branch=main ;;
   *) usage ;;
 esac
 # voice and mothership are promoted by release; the image of mothership's
@@ -67,6 +81,52 @@ esac
 for tool in gh curl jq; do
   command -v "$tool" > /dev/null || { echo "$tool is not installed" >&2; exit 1; }
 done
+
+# A package: its `stable` branch moves to a commit of main whose checks passed.
+if [ "$project" = canvas ] || [ "$project" = workers ]; then
+  sha=$(gh api "repos/$repo/commits/${at:-$branch}" --jq .sha 2> /dev/null) ||
+    { echo "no commit '${at:-$branch}' in $repo" >&2; exit 1; }
+  case "$(gh api "repos/$repo/compare/$sha...$branch" --jq .status)" in
+    ahead | identical) ;;
+    *) echo "$at is not on $repo's $branch: only $branch's commits are promoted" >&2; exit 1 ;;
+  esac
+  subject=$(gh api "repos/$repo/commits/$sha" --jq '.commit.message | split("\n")[0]')
+  checks=$(gh run list -R "$repo" --workflow checks.yml --commit "$sha" --limit 10 \
+    --json status,conclusion,databaseId,url)
+  if [ "$(jq 'map(select(.conclusion == "success")) | length' <<< "$checks")" -eq 0 ]; then
+    busy=$(jq -r 'map(select(.status != "completed")) | first // empty | .databaseId' <<< "$checks")
+    if [ -n "$busy" ]; then
+      echo "the checks on ${sha::7} are still running. Wait for them, then run this again:" >&2
+      echo "  gh run watch $busy -R $repo" >&2
+    else
+      failed=$(jq -r 'first // empty | " (ended \(.conclusion): \(.url))"' <<< "$checks")
+      echo "the checks have not passed on ${sha::7}$failed. Fix them, or name an older commit to promote." >&2
+    fi
+    exit 1
+  fi
+  have=""
+  if out=$(gh api "repos/$repo/git/ref/heads/stable" --jq .object.sha 2> /dev/null); then have=$out; fi
+  if [ "$have" = "$sha" ]; then state="already stable"; else state="stable moves here"; fi
+  printf '%-12s %s (%s)\n' "$repo" "${sha::7} $subject" "$state"
+  if [ "$have" = "$sha" ]; then
+    echo "stable is already at ${sha::7}: nothing to promote."
+    exit 0
+  fi
+  [ -z "$dry_run" ] || exit 0
+  if [ -n "$have" ]; then
+    gh api -X PATCH "repos/$repo/git/refs/heads/stable" -f sha="$sha" -F force=true > /dev/null
+  else
+    gh api -X POST "repos/$repo/git/refs" -f ref=refs/heads/stable -f sha="$sha" > /dev/null
+  fi
+  now=$(gh api "repos/$repo/git/ref/heads/stable" --jq .object.sha)
+  if [ "$now" != "$sha" ]; then
+    echo "$repo's stable is ${now::7}, not ${sha::7}" >&2
+    exit 1
+  fi
+  was=${have:-none}
+  echo "$repo@stable → ${sha::7} (was ${was::7}); a box that follows it takes it within 10 minutes"
+  exit 0
+fi
 
 # The registries answer anonymous pulls of these public images: ghcr.io
 # strut's, stadeum's, the daemon's and mothership's, Docker Hub sphinx-voice's.
