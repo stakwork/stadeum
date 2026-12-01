@@ -24,7 +24,8 @@
  * (made up: the real one does not exist yet): three parts on `stable`,
  * one of which waits for PODS_URL and PODS_TOKEN.
  *
- * Publishing: stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
+ * Publishing: strut/selling is listed, so its section frames the stand-in
+ * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
  * here, with a new app, an edited workflow and a deleted step since its
  * commit. A Commit pushes with the admin's own GitHub token, so the first
  * one asks to connect the fake GitHub. FAKE_PULL_CONFLICT=<file,…> makes
@@ -65,6 +66,8 @@ if (FAKE_VOICE === "off") fake.state.voice.livekit = null;
 if (FAKE_VOICE === "402") fake.state.voice.refuse = { status: 402, body: { error: "your balance is below the minimum", balance: 120, minimum: 500 } };
 if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error: "the voice service is not answering" } };
 if (FAKE_READY_AFTER) fake.state.readyAfter = Number(FAKE_READY_AFTER);
+// Strut's Selling app (strut/selling), framed on Publishing, as a strut that ships it lists it.
+fake.state.apps.push({ name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view", "selling/save"], sqlite: false, automations: [] }, publisher: "strut", admin: true });
 fake.state.installMs = Number(process.env.FAKE_INSTALL_MS ?? 8000);
 // The canvas, opened to edit as Edit here opens one, then changed here.
 const opened = await fetch(`${fake.strutUrl}/packages/repos`, {

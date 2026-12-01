@@ -48,9 +48,22 @@ export const isOpened = (name: string) => !NOT_OPENED.has(name);
  */
 export const EARNINGS = "strut/earnings";
 
+/**
+ * Strut's Selling (§14.14): what anyone may run on the box and for how
+ * much, an admin's alone, framed on the Publishing page (`/publishing`)
+ * beside what the box lists. A strut that lists none shows nothing there.
+ */
+export const SELLING = "strut/selling";
+
+/** The admin-only apps that live on a page of stadeum's own, and that page. */
+const ADMIN_PAGES: Readonly<Record<string, string>> = { [EARNINGS]: "/earnings", [SELLING]: "/publishing" };
+
 const STRUT_APPS_TIMEOUT_MS = 5_000;
 
 export const appHref = (name: string) => (ASSISTANT.has(name) ? "/" : `/apps/${encodeURIComponent(name)}`);
+
+/** Where an admin-only app opens: its own page, else at its name. */
+export const adminAppHref = (name: string) => ADMIN_PAGES[name] ?? appHref(name);
 
 /** Whether `name` is the assistant, the home: never pinned or unpinned. */
 export const isAssistant = (name: string) => ASSISTANT.has(name);
@@ -103,7 +116,8 @@ export const listApps = cache(async (): Promise<App[] | null> => {
 /**
  * The admin-only apps (`admin: true`, §14.14) for a person with `role`:
  * an admin's, by title; none for anyone else. Earnings has its own page
- * (`/earnings`); the others open at their name, as any app does.
+ * (`/earnings`) and Selling is on Publishing's; the others open at their
+ * name, as any app does.
  */
 export function adminAppsFor(role: string, apps: StrutApp[] | null, unpinned: ReadonlySet<string> = new Set()): App[] {
   if (!isAdmin(role) || !apps) return [];
@@ -114,7 +128,7 @@ export function adminAppsFor(role: string, apps: StrutApp[] | null, unpinned: Re
       name: a.name,
       title: a.title,
       ...(a.description ? { description: a.description } : {}),
-      href: a.name === EARNINGS ? "/earnings" : appHref(a.name),
+      href: adminAppHref(a.name),
       assistant: false,
       pinned: !unpinned.has(a.name),
     }));

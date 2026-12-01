@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
 import { Dot } from "@/components/state";
-import { appHref, EARNINGS } from "@/lib/apps";
+import { adminAppHref, appHref } from "@/lib/apps";
 import { canDelete, canPin, managedApps, versionsHref, type ManagedApp } from "@/lib/app-admin";
 import { liveLabel, pinNote } from "@/lib/app-versions";
 import { requireAdmin } from "@/lib/session";
@@ -87,7 +87,7 @@ function Row({ app: a }: { app: ManagedApp }) {
       </td>
       <td className="px-5 py-2 text-right">
         <div className="flex justify-end gap-1.5">
-          <Link href={a.admin && a.name === EARNINGS ? "/earnings" : appHref(a.name)} className={small}>
+          <Link href={a.admin ? adminAppHref(a.name) : appHref(a.name)} className={small}>
             Open
           </Link>
           {canPin(a) && <PinToggle name={a.name} pinned={a.pinned} note={pinNote(a)} />}

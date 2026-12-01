@@ -19,9 +19,10 @@ const BACK = "/publishing";
 
 /**
  * The page: the box's listing, one line per index it follows, then its
- * sections, Packages alone for now: the repositories the box works on
- * (strut `specs/API.md` §16, "Working on a repository"), one more added by
- * its repository above them. Each is changed here by anyone, from any door
+ * sections: what anyone may run here, strut's Selling app framed
+ * (`selling`), and Packages: the repositories the box works on (strut
+ * `specs/API.md` §16, "Working on a repository"), one more added by its
+ * repository above them. Each is changed here by anyone, from any door
  * (the builder, Jamie, an app's own pages), and committed back by an admin.
  */
 export function PublishingView(props: {
@@ -32,6 +33,8 @@ export function PublishingView(props: {
   listings: ListingLine[] | null;
   /** The accounts a person can connect here, for a repository strut couldn't read or push to. */
   connect: ConnectOffer[];
+  /** What anyone may run here and for how much: strut's Selling app, framed, when strut lists it. */
+  selling?: React.ReactNode;
 }) {
   const { connect } = props;
   // Added here and not yet in the page's reading of strut; closed here, and gone from it.
@@ -53,6 +56,8 @@ export function PublishingView(props: {
   return (
     <>
       {props.listings && <Listing name={boxName(props.name, repos)} wanted={boxRepos(boxName(props.name, repos), repos)} lines={props.listings} />}
+
+      {props.selling}
 
       <section aria-labelledby="packages" className="flex flex-col gap-3">
         <SectionLabel id="packages">Packages</SectionLabel>

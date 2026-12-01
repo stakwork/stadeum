@@ -46,8 +46,10 @@ work on it. Read the rules before adding anything.
      admin's rail as any app is. Strut lists them to stadeum's key, so a
      member's rail leaves them out, a member gets a 404 for one, and
      strut refuses a member's session one anyway.
-     **Earnings** (`strut/earnings`) is one, at its own `/earnings`:
-     stadeum knows no payment. Each shows only when strut lists it.
+     **Earnings** (`strut/earnings`) is one, at its own `/earnings`, and
+     **Selling** (`strut/selling`, what anyone may run and for how much)
+     another, framed on the Publishing page: stadeum knows no payment and
+     no price. Each shows only when strut lists it.
    - **Calls** is stadeum's because a strut app cannot carry live media:
      its frame allows no connections (`connect-src 'none'`). The page
      knows a call, never a conversation, a run or a job. It gets a room
@@ -250,7 +252,7 @@ order of the work, each step its own PR:
 | `ui/src/lib/ops/` | ops's settings, status and history, and the routes it calls (`/api/ops/*`); the Updates and Backups pages |
 | `ui/src/lib/models/` | The Models page's work: each provider's key in the gateway, the org's model list and default, carried to every person's virtual key and to strut |
 | `ui/src/app/(app)/packages/`, `ui/src/lib/packages.ts` | The Packages page, what the box takes from others: strut's packages installed, searched, installed and uninstalled, their missing secrets set, the Software card (one bundle followed by its ref, `SOFTWARE_REF`), a package from a repository (followed, as the admin's subscription, or installed once) and what the box follows (a bundle as one row with its parts; checked now, stopped), the indexes followed, and the store's Install link (`?install=`) read |
-| `ui/src/app/(app)/publishing/`, `ui/src/lib/publishing.ts` | The Publishing page, what the box publishes: the box listed as a whole on each index it follows, under its publisher name (`/publisher/listings`), then its sections, Packages alone for now: the packages it works on as git repos (added by their repository, committed back, pulled, closed) |
+| `ui/src/app/(app)/publishing/`, `ui/src/lib/publishing.ts` | The Publishing page, what the box publishes: the box listed as a whole on each index it follows, under its publisher name (`/publisher/listings`), then its sections: strut's Selling app (`strut/selling`) framed, when strut lists it, and Packages: the packages it works on as git repos (added by their repository, committed back, pulled, closed) |
 | `ops/` | stadeum-ops: the update and backup loop, driving `docker compose` and restic, and the release (`src/release.ts`): its image carries `stack/`, built from the repository's root. No runtime dependencies |
 | `.github/workflows/` | Checks, and stadeum's images: published from main, promoted to `stable` |
 | `scripts/` | `install.sh` (a box on a fresh VM, in one command: Docker, the release's stack files from stadeum-ops's image, `.env`, the DNS check, the stack; or a restore), `install-test.sh` (the install's answers on a re-run, kept or replaced), `init-env.sh` (generates `.env`'s secrets), `promote.sh` (moves strut's or stadeum's `stable` to main's newest images, the Sphinx daemon's to stakwork/sphinx master's newest, or sphinx-voice's or the gateway's to its newest release), the gateway end-to-end check, the backup-and-restore proof, the release proof |

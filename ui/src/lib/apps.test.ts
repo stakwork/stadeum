@@ -107,11 +107,13 @@ describe("adminAppsFor", () => {
   const earnings = { name: "strut/earnings", title: "Earnings", activeVersion: "v1", admin: true as const };
   const payroll = { name: "acme/payroll", title: "Payroll", activeVersion: "v1", admin: true as const };
   const legal = { name: "acme/legal", title: "Legal", activeVersion: "v1" };
+  const selling = { name: "strut/selling", title: "Selling", activeVersion: "v1", admin: true as const };
 
-  it("is strut's admin-only apps for an admin, by title: Earnings at its page, the rest at their name", () => {
-    expect(adminAppsFor("admin", [payroll, legal, earnings]).map((a) => [a.name, a.href])).toEqual([
+  it("is strut's admin-only apps for an admin, by title: Earnings at its page, Selling on Publishing's, the rest at their name", () => {
+    expect(adminAppsFor("admin", [payroll, legal, earnings, selling]).map((a) => [a.name, a.href])).toEqual([
       ["strut/earnings", "/earnings"],
       ["acme/payroll", "/apps/acme%2Fpayroll"],
+      ["strut/selling", "/publishing"],
     ]);
   });
 
