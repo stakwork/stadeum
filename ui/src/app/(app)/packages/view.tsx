@@ -47,7 +47,6 @@ import {
   installFromRepository,
   uninstall,
   unfollow,
-  unfollowIndex,
 } from "./actions";
 import { InstallBar, Installing, useInstallWatch } from "./install-progress";
 import { card, ConnectLine, empty, KeysNeeded, SecretField, small } from "./parts";
@@ -171,8 +170,6 @@ export function PackagesView(props: {
         follows={indexes.length > 0}
         onInstall={setReviewing}
       />
-
-      <Indexes indexes={indexes} />
 
       {reviewing && (
         <InstallDialog
@@ -1260,124 +1257,5 @@ function UninstallDialog({ pkg, onClose, onDone }: { pkg: Installed; onClose: ()
         </button>
       </div>
     </Modal>
-  );
-}
-
-// ── indexes ─────────────────────────────────────────────────────────────
-
-/** The indexes the box follows: a package's name resolves through the first whose card lists its publisher. */
-function Indexes({ indexes }: { indexes: PackageIndex[] }) {
-  const [key, setKey] = useState("");
-  const [url, setUrl] = useState("");
-  const [error, setError] = useState<string>();
-  const [pending, start] = useTransition();
-  const add = () =>
-    start(async () => {
-      const r = await followIndex(key, url);
-      if (r.error !== undefined) return setError(r.error);
-      setError(r.index.error ? `Followed, but the index couldn’t be read: ${r.index.error}` : undefined);
-      setKey("");
-      setUrl("");
-    });
-
-  return (
-    <section aria-labelledby="indexes" className="flex flex-col gap-3">
-      <SectionLabel id="indexes">Indexes</SectionLabel>
-      <p className="text-[14px] text-ink-2">Packages are found through the indexes you follow.</p>
-      {indexes.length === 0 ? (
-        <p className={empty}>None yet.</p>
-      ) : (
-        <ul className={`${card} divide-y divide-rule-soft`}>
-          {indexes.map((i) => (
-            <IndexRow key={i.id} index={i} />
-          ))}
-        </ul>
-      )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          add();
-        }}
-        className={`${card} flex flex-col gap-3 p-5`}
-      >
-        <span className="text-[14px] font-medium text-ink">Follow an index</span>
-        <div className="grid gap-3 md:grid-cols-2">
-          <input
-            aria-label="Index address"
-            placeholder="https://index.example/index/catalog"
-            value={url}
-            onChange={(e) => {
-              setUrl(e.target.value);
-              setError(undefined);
-            }}
-            className={fieldClass}
-          />
-          <input
-            aria-label="Key"
-            placeholder="Key"
-            value={key}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => {
-              setKey(e.target.value);
-              setError(undefined);
-            }}
-            className={`${fieldClass} font-mono text-[14px]`}
-          />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p aria-live="polite" className="text-[13px] text-ink-3">
-            {error ? <span className="text-warn">{error}</span> : "Copy both from the index’s own site."}
-          </p>
-          <button type="submit" disabled={pending || !key.trim() || !url.trim()} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
-            {pending ? "Following…" : "Follow"}
-          </button>
-        </div>
-      </form>
-    </section>
-  );
-}
-
-function IndexRow({ index: i }: { index: PackageIndex }) {
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string>();
-  const [pending, start] = useTransition();
-  const remove = () =>
-    start(async () => {
-      const r = await unfollowIndex(i.id);
-      if (r.error) setError(r.error);
-    });
-  return (
-    <li className="flex flex-col gap-2 px-5 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-[14.5px] font-medium text-ink">{i.label ?? i.id}</span>
-          <span className="text-[13px] break-all text-ink-3">{i.urls.join(", ")}</span>
-          <code className="font-mono text-[12.5px] text-ink-3" title={i.key}>
-            {shortKey(i.key)}
-          </code>
-        </div>
-        <div className="flex items-center gap-3 text-[13px]">
-          {i.error ? <Dot tone="attention" label="Can’t be read" /> : i.read ? <Dot tone="ok" label={`${i.read.publishers} publisher${i.read.publishers === 1 ? "" : "s"}`} /> : null}
-          {asking ? (
-            <>
-              <button type="button" onClick={() => setAsking(false)} className={buttonClass.quiet}>
-                Cancel
-              </button>
-              <button type="button" disabled={pending} onClick={remove} className={small}>
-                {pending ? "Removing…" : "Stop following"}
-              </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => setAsking(true)} className={small}>
-              Remove
-            </button>
-          )}
-        </div>
-      </div>
-      {i.error && <p className="text-[13px] break-words text-warn">{i.error}</p>}
-      {asking && <p className="text-[13px] text-ink-3">What was installed through it stays installed.</p>}
-      {error && <p className="text-[13px] text-warn">{error}</p>}
-    </li>
   );
 }
