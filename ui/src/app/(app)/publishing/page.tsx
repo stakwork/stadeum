@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 
 import { PageHeader } from "@/components/page-header";
+import { adminApps, SELLING } from "@/lib/apps";
 import { connectOffers } from "@/lib/connect";
 import { requireAdmin } from "@/lib/session";
 import { getPublisher, listPackageRepos, listPublisherListings } from "@/lib/strut/client";
+import { AppFrame } from "../apps/app-frame";
 import { PublishingView } from "./view";
 
 export const metadata: Metadata = { title: "Publishing" };
@@ -16,17 +18,21 @@ const warn = (what: string) => (err: unknown) => {
 
 /**
  * What the box publishes, for an admin: its listing on each index it
- * follows, under its publisher name, then its sections: the packages it
- * works on as git repos (changed here, committed back, pulled, closed).
- * What the box takes from others is on Packages. Strut keeps all of it.
+ * follows, under its publisher name, then its sections: what anyone may run
+ * here and for how much (strut's Selling app, framed: stadeum draws no app
+ * and knows no price), and the packages it works on as git repos (changed
+ * here, committed back, pulled, closed). What the box takes from others is
+ * on Packages. Strut keeps all of it.
  */
 export default async function PublishingPage() {
-  await requireAdmin();
-  const [repos, publisher, listings] = await Promise.all([
+  const user = await requireAdmin();
+  const [repos, publisher, listings, admins] = await Promise.all([
     listPackageRepos().catch(warn("GET /packages/repos")),
     getPublisher().catch(warn("GET /publisher")),
     listPublisherListings().catch(warn("GET /publisher/listings")),
+    adminApps(user.role),
   ]);
+  const selling = admins.find((a) => a.name === SELLING);
 
   return (
     <>
@@ -34,7 +40,20 @@ export default async function PublishingPage() {
       {repos === null ? (
         <p className="rounded-xl border border-dashed border-dash px-5 py-8 text-[14px] text-ink-2">Strut isn’t answering.</p>
       ) : (
-        <PublishingView repos={repos} name={publisher?.name} listings={listings} connect={connectOffers()} />
+        <PublishingView
+          repos={repos}
+          name={publisher?.name}
+          listings={listings}
+          connect={connectOffers()}
+          selling={
+            selling && (
+              // The app is a page of its own: a card as tall as a screen, which it scrolls within.
+              <section aria-label={selling.title} className="flex h-[min(760px,85dvh)] overflow-hidden rounded-xl border border-rule">
+                <AppFrame app={selling} />
+              </section>
+            )
+          }
+        />
       )}
     </>
   );

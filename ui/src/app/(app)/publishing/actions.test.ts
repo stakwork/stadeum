@@ -14,6 +14,8 @@ import { ACME_TOOLS_REPO, fakeIndexes, fakeRepos, STAKWORK_INDEX_KEY, STAKWORK_I
 const who = vi.hoisted(() => ({ email: null as string | null }));
 vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.email } } : null) }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+// Strut's Selling frame asks for the app router, which a static render has none of.
+vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ push: () => undefined, replace: () => undefined }) }));
 
 const { closeRepo, commitRepo, editRepository, listBox, pullRepo, repoChanges, unlistBox } = await import("./actions");
 const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
@@ -407,5 +409,27 @@ describe("the box listed on an index", () => {
     await expect(PublishingPage()).rejects.toEqual(home);
     expect(packageCalls()).toEqual([]);
     expect(fake.state.publisher).toBeNull();
+  });
+});
+
+describe("what anyone may run here", () => {
+  const SELLING = { name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view"], sqlite: false, automations: [] }, publisher: "strut", admin: true as const };
+  beforeEach(() => {
+    process.env.STRUT_PUBLIC_URL = "https://strut.acme.test";
+  });
+
+  it("frames strut's Selling app above the packages when strut lists it, and shows nothing of it when strut doesn't", async () => {
+    expect(await page()).not.toContain('title="Selling"');
+    fake.state.apps.push({ ...SELLING });
+    try {
+      const html = await page();
+      expect(html).toContain('<section aria-label="Selling"');
+      expect(html).toContain('<iframe title="Selling"');
+      expect(html.indexOf('title="Selling"')).toBeLessThan(html.indexOf('id="packages"'));
+      // Stadeum draws none of it: no price, no workflow, only the frame.
+      expect(html).not.toMatch(/per run|markup/i);
+    } finally {
+      fake.state.apps = fake.state.apps.filter((a) => a.name !== SELLING.name);
+    }
   });
 });
