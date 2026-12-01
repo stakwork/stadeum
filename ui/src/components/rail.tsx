@@ -208,11 +208,12 @@ function Item({
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center rounded-lg px-3 text-[15px] transition-colors duration-150 ${strong ? "h-10" : "h-9"} ${
+      title={typeof children === "string" ? children : undefined}
+      className={`flex min-w-0 items-center rounded-lg px-3 text-[15px] transition-colors duration-150 ${strong ? "h-10" : "h-9"} ${
         active ? "bg-raised font-medium text-ink" : "text-ink-2 hover:bg-raised hover:text-ink"
       }`}
     >
-      {children}
+      <span className="min-w-0 truncate">{children}</span>
     </Link>
   );
 }
