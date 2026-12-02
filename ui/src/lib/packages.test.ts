@@ -12,6 +12,7 @@ import {
   followedOf,
   followedState,
   indexIdOf,
+  installLinkHref,
   installProgressText,
   installWatch,
   itemsByKind,
@@ -38,6 +39,14 @@ describe("parseInstallLink", () => {
       index: { key: KEY, url: STAKWORK_INDEX_URL },
     });
     expect(parseInstallLink({ install: "openlaw/legal-desk" })).toEqual({ pkg: "openlaw/legal-desk" });
+  });
+
+  it("goes back into an address of the Packages page that reads as the same link", () => {
+    const link = parseInstallLink({ install: "openlaw/legal-desk", index: KEY, index_url: STAKWORK_INDEX_URL })!;
+    const href = installLinkHref(link);
+    expect(href.startsWith("/packages?")).toBe(true);
+    expect(parseInstallLink(new URLSearchParams(href.slice(href.indexOf("?"))))).toEqual(link);
+    expect(installLinkHref({ pkg: "openlaw/legal-desk" })).toBe("/packages?install=openlaw%2Flegal-desk");
   });
 
   it("drops a malformed index and refuses a malformed name", () => {

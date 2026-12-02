@@ -23,7 +23,8 @@ const warn = (what: string) => (err: unknown) => {
  * here marked, with a link to Publishing, which holds those), the Software
  * card, a package from a repository, what the box follows (a bundle with
  * its parts), a search over the indexes the box follows (once the admin
- * types), and those indexes. The store's Install link lands here
+ * types), and those indexes. The store's Install link lands here, sent on
+ * by the middleware when it asked for the home page
  * (`?install=<publisher/name>&index=<key>&index_url=<url>`): it opens the
  * package's confirmation, after following its index when the box does not
  * yet, and nothing installs until the admin says so. Strut keeps all of it.
