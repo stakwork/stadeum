@@ -6,10 +6,11 @@ import type { ListingAsk, ListingLine, PackageRepo } from "@/lib/strut/client";
  * `plans/index-listing.md`). An index lists the box once, under its
  * publisher name, in one row: its description, and every package the box
  * keeps in git under that name (`repos`, the whole list, replaced by each
- * request). So the box is listed as a whole, never a package alone, and
- * the admin types none of it: the name is the box's (or its packages'
- * first segment), the repos the branches the box follows, the address the
- * box's, the description its organisation's name.
+ * request). So the box is listed as a whole, never a package alone. The
+ * name is the box's publisher name, which an admin sets on the page, or
+ * which the first listing sets to its packages' first segment; the rest
+ * nobody types: the repos are the branches the box follows, the address
+ * the box's, the description its organisation's name.
  */
 
 /** A publisher's name as strut takes it (`PUBLISHER_NAME`). */
@@ -47,14 +48,30 @@ const same = (a: Record<string, string> | undefined, b: Record<string, string>) 
   return x === Object.entries(b).sort().join("\n");
 };
 
-export function listingState(line: ListingLine, wanted: Record<string, string>): ListingState {
+/** The last answer under `name`: one given under a name the box had before says nothing of this one. */
+const askedAs = (line: ListingLine, name: string | undefined) => (line.asked?.prefix && name && line.asked.prefix !== name ? undefined : line.asked);
+
+export function listingState(line: ListingLine, wanted: Record<string, string>, name?: string): ListingState {
   if (line.listed) return { state: "listed", stale: !same(line.row?.repos, wanted) };
   if (line.heldBy) return { state: "held" };
-  const asked = line.asked;
+  const asked = askedAs(line, name);
   if (asked?.status === "pending") return { state: "waiting", stale: !same(asked.repos, wanted) };
   if (asked?.status === "refused") return { state: "refused", words: (asked.reason ?? "").replace(/^listing_refused:\s*/, "") };
   if (asked?.status === "error") return { state: "failed", words: explainRefusal(asked.reason, 500) };
   return { state: "none" };
+}
+
+/**
+ * The index that keeps the box's name as it is: one that lists the box
+ * under it, or holds its request. Changed then, the row would stay on the
+ * index under the old name, with no line here to take it off.
+ */
+export function nameHeld(lines: ReadonlyArray<ListingLine>, name: string | undefined): { on: string; state: "listed" | "waiting" } | undefined {
+  for (const l of lines) {
+    const state = l.listed ? "listed" : askedAs(l, name)?.status === "pending" ? "waiting" : undefined;
+    if (state) return { on: l.label ?? l.index, state };
+  }
+  return undefined;
 }
 
 /** List (or Update): the whole row, every package under the name; a row's own description and homepage kept, else the box's. */

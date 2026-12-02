@@ -893,18 +893,25 @@ checked".
   `specs/API.md` §16, "Working on a repository", and strut
   `plans/index-listing.md`). What the box publishes, on its own page beside
   Apps and Packages; Packages keeps what the box takes from others. At the
-  top, the box's listing: one line per index it follows that takes
-  requests (`GET /publisher/listings`, each card read now). An index lists
+  top, the box's **publisher name**, the first part of every package it
+  lists, in a field an admin saves (`PUT /publisher { name }`,
+  `nameBox`). With none saved the field holds the name the first listing
+  would save: the first segment most of the box's packages share. The name
+  stays as it is while an index lists the box under it or holds its
+  request, since the row would be left on the index under the old name:
+  Take off, or Withdraw, comes first. A name none of the box's packages
+  has lists nothing, and the page says so. Under it, the box's listing:
+  one line per index it follows that takes requests
+  (`GET /publisher/listings`, each card read now). An index lists
   a box once, under its publisher name, in one row whose `repos` (the
   whole list) and description each request replaces, so the box is listed
   as a whole, never a package alone (`ui/src/lib/publishing.ts`). **List**
   is `POST /publisher/listings { index, base, description, repos }` as the
   admin, with every package the box keeps in git under its name, each by
   the branch the box follows (`git+<url>@<branch>#<folder>`). The admin
-  types nothing: `base` is `STRUT_PUBLIC_URL`; the name is the box's
-  publisher name, set with `PUT /publisher { name }` on the first listing
-  to the first segment most of its packages share; the description is the
-  row's own, else the org's name. The first ask mints the public key
+  types nothing more: `base` is `STRUT_PUBLIC_URL`; the name is the box's
+  publisher name, which the first listing saves as the field shows it when
+  no admin has; the description is the row's own, else the org's name. The first ask mints the public key
   and an empty public catalog, which the index fetches at
   `<base>/packages/catalog?public=1` to prove the key. The line then reads
   **Listed** (the name with the box's public key on the index's signed
@@ -921,7 +928,9 @@ checked".
   same box changes its own row later with no approval. A line shows once
   the box has a package to list, or is listed; with no index followed, the
   page points to Packages' Indexes.
-  Below it, the page's sections, Packages alone for now: the packages
+  Below it, the page's sections: Packages, and last strut's Selling app,
+  framed, when strut lists it (what anyone may run here and for how much:
+  stadeum draws none of it). Packages: the packages
   opened as git repos (`GET /packages/repos`), changed on the box by
   anyone, from any door (the builder, Jamie, an app's own pages), and
   committed back by an admin. **Add**, above them, takes one by its

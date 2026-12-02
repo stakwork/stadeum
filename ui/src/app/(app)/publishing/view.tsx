@@ -9,21 +9,22 @@ import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { parseRepositoryRef, repoConnectFor, repoEdits, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
-import { boxName, boxRepos, listingState } from "@/lib/publishing";
+import { boxName, boxRepos, listingState, nameHeld, PUBLISHER_NAME_RE } from "@/lib/publishing";
 import type { ListingLine, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
 import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
-import { closeRepo, commitRepo, editRepository, listBox, pullRepo, repoChanges, unlistBox } from "./actions";
+import { closeRepo, commitRepo, editRepository, listBox, nameBox, pullRepo, repoChanges, unlistBox } from "./actions";
 
 /** Where the connect seam brings a person back. */
 const BACK = "/publishing";
 
 /**
- * The page: the box's listing, one line per index it follows, then its
- * sections: what anyone may run here, strut's Selling app framed
- * (`selling`), and Packages: the repositories the box works on (strut
- * `specs/API.md` §16, "Working on a repository"), one more added by its
- * repository above them. Each is changed here by anyone, from any door
- * (the builder, Jamie, an app's own pages), and committed back by an admin.
+ * The page: the box's publisher name and its listing, one line per index
+ * it follows, then its sections: Packages, the repositories the box works
+ * on (strut `specs/API.md` §16, "Working on a repository"), one more added
+ * by its repository above them, each changed here by anyone, from any door
+ * (the builder, Jamie, an app's own pages), and committed back by an
+ * admin; and last what anyone may run here, strut's Selling app framed
+ * (`selling`).
  */
 export function PublishingView(props: {
   repos: PackageRepo[];
@@ -53,11 +54,13 @@ export function PublishingView(props: {
     });
   };
 
+  const name = boxName(props.name, repos);
+
   return (
     <>
-      {props.listings && <Listing name={boxName(props.name, repos)} wanted={boxRepos(boxName(props.name, repos), repos)} lines={props.listings} />}
+      <PublisherName saved={props.name} suggested={name} held={props.listings ? nameHeld(props.listings, props.name) : undefined} />
 
-      {props.selling}
+      {props.listings && <Listing name={name} wanted={boxRepos(name, repos)} lines={props.listings} packages={repos.length} />}
 
       <section aria-labelledby="packages" className="flex flex-col gap-3">
         <SectionLabel id="packages">Packages</SectionLabel>
@@ -85,7 +88,83 @@ export function PublishingView(props: {
           </ul>
         )}
       </section>
+
+      {props.selling}
     </>
+  );
+}
+
+// ── the box's name ──────────────────────────────────────────────────────
+
+/**
+ * The box's publisher name: the first part of every package it lists. With
+ * none saved the field holds the one List would save, the first part most
+ * of the box's packages share. An admin's own takes Save. It stays as it
+ * is while an index lists the box under it, or holds its request.
+ */
+function PublisherName({ saved, suggested, held }: { saved: string | undefined; suggested: string | undefined; held: { on: string; state: "listed" | "waiting" } | undefined }) {
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [done, setDone] = useState(false);
+  const [pending, start] = useTransition();
+  const value = draft ?? saved ?? suggested ?? "";
+  const typed = value.trim();
+  const save = () =>
+    start(async () => {
+      setError(undefined);
+      setDone(false);
+      const r = await nameBox(typed);
+      if (r.error !== undefined) return setError(r.error);
+      setDraft(undefined);
+      setDone(true);
+    });
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+      className={`${card} flex flex-col gap-3 p-5`}
+    >
+      <label htmlFor="publisher-name" className="text-[14px] text-ink-2">
+        Publisher name. Your packages are listed under it.
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          id="publisher-name"
+          placeholder="acme"
+          value={value}
+          disabled={!!held}
+          spellCheck={false}
+          autoComplete="off"
+          autoCapitalize="none"
+          maxLength={64}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(undefined);
+            setDone(false);
+          }}
+          className={`${fieldClass} min-w-0 flex-1 font-mono text-[14px] disabled:text-ink-3`}
+        />
+        <button type="submit" disabled={pending || !!held || !PUBLISHER_NAME_RE.test(typed) || typed === saved} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
+          {pending ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {(error || held || done) && (
+        <p aria-live="polite" className="text-[13px] break-words">
+          {error ? (
+            <span role="alert" className="text-warn">
+              {error}
+            </span>
+          ) : held ? (
+            <span className="text-ink-3">{held.state === "listed" ? `Take it off ${held.on} to change it.` : `Withdraw the request on ${held.on} to change it.`}</span>
+          ) : (
+            <span className="text-ink-2">Saved.</span>
+          )}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -97,7 +176,7 @@ export function PublishingView(props: {
  * (the box's packages changed since), Take off or Withdraw. A line shows
  * once there is something to list, or something listed.
  */
-function Listing({ name, wanted, lines }: { name: string | undefined; wanted: Record<string, string>; lines: ListingLine[] }) {
+function Listing({ name, wanted, lines, packages }: { name: string | undefined; wanted: Record<string, string>; lines: ListingLine[]; packages: number }) {
   const some = Object.keys(wanted).length > 0;
   const shown = lines.filter((l) => l.requests && (some || l.listed || l.asked?.status === "pending"));
   if (!lines.length) {
@@ -111,7 +190,14 @@ function Listing({ name, wanted, lines }: { name: string | undefined; wanted: Re
       </p>
     ) : null;
   }
-  if (!shown.length || !name) return null;
+  if (!shown.length || !name) {
+    // A name none of the box's packages has: nothing to list under it.
+    return name && packages > 0 && !some ? (
+      <p className="text-[14px] text-ink-2">
+        None of your packages start with <code className="font-mono">{name}/</code>.
+      </p>
+    ) : null;
+  }
   return (
     <ul aria-label="Listed on" className={`${card} divide-y divide-rule-soft`}>
       {shown.map((l) => (
@@ -122,7 +208,7 @@ function Listing({ name, wanted, lines }: { name: string | undefined; wanted: Re
 }
 
 function ListingRow({ name, line, wanted }: { name: string; line: ListingLine; wanted: Record<string, string> }) {
-  const s = listingState(line, wanted);
+  const s = listingState(line, wanted, name);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const run = (act: () => Promise<{ error?: string }>) =>

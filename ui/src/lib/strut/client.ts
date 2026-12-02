@@ -1004,6 +1004,8 @@ export interface ListingAsked {
   status: "listed" | "pending" | "removed" | "refused" | "error";
   /** Why it waits (`host`, `takeover`, …), or why it was refused or failed. */
   reason?: string;
+  /** The publisher name it was asked under: the box's name then, which an admin may have changed since. */
+  prefix?: string;
   base?: string;
   description?: string;
   url?: string;
@@ -1097,6 +1099,7 @@ export async function listPublisherListings(): Promise<ListingLine[]> {
               asked: {
                 status: asked.status as ListingAsked["status"],
                 ...(str(asked.reason) ? { reason: asked.reason as string } : {}),
+                ...(str(asked.prefix) ? { prefix: asked.prefix as string } : {}),
                 ...(str(asked.base) ? { base: asked.base as string } : {}),
                 ...(str(asked.description) ? { description: asked.description as string } : {}),
                 ...(str(asked.url) ? { url: asked.url as string } : {}),

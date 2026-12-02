@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { env } from "@/lib/env";
 import { explainRefusal, INDEX_ID_RE, PACKAGE_NAME_RE, parseRepositoryRef, repoRefusal } from "@/lib/packages";
-import { boxName, boxRepos, listAsk } from "@/lib/publishing";
+import { boxName, boxRepos, listAsk, nameHeld, PUBLISHER_NAME_RE } from "@/lib/publishing";
 import { requireAdmin } from "@/lib/session";
 import {
   askPublisherListing,
@@ -29,8 +29,9 @@ import {
  * The Publishing page's writes, each an admin's, each through strut's API
  * with the deployment key on the server: a package opened here as a git
  * repo (strut `specs/API.md` §16, "Working on a repository"), changed here,
- * committed back, pulled and closed; and the box listed, with those
- * packages, on an index it follows (`/publisher/listings`, strut
+ * committed back, pulled and closed; the box's publisher name
+ * (`/publisher`); and the box listed under it, with those packages, on an
+ * index it follows (`/publisher/listings`, strut
  * `plans/index-listing.md`). A refusal comes back in plain words with
  * strut's own after them.
  */
@@ -167,17 +168,40 @@ function listingFailure(err: unknown): Failed {
   return { error: explainRefusal(err.detail, err.status, address ? { listing_invalid: ADDRESS_LEAD } : undefined) };
 }
 
+/**
+ * The box's publisher name, set or changed: `PUT /publisher { name }` as
+ * this admin. Not while an index lists the box under the name it has, or
+ * holds its request: the row would stay there under the old name, with no
+ * line here to take it off. Take off, or Withdraw, comes first.
+ */
+export async function nameBox(raw: string): Promise<{ error?: string }> {
+  const me = await requireAdmin();
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!PUBLISHER_NAME_RE.test(name)) return { error: "Use lowercase letters, digits and hyphens, starting with a letter." };
+  try {
+    const [publisher, lines] = await Promise.all([getPublisher(), listPublisherListings()]);
+    if (publisher?.name === name) return {};
+    const held = nameHeld(lines, publisher?.name);
+    if (held) return { error: held.state === "listed" ? `It’s listed on ${held.on}. Take it off first.` : `A request waits on ${held.on}. Withdraw it first.` };
+    await setPublisherName(name, me.actor);
+  } catch (err) {
+    return listingFailure(err);
+  }
+  revalidatePath("/publishing");
+  return {};
+}
+
 export type ListOutcome = { status: "listed" | "pending"; error?: never } | (Failed & { status?: never });
 
 /**
  * List the box on an index, or Update its row: `POST /publisher/listings`
  * as this admin, with every package the box keeps in git under its name
- * (`repos`, the whole list). The admin types nothing: the address is the
- * box's (`STRUT_PUBLIC_URL`), each repo the branch the box follows, the
- * name the box's publisher name, set on the first listing (`PUT
- * /publisher`) to the first segment most of its packages share, and the
- * description the row's own, else the organisation's name. Listed at once,
- * or waiting for the index's operator.
+ * (`repos`, the whole list). The address is the box's
+ * (`STRUT_PUBLIC_URL`), each repo the branch the box follows, the name the
+ * box's publisher name, and the description the row's own, else the
+ * organisation's name. A box with no name yet takes the first segment most
+ * of its packages share (`PUT /publisher`), which the page shows before
+ * the admin lists. Listed at once, or waiting for the index's operator.
  */
 export async function listBox(index: string): Promise<ListOutcome> {
   const me = await requireAdmin();

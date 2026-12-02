@@ -17,7 +17,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Strut's Selling frame asks for the app router, which a static render has none of.
 vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ push: () => undefined, replace: () => undefined }) }));
 
-const { closeRepo, commitRepo, editRepository, listBox, pullRepo, repoChanges, unlistBox } = await import("./actions");
+const { closeRepo, commitRepo, editRepository, listBox, nameBox, pullRepo, repoChanges, unlistBox } = await import("./actions");
 const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
 const { default: PublishingPage } = await import("./page");
 const { default: PackagesPage } = await import("../packages/page");
@@ -331,6 +331,75 @@ describe("the box listed on an index", () => {
     expect(asks().at(-1)!.body).toEqual({ index: INDEX, base: SWARM, description: "Canvases", url: "https://canvas.example.com", repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
   });
 
+  it("takes an admin's own name for the box: the field holds the one List would save, and a name listed or waiting stays", async () => {
+    const field = (html: string) => html.match(/<input[^>]*id="publisher-name"[^>]*>/)![0];
+    const line = (name: string) => new RegExp(`<code[^>]*>${name}</code> <span[^>]*>on index\\.stakwork\\.ai</span>`);
+    expect(field(await page())).toContain('value=""');
+    await edit();
+    fake.state.repos.get(ACME_TOOLS_REPO)!.private = false;
+    await edit(`git+${ACME_TOOLS_REPO}#package`);
+    // No name yet: the first segment most of its packages share, on a tie the first opened. Shown, not saved.
+    expect(field(await page())).toContain('value="stadeum"');
+    expect(fake.state.publisher).toBeNull();
+
+    // Not a name: said before strut is asked.
+    for (const bad of ["", "Acme", "9lives", "acme tools", "a".repeat(65)]) {
+      expect(await nameBox(bad)).toEqual({ error: "Use lowercase letters, digits and hyphens, starting with a letter." });
+    }
+    expect(fake.state.publisher).toBeNull();
+
+    // The admin's own: saved, and the box is listed under it, with its packages alone.
+    expect(await nameBox(" acme ")).toEqual({});
+    expect(fake.state.publisher).toMatchObject({ name: "acme" });
+    let html = await page();
+    expect(field(html)).toContain('value="acme"');
+    expect(field(html)).not.toContain('disabled=""');
+    expect(html).toMatch(line("acme"));
+    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    expect(desk().rows).toEqual({ acme: expect.objectContaining({ repos: { "acme/tools": `git+${ACME_TOOLS_REPO}@main#package` } }) });
+
+    // Listed: the name stays, and the field is closed. The same name again is no change.
+    expect(await nameBox("stadeum")).toEqual({ error: "It’s listed on index.stakwork.ai. Take it off first." });
+    expect(await nameBox("acme")).toEqual({});
+    expect(fake.state.publisher!.name).toBe("acme");
+    html = await page();
+    expect(field(html)).toContain('disabled=""');
+    expect(html).toContain("Take it off index.stakwork.ai to change it.");
+
+    // Taken off: it changes, and the box's other package is the one to list.
+    expect(await unlistBox(INDEX)).toEqual({});
+    expect(await nameBox("stadeum")).toEqual({});
+    html = await page();
+    expect(field(html)).not.toContain('disabled=""');
+    expect(html).toMatch(line("stadeum"));
+    expect(html).not.toMatch(line("acme"));
+
+    // A request that waits holds the name too, until it is withdrawn.
+    process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
+    expect(await listBox(INDEX)).toEqual({ status: "pending" });
+    expect(await nameBox("acme")).toEqual({ error: "A request waits on index.stakwork.ai. Withdraw it first." });
+    html = await page();
+    expect(field(html)).toContain('disabled=""');
+    expect(html).toContain("Withdraw the request on index.stakwork.ai to change it.");
+
+    // Refused under one name, the box takes another: the refusal is the old name's, and the new one can be listed.
+    refuseListing(desk(), "stadeum", "Not a package we list");
+    expect((await listBox(INDEX)).error).toMatch(/^The index refused it\./);
+    expect(await page()).toContain("Refused");
+    expect(await nameBox("acme")).toEqual({});
+    html = await page();
+    expect(html).toMatch(line("acme"));
+    expect(html).not.toContain("Refused");
+    expect(html.match(/>List</g)).toHaveLength(1);
+
+    // A name none of its packages has: nothing to list, and the page says so.
+    expect(await nameBox("other")).toEqual({});
+    html = await page();
+    expect(html).toMatch(/None of your packages start with <code[^>]*>other\/<\/code>\./);
+    expect(html).not.toContain(" on index.stakwork.ai");
+    expect(await listBox(INDEX)).toEqual({ error: "Add a package first." });
+  });
+
   it("waits for the index's operator on an address it doesn't list by itself, withdraws, and shows the operator's answer", async () => {
     process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
     await edit();
@@ -404,6 +473,7 @@ describe("the box listed on an index", () => {
     await expect(commitRepo(CANVAS, "x", true)).rejects.toEqual(home);
     await expect(pullRepo(CANVAS)).rejects.toEqual(home);
     await expect(closeRepo(CANVAS)).rejects.toEqual(home);
+    await expect(nameBox("acme")).rejects.toEqual(home);
     await expect(listBox(INDEX)).rejects.toEqual(home);
     await expect(unlistBox(INDEX)).rejects.toEqual(home);
     await expect(PublishingPage()).rejects.toEqual(home);
@@ -418,14 +488,15 @@ describe("what anyone may run here", () => {
     process.env.STRUT_PUBLIC_URL = "https://strut.acme.test";
   });
 
-  it("frames strut's Selling app above the packages when strut lists it, and shows nothing of it when strut doesn't", async () => {
+  it("frames strut's Selling app last, below the packages, when strut lists it, and shows nothing of it when strut doesn't", async () => {
     expect(await page()).not.toContain('title="Selling"');
     fake.state.apps.push({ ...SELLING });
     try {
       const html = await page();
       expect(html).toContain('<section aria-label="Selling"');
       expect(html).toContain('<iframe title="Selling"');
-      expect(html.indexOf('title="Selling"')).toBeLessThan(html.indexOf('id="packages"'));
+      expect(html.indexOf('title="Selling"')).toBeGreaterThan(html.lastIndexOf("No packages yet."));
+      expect(html.indexOf('id="packages"')).toBeGreaterThan(html.indexOf('id="publisher-name"'));
       // Stadeum draws none of it: no price, no workflow, only the frame.
       expect(html).not.toMatch(/per run|markup/i);
     } finally {
