@@ -407,6 +407,8 @@ export interface FakeState {
   installed: Array<{ release: FakeRelease; door: "install" | "distro" | "repo"; actor?: string; source?: { ref: string }; commit?: string; modified: string[] }>;
   /** The git repositories strut can read, by address: `git+` installs and subscriptions, and the remotes a repo opened here pushes to. */
   repos: Map<string, FakeRepo>;
+  /** `GET /packages/repos/forks`: a repository's forks on GitHub, by its address, lower-cased, and whether a person with a GitHub token can push to each. */
+  forks: Map<string, Array<{ name: string; url: string; push: boolean }>>;
   /** `GET /packages/repos`: each package opened here as a repo, and what was changed here since its commit (a test edits these). */
   opened: FakeOpened[];
   /** Set to make every pull stop on a conflict in these files; cleared, the next pull finishes the merge. */
@@ -621,6 +623,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     followed: [],
     installed: [],
     repos: fakeRepos(),
+    forks: new Map(),
     opened: [],
     pullConflict: null,
     pushes: [],
@@ -1594,6 +1597,16 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       const rec = state.installs.find((r) => r.id === decodeURIComponent(inst[1]!));
       if (!rec) return send(res, 404, { error: `no install ${decodeURIComponent(inst[1]!)} here: an install's record is kept for an hour after it ends, and a restart forgets it` });
       return send(res, 200, installView(rec, Date.now()));
+    }
+    if (path === "/packages/repos/forks" && m === "GET") {
+      // As strut (`Repos.forks`): by a repository's address or a package's `git+` ref, and only with a token to ask GitHub as.
+      const asked = url.searchParams.get("url");
+      if (!asked) return send(res, 400, { error: "url is the repository (https://github.com/acme/moonlander), or the git+ ref a package is installed from" });
+      const ref = /^(?:git\+)?(https:\/\/[^@#\s]+?)\/*(?:@[^#\s]+)?(?:#([^\s]+))?$/.exec(asked);
+      if (!ref) return send(res, 400, { error: `package_source_invalid: ${asked}: a git ref is git+https://host/org/repo[@<ref>][#<folder>]` });
+      const token = (actor ? state.secrets.get(`${actor}/GITHUB_TOKEN`) : undefined) ?? state.deploymentSecrets.get("GITHUB_TOKEN");
+      const forks = token ? (state.forks.get(ref[1]!.toLowerCase().replace(/\.git$/, "")) ?? []) : [];
+      return send(res, 200, { forks: forks.filter((f) => f.push).map((f) => ({ name: f.name, url: f.url, ...(ref[2] ? { path: ref[2] } : {}) })) });
     }
     if (path === "/packages/repos" || path.startsWith("/packages/repos/")) return reposRoute(res, m, path, body, actor);
     if (path === "/packages/subscriptions" && m === "GET") return send(res, 200, { subscriptions: state.subscriptions.map(subscriptionInfo) });

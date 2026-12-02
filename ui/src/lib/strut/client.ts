@@ -316,6 +316,8 @@ export interface PackageHit {
   };
   /** The catalog's `requires.secrets`, for a hit with no `detail` yet. */
   secrets: string[];
+  /** A package its publisher keeps in git: the `git+` ref a box installs it from. */
+  source?: string;
 }
 
 /** An index this strut follows (`GET /packages/indexes`), and its last read. */
@@ -428,6 +430,7 @@ export async function searchPackages(q: string, limit = 50): Promise<{ hits: Pac
             }
           : {}),
         secrets: strings(requires?.secrets),
+        ...(str(h.source)?.startsWith("git+") ? { source: h.source as string } : {}),
       };
     });
   const errors = (Array.isArray(data.errors) ? data.errors : [])
@@ -903,6 +906,32 @@ export async function openPackageRepo(body: { url: string; ref?: string; path?: 
   const d = (await res.json()) as Record<string, unknown>;
   const repo = readRepo(d);
   return { repo, install: readInstallResult(d.install, repo.package) };
+}
+
+/** A GitHub fork of the repository a package is kept in, which this person can push to (strut `RepoFork`). */
+export interface RepoFork {
+  /** `owner/name`. */
+  name: string;
+  /** Its address, as `openPackageRepo` takes it. */
+  url: string;
+  /** The package's folder in it, when it is not the repository's root. */
+  path?: string;
+}
+
+/**
+ * `GET /packages/repos/forks?url=` as `actor`: the forks of a repository
+ * (its address, or a package's `git+` ref) that the actor's own GitHub
+ * token can push to. None is the usual answer, and a strut that has no
+ * such route yet answers none.
+ */
+export async function listRepoForks(url: string, actor: string): Promise<RepoFork[]> {
+  const res = await strutFetch("GET", `/packages/repos/forks?${new URLSearchParams({ url })}`, undefined, PACKAGE_READ_TIMEOUT_MS, actor);
+  if (res.status === 404) return [];
+  if (!res.ok) await fail("GET", "/packages/repos/forks", res);
+  const data = (await res.json()) as { forks?: unknown };
+  return (Array.isArray(data.forks) ? data.forks : [])
+    .filter((f): f is Record<string, unknown> => !!f && typeof f === "object" && typeof (f as { name?: unknown }).name === "string" && typeof (f as { url?: unknown }).url === "string")
+    .map((f) => ({ name: f.name as string, url: f.url as string, ...(str(f.path) ? { path: f.path as string } : {}) }));
 }
 
 /** `GET /packages/repos/:publisher/:name/diff`: what a Commit would push. */

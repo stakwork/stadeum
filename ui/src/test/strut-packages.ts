@@ -41,6 +41,8 @@ export interface FakeRelease {
   provides?: { secrets?: string[]; git?: Array<{ host: string; secret: string }> };
   /** A bundle's: the `git+` refs it lists, each followed on its own branch. A bundle holds nothing else. */
   bundle?: string[];
+  /** A package its publisher keeps in git: the `git+` ref an index's hit says it is installed from. */
+  source?: string;
   detail?: {
     apps: Array<{ name: string; title: string; description?: string; can: { spends: boolean; acts: boolean; code: boolean } }>;
     workflows: number;

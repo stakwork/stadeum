@@ -36,14 +36,16 @@ import {
   type InstallLink,
   type InstallWatch,
 } from "@/lib/packages";
-import type { InstalledPackage, PackageHit, PackageIndex, PackageRepo, UninstallResult } from "@/lib/strut/client";
+import type { InstalledPackage, PackageHit, PackageIndex, PackageRepo, RepoFork, UninstallResult } from "@/lib/strut/client";
 import {
   checkFollowed,
   findPackages,
   followedProgress,
   followIndex,
   followRepository,
+  forksOf,
   install,
+  installFork,
   installFromRepository,
   uninstall,
   unfollow,
@@ -1154,13 +1156,48 @@ function InstallDialog(props: {
       if (r.id) props.onStarted(r.id);
       follow(r);
     });
+  // The admin's own forks of the package's repository, when it is kept in git: installed in its place by whoever means to change it.
+  const [forks, setForks] = useState<RepoFork[]>([]);
+  const [forked, setForked] = useState<{ package: string; fork: string; missingSecrets: string[] }>();
+  useEffect(() => {
+    if (!hit.source) return;
+    let live = true;
+    void forksOf(hit.source).then((found) => live && setForks(found));
+    return () => {
+      live = false;
+    };
+  }, [hit.source]);
+  const runFork = (fork: RepoFork) =>
+    start(async () => {
+      setRefused(undefined);
+      const r = await installFork(fork.url, fork.path);
+      if (r.error !== undefined) return setRefused(r.error);
+      setForked({ package: r.package, fork: fork.name, missingSecrets: r.missingSecrets });
+    });
   const close = () => props.onClose(going ? watch! : undefined);
   const done = watch?.status === "done" ? watch.result : null;
   const error = refused ?? (watch?.status === "failed" ? watch.error : note?.final ? note.text : undefined);
 
   return (
     <Modal label={`Install ${hit.package}`} onClose={starting ? () => {} : close}>
-      {done ? (
+      {forked ? (
+        <>
+          <h2 className="text-[19px] font-medium">Installed {forked.package}</h2>
+          <p className="text-[14px] text-ink-2">
+            From your fork <span className="font-mono text-[13px] break-all">{forked.fork}</span>. Send your changes from{" "}
+            <Link href="/publishing" className="underline hover:text-ink">
+              Publishing
+            </Link>
+            .
+          </p>
+          <KeysNeeded names={forked.missingSecrets} />
+          <div className="flex justify-end">
+            <button type="button" onClick={close} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
+              Done
+            </button>
+          </div>
+        </>
+      ) : done ? (
         <>
           <h2 className="text-[19px] font-medium">{done.already ? `${done.package} was already installed` : `Installed ${done.package}`}</h2>
           <p className="text-[14px] text-ink-2">
@@ -1205,6 +1242,19 @@ function InstallDialog(props: {
             <div className="flex flex-col gap-2 rounded-[12px] bg-raised/60 px-4 py-3.5">
               <InstallBar watch={watch!} label={`Installing ${hit.package}`} />
               <p className="text-[13px] text-ink-3">{note ? note.text : "You can close this. The install keeps going."}</p>
+            </div>
+          )}
+          {forks.length > 0 && !going && !other && (
+            <div className="flex flex-col gap-2 rounded-[12px] bg-raised/60 px-4 py-3.5">
+              <p className="text-[13.5px] text-ink-2">Install your fork to change it and send changes back.</p>
+              {forks.map((fork) => (
+                <div key={fork.url} className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[13px] break-all text-ink">{fork.name}</span>
+                  <button type="button" disabled={starting} onClick={() => runFork(fork)} className={`${buttonClass.secondary} h-9 shrink-0 px-3 text-[14px]`}>
+                    Install fork
+                  </button>
+                </div>
+              ))}
             </div>
           )}
           {error && (

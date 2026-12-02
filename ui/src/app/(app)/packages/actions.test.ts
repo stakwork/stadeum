@@ -38,6 +38,7 @@ import {
   DOCS_DIGEST,
   fakeRepos,
   LEGAL_DESK,
+  STADEUM_CODE,
   STADEUM_PODS,
   STAKWORK_INDEX_KEY,
   STAKWORK_INDEX_URL,
@@ -58,7 +59,9 @@ const {
   followedProgress,
   followIndex,
   followRepository,
+  forksOf,
   install,
+  installFork,
   installFromRepository,
   installProgress,
   setSecret,
@@ -91,7 +94,7 @@ beforeEach(async () => {
   await admit("ben@acme.test"); // a member
   who.email = "ada@acme.test";
   Object.assign(fake.state, { followed: [], installed: [], refusePackage: null, installMs: 0, installs: [], installWaits: false, requests: [] });
-  Object.assign(fake.state, { repos: fakeRepos(), subscriptions: [], subscriptionPuts: [], opened: [], pullConflict: null, pushes: [] });
+  Object.assign(fake.state, { repos: fakeRepos(), forks: new Map(), subscriptions: [], subscriptionPuts: [], opened: [], pullConflict: null, pushes: [] });
   fake.state.deploymentSecrets.clear();
   fake.state.strutEnv.clear();
   fake.state.packagesOmitMissing = false;
@@ -445,6 +448,71 @@ describe("a missing secret", () => {
   });
 });
 
+describe("your fork of a package kept in git", () => {
+  const FORK = "https://github.com/ada/strut-code";
+  const SOURCE = `git+${STRUT_CODE_REPO}@main`;
+  /** The index lists stadeum/code from its repository, which has two forks on GitHub: Ada's, and one she can't push to. */
+  function listedFromGit() {
+    const releases = fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases;
+    releases.push({ ...structuredClone(STADEUM_CODE), source: SOURCE });
+    fake.state.repos.set(FORK, structuredClone(fake.state.repos.get(STRUT_CODE_REPO)!));
+    fake.state.forks.set(STRUT_CODE_REPO.toLowerCase(), [
+      { name: "ada/strut-code", url: FORK, push: true },
+      { name: "eve/strut-code", url: "https://github.com/eve/strut-code", push: false },
+    ]);
+    return () => void releases.pop();
+  }
+
+  it("is offered once she has connected GitHub, and installs in the package's place, ready to edit", async () => {
+    const unlist = listedFromGit();
+    try {
+      await followStakwork();
+      const found = await findPackages("code");
+      const hit = "hits" in found ? found.hits.find((h) => h.package === "stadeum/code") : undefined;
+      expect(hit?.source).toBe(SOURCE);
+      // A package from a publisher's catalog names no repository.
+      expect("hits" in found && found.hits.every((h) => h.package === "stadeum/code" || h.source === undefined)).toBe(true);
+
+      // No GitHub account connected: nobody to ask as, so no fork.
+      expect(await forksOf(SOURCE)).toEqual([]);
+      fake.state.secrets.set(`${adminActor}/GITHUB_TOKEN`, "ghu_ada");
+      expect(await forksOf(SOURCE)).toEqual([{ name: "ada/strut-code", url: FORK }]);
+      // The folder a package is kept in goes with the fork.
+      expect(await forksOf(`git+${STRUT_CODE_REPO}@main#packages/code`)).toEqual([{ name: "ada/strut-code", url: FORK, path: "packages/code" }]);
+
+      const done = await installFork(FORK);
+      expect(done).toEqual({ package: "stadeum/code", missingSecrets: expect.any(Array) });
+      expect(fake.state.opened.map((o) => [o.package, o.url, o.by])).toEqual([["stadeum/code", FORK, adminActor]]);
+      expect((await listPackages()).map((p) => [p.package, p.door, p.source?.ref])).toEqual([["stadeum/code", "repo", `git+${FORK}@main`]]);
+    } finally {
+      unlist();
+    }
+  });
+
+  it("asks strut for nothing that is not a git ref or a GitHub fork, and says so when strut refuses", async () => {
+    const unlist = listedFromGit();
+    try {
+      fake.state.secrets.set(`${adminActor}/GITHUB_TOKEN`, "ghu_ada");
+      fake.state.requests = [];
+      expect(await forksOf("pk:abc/openlaw/legal-desk")).toEqual([]);
+      expect(await forksOf(STRUT_CODE_REPO)).toEqual([]);
+      expect(await installFork("https://gitlab.com/ada/strut-code")).toEqual({ error: "That isn’t a fork." });
+      expect(await installFork(`${FORK}/tree/main`)).toEqual({ error: "That isn’t a fork." });
+      expect(await installFork(FORK, "../elsewhere")).toEqual({ error: "That isn’t a folder." });
+      expect(packageCalls()).toEqual([]);
+
+      // Installed by name already: strut refuses to open the fork over it, and the page says why.
+      await followStakwork();
+      await installed("stadeum/code", "index-stakwork-ai");
+      const refused = await installFork(FORK);
+      expect(refused.error).toMatch(/already installed/i);
+      expect(fake.state.opened).toEqual([]);
+    } finally {
+      unlist();
+    }
+  });
+});
+
 describe("who may", () => {
   it("refuses a member every read and write, sending them home, and strut sees nothing", async () => {
     await followStakwork();
@@ -463,6 +531,8 @@ describe("who may", () => {
     await expect(checkFollowed("strut-code-00000000")).rejects.toEqual(home);
     await expect(followedProgress("strut-code-00000000")).rejects.toEqual(home);
     await expect(unfollow("strut-code-00000000")).rejects.toEqual(home);
+    await expect(forksOf(`git+${STRUT_CODE_REPO}@main`)).rejects.toEqual(home);
+    await expect(installFork("https://github.com/ben/strut-code")).rejects.toEqual(home);
     // Nor the Software card, nor the page it is on.
     await expect(followRepository(SOFTWARE_REF)).rejects.toEqual(home);
     await expect(PackagesPage({ searchParams: Promise.resolve({}) })).rejects.toEqual(home);
