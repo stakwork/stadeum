@@ -77,6 +77,9 @@ export const GATEWAY_LOG_RETENTION_DAYS = 60;
 
 export const BIFROST_HTTP_TIMEOUT_MS = 15_000;
 
+/** Cold 30d/90d spend rollups page Bifrost's logs.db in the gateway and can exceed 15s on first load. */
+export const BIFROST_SPEND_TIMEOUT_MS = 60_000;
+
 /** `revocation_poll_seconds` on the trust entry (required, not yet polled). */
 export const DEFAULT_REVOCATION_POLL_SECONDS = 60;
 

@@ -19,8 +19,12 @@ export function requireSharedToken(): string {
   return token;
 }
 
-export function pluginClient(): BifrostPluginClient {
-  return new BifrostPluginClient({ baseUrl: env.bifrostUrl(), provisioningToken: requireSharedToken() });
+export function pluginClient(opts?: { timeoutMs?: number }): BifrostPluginClient {
+  return new BifrostPluginClient({
+    baseUrl: env.bifrostUrl(),
+    provisioningToken: requireSharedToken(),
+    timeoutMs: opts?.timeoutMs,
+  });
 }
 
 export async function bifrostAdminCreds(): Promise<BifrostAdminCreds> {

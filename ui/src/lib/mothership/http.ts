@@ -6,6 +6,7 @@ export class BifrostHttpError extends Error {
     public readonly status: number,
     public readonly body: unknown,
     message: string,
+    public readonly timedOut = false,
   ) {
     super(message);
     this.name = "BifrostHttpError";
@@ -42,7 +43,7 @@ export function jsonClient(opts: JsonClientOptions) {
     } catch (err) {
       const name = (err as Error).name;
       if (name === "TimeoutError" || name === "AbortError") {
-        throw new BifrostHttpError(0, undefined, `${opts.label} ${method} ${path} timed out after ${timeoutMs}ms`);
+        throw new BifrostHttpError(0, undefined, `${opts.label} ${method} ${path} timed out after ${timeoutMs}ms`, true);
       }
       throw new BifrostHttpError(
         0,
