@@ -15,8 +15,12 @@ const newsreader = Newsreader({
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
 export const metadata: Metadata = {
+  // Makes the icon and share-image URLs (app/*-image.png, icon, apple-icon) absolute for link previews.
+  metadataBase: process.env.AUTH_URL ? new URL(process.env.AUTH_URL) : undefined,
   title: { default: "Stadeum", template: "%s · Stadeum" },
   description: "Your team's private AI workspace.",
+  openGraph: { type: "website", siteName: "Stadeum" },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {

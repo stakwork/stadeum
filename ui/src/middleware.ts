@@ -24,4 +24,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.next({ request: { headers } });
 }
 
-export const config = { matcher: ["/((?!api/|_next/|signin|icon\\.svg|favicon\\.ico).*)"] };
+export const config = { matcher: ["/((?!api/|_next/|signin|icon\\.svg|icon\\.png|apple-icon\\.png|opengraph-image\\.png|twitter-image\\.png|favicon\\.ico).*)"] };
