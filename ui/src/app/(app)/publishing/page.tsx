@@ -17,12 +17,12 @@ const warn = (what: string) => (err: unknown) => {
 };
 
 /**
- * What the box publishes, for an admin: its listing on each index it
- * follows, under its publisher name, then its sections: what anyone may run
- * here and for how much (strut's Selling app, framed: stadeum draws no app
- * and knows no price), and the packages it works on as git repos (changed
- * here, committed back, pulled, closed). What the box takes from others is
- * on Packages. Strut keeps all of it.
+ * What the box publishes, for an admin: its publisher name and its listing
+ * under it on each index it follows, then its sections: the packages it
+ * works on as git repos (changed here, committed back, pulled, closed),
+ * and last what anyone may run here and for how much (strut's Selling app,
+ * framed: stadeum draws no app and knows no price). What the box takes
+ * from others is on Packages. Strut keeps all of it.
  */
 export default async function PublishingPage() {
   const user = await requireAdmin();

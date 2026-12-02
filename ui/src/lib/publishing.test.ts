@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boxName, boxRepos, listAsk, listingRef, listingState } from "./publishing";
+import { boxName, boxRepos, listAsk, listingRef, listingState, nameHeld } from "./publishing";
 import type { ListingLine } from "./strut/client";
 
 const BASE = "https://strut.acme.example.com";
@@ -39,6 +39,21 @@ describe("the box's listing", () => {
       words: "The index can’t read that repo. It must be public. Strut says: private",
     });
     expect(listingState(line({ asked: { status: "removed", at: "" } }), wanted)).toEqual({ state: "none" });
+  });
+
+  it("reads an answer given under a name the box had before as none, and says which index keeps the name as it is", () => {
+    const wanted = { "acme/canvas": CANVAS };
+    const refused = line({ asked: { status: "refused", prefix: "stadeum", reason: "listing_refused: Not ours", at: "" } });
+    expect(listingState(refused, wanted, "stadeum")).toEqual({ state: "refused", words: "Not ours" });
+    expect(listingState(refused, wanted, "acme")).toEqual({ state: "none" });
+    // An answer that names no name is the box's own, as before.
+    expect(listingState(line({ asked: { status: "pending", repos: wanted, at: "" } }), wanted, "acme")).toEqual({ state: "waiting", stale: false });
+
+    const waiting = line({ asked: { status: "pending", prefix: "acme", at: "" } });
+    expect(nameHeld([line(), line({ index: "other", label: undefined, listed: true })], "acme")).toEqual({ on: "other", state: "listed" });
+    expect(nameHeld([waiting], "acme")).toEqual({ on: "index.stakwork.ai", state: "waiting" });
+    expect(nameHeld([waiting], "other")).toBeUndefined();
+    expect(nameHeld([line(), refused, line({ heldBy: "other" })], "stadeum")).toBeUndefined();
   });
 
   it("asks for the whole row: every package, the row's own words kept, else the box's", () => {
