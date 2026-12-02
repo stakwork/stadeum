@@ -17,20 +17,27 @@ function MicrosoftMark() {
   );
 }
 
+const fieldClass =
+  "h-12 rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] placeholder:text-ink-3 focus:border-ink-3 focus:outline-none";
+
 /**
- * The provider buttons, or (with the dev switch on) an email field in the
+ * The provider buttons, with an email and password under them once anyone
+ * here has a password, or (with the dev switch on) an email field in the
  * same space. Both panes share one grid cell, so the card keeps the height
  * of the taller one and nothing below it moves when they swap.
  */
 export function SignInChoices({
   microsoft,
   google,
+  password,
   dev,
   devAvailable,
   next,
 }: {
   microsoft: (form: FormData) => Promise<void>;
   google: (form: FormData) => Promise<void>;
+  /** Left out while nobody here has a password. */
+  password?: (form: FormData) => Promise<void>;
   dev: (form: FormData) => Promise<void>;
   devAvailable: boolean;
   /** The page to come back to after sign-in. */
@@ -101,6 +108,37 @@ export function SignInChoices({
               Continue with Google
             </button>
           </form>
+          {password && (
+            <>
+              <div aria-hidden className="flex items-center gap-3 py-1 text-[12px] text-ink-3">
+                <span className="h-px flex-1 bg-rule" />
+                or
+                <span className="h-px flex-1 bg-rule" />
+              </div>
+              <form action={password} className="flex flex-col gap-3">
+                {back}
+                <label htmlFor="signin-email" className="sr-only">
+                  Email
+                </label>
+                <input id="signin-email" name="email" type="email" required autoComplete="username" placeholder="Email" className={fieldClass} />
+                <label htmlFor="signin-password" className="sr-only">
+                  Password
+                </label>
+                <input
+                  id="signin-password"
+                  name="password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Password"
+                  className={fieldClass}
+                />
+                <button type="submit" className={`${buttonClass.secondary} h-12 w-full`}>
+                  Sign in
+                </button>
+              </form>
+            </>
+          )}
         </div>
 
         {devAvailable && (
@@ -117,7 +155,7 @@ export function SignInChoices({
               required
               autoComplete="email"
               placeholder="Email"
-              className="h-12 rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              className={fieldClass}
             />
             <button type="submit" data-ink-button className={`${buttonClass.ink} h-12 w-full`}>
               Continue

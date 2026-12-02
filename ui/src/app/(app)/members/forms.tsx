@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
 
 import { buttonClass } from "@/components/button";
+import { Modal } from "@/components/modal";
 import type { Role } from "@/lib/roles";
-import { changeRole, invite, removeMember, revokeInvite, type FormState } from "./actions";
+import { changeRole, invite, passwordLink, removeMember, revokeInvite, type FormState } from "./actions";
 
 const field =
   "h-11 w-full rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none";
@@ -52,17 +53,73 @@ export function InviteForm({ domainNote, placeholderDomain }: { domainNote?: Rea
   );
 }
 
+/** A password link, shown the one time it can be: the admin copies it and sends it on. Asking again makes a new one. */
+function PasswordLinkModal({ email, url, days, onClose }: { email: string; url: string; days: number; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  async function copy() {
+    input.current?.select();
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      // No clipboard here: the link is selected, to copy by hand.
+    }
+  }
+  return (
+    <Modal label="Password link" onClose={onClose}>
+      <h2 className="font-serif text-[22px] font-medium">Password link</h2>
+      <p className="text-[14px] text-ink-2 [overflow-wrap:anywhere]">
+        Send this to {email}. It works once, for {days} days.
+      </p>
+      <input
+        ref={input}
+        readOnly
+        value={url}
+        aria-label="Password link"
+        onFocus={(e) => e.currentTarget.select()}
+        className={`${field} font-mono text-[13px]`}
+      />
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onClose} className={buttonClass.quiet}>
+          Done
+        </button>
+        <button type="button" onClick={copy} className={buttonClass.primary}>
+          <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /**
  * The ⋯ menu for one row. It opens beside its trigger, closes on Escape
  * or an outside click, and asks before removing anyone.
  */
 export function RowMenu(
-  props:
-    | { kind: "member"; id: string; name: string; role: Role }
-    | { kind: "invite"; id: string; email: string },
+  props: (
+    | { kind: "member"; id: string; name: string; role: Role; /** They sign in with a password, so a link can give them a new one. */ hasPassword: boolean }
+    | { kind: "invite"; id: string; email: string }
+  ) & {
+    /** How long a password link works, in days. */
+    linkDays: number;
+  },
 ) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [link, setLink] = useState<{ email: string; url: string } | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [making, startMaking] = useTransition();
+
+  function makeLink() {
+    startMaking(async () => {
+      const made = await passwordLink(props.kind, props.id);
+      if ("error" in made) return setLinkError(made.error);
+      setOpen(false);
+      setLink(made);
+    });
+  }
+
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -77,6 +134,7 @@ export function RowMenu(
   useEffect(() => {
     if (!open) {
       setConfirming(false);
+      setLinkError(null);
       return;
     }
     const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
@@ -96,6 +154,18 @@ export function RowMenu(
 
   const label = props.kind === "member" ? `Options for ${props.name}` : `Options for the invite to ${props.email}`;
   const item = "flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-ink hover:bg-raised";
+  const linkItem = (
+    <>
+      <button type="button" role="menuitem" disabled={making} onClick={makeLink} className={`${item} disabled:opacity-50`}>
+        Password link
+      </button>
+      {linkError && (
+        <p role="alert" className="px-3 py-1 text-[13px] text-warn">
+          {linkError}
+        </p>
+      )}
+    </>
+  );
 
   return (
     <div ref={ref} className="relative">
@@ -121,12 +191,15 @@ export function RowMenu(
         className="menu-pop fixed z-20 w-56 origin-top-right rounded-[10px] border border-rule bg-surface p-1 shadow-soft"
       >
         {props.kind === "invite" ? (
-          <form action={revokeInvite} onSubmit={() => setOpen(false)}>
-            <input type="hidden" name="id" value={props.id} />
-            <button type="submit" role="menuitem" className={item}>
-              Revoke invite
-            </button>
-          </form>
+          <>
+            {linkItem}
+            <form action={revokeInvite} onSubmit={() => setOpen(false)}>
+              <input type="hidden" name="id" value={props.id} />
+              <button type="submit" role="menuitem" className={item}>
+                Revoke invite
+              </button>
+            </form>
+          </>
         ) : confirming ? (
           <form action={removeMember} className="flex flex-col gap-1 p-2">
             <input type="hidden" name="id" value={props.id} />
@@ -147,12 +220,14 @@ export function RowMenu(
                 {props.role === "admin" ? "Make member" : "Make admin"}
               </button>
             </form>
+            {props.hasPassword && linkItem}
             <button type="button" role="menuitem" onClick={() => setConfirming(true)} className={`${item} text-danger`}>
               Remove from organisation
             </button>
           </>
         )}
       </div>
+      {link && <PasswordLinkModal {...link} days={props.linkDays} onClose={() => setLink(null)} />}
     </div>
   );
 }

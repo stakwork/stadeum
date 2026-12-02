@@ -20,6 +20,8 @@ model User {
   lastSeenAt DateTime?
   /// This person's own spending limit in USD, over the org's reset period. Null: the org default.
   spendLimitUsd Float?
+  /// The password they chose through a link, as scrypt's hash (lib/password.ts). Null: they sign in with a provider.
+  passwordHash String?
 
   mothership MothershipUser?
   invitesSent Invite[] @relation("InvitedBy")
@@ -35,6 +37,15 @@ model Invite {
   invitedBy   User?     @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   acceptedAt  DateTime?
+}
+
+/// A link an admin hands a person to choose a password with (lib/password.ts):
+/// one per email, used once. Only the token's hash is kept.
+model PasswordLink {
+  email     String   @id
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 }
 
 /// The one org this install serves: its macaroon signing key and trust state.

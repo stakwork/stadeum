@@ -38,4 +38,8 @@ describe("signInMessage", () => {
     expect(signInMessage("NoEmail").notInvited).toBe(false);
     expect(signInMessage("Other").title).toBe("Sign-in didn't complete.");
   });
+  it("says a password was wrong without saying which half, and when to try again", () => {
+    expect(signInMessage("WrongPassword")).toEqual({ title: "That email or password isn't right.", notInvited: false });
+    expect(signInMessage("TooManyAttempts").title).toBe("Too many tries. Wait 15 minutes, then try again.");
+  });
 });

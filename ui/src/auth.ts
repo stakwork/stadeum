@@ -1,20 +1,31 @@
-import NextAuth, { type NextAuthConfig } from "next-auth";
+import NextAuth, { CredentialsSignin, type NextAuthConfig } from "next-auth";
 import type { Provider } from "next-auth/providers";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 
 import { env } from "@/lib/env";
+import { checkPassword } from "@/lib/password";
 import { bounceOptions } from "@/lib/signin-bounce";
 import { checkSignIn } from "@/lib/signin-check";
+import { maskEmail } from "@/lib/signin-message";
 
 /**
- * Sign-in: Microsoft Entra ID and Google when configured, plus an
- * email-only login when STADEUM_DEV_LOGIN=1. JWT sessions; the session
+ * Sign-in: Microsoft Entra ID and Google when configured, an email and the
+ * password its person chose through an admin's link (lib/password.ts), plus
+ * an email-only login when STADEUM_DEV_LOGIN=1. JWT sessions; the session
  * carries the email (and optional profile picture URL), and role/membership
  * are read fresh from the DB on every request (lib/session.ts), so a removal
  * takes effect at once.
  */
+
+/** Past the attempt limit. Its code reaches the sign-in page, which says to wait (lib/signin-message.ts). */
+export class TooManyAttempts extends CredentialsSignin {
+  code = "too-many";
+}
+
+/** Only an address that reads as one is logged, masked: this one is typed by anyone. */
+const loggable = (email: unknown) => (typeof email === "string" && /^[^@\s]{1,64}@[^@\s]{1,255}$/.test(email) ? maskEmail(email) : "unreadable");
 
 export function providers(): Provider[] {
   const list: Provider[] = [];
@@ -22,6 +33,20 @@ export function providers(): Provider[] {
   if (entra) list.push(MicrosoftEntraID({ ...entra, ...bounceOptions() }));
   const google = env.google();
   if (google) list.push(Google({ ...google, authorization: { params: { prompt: "select_account" } }, ...bounceOptions() }));
+  list.push(
+    Credentials({
+      id: "password",
+      name: "Password",
+      credentials: { email: { label: "Email", type: "email" }, password: { label: "Password", type: "password" } },
+      authorize: async (creds) => {
+        const checked = await checkPassword(creds?.email, creds?.password);
+        if (checked.ok) return { id: checked.user.id, email: checked.user.email, name: checked.user.name };
+        console.warn(`[signin] rejected provider=password reason=${checked.reason} email=${loggable(creds?.email)}`);
+        if (checked.reason === "too-many") throw new TooManyAttempts();
+        return null;
+      },
+    }),
+  );
   if (env.devLogin()) {
     list.push(
       Credentials({
@@ -57,6 +82,12 @@ export const authConfig: NextAuthConfig = {
   session: { strategy: "jwt" },
   pages: { signIn: "/signin", error: "/signin" },
   trustHost: true,
+  logger: {
+    // A wrong password is the person's mistake, logged above in one line. Anything else keeps its stack.
+    error(error) {
+      if (!(error instanceof CredentialsSignin)) console.error("[auth]", error);
+    },
+  },
   callbacks: {
     async signIn({ user, account, profile }) {
       const email = emailFrom(user, profile as Record<string, unknown> | undefined, account?.provider);

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { normaliseEmail } from "@/lib/access";
 import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
+import { makePasswordLink } from "@/lib/password";
 import { isRole } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { forgetLinks, linksOf } from "@/lib/stadeums";
@@ -30,8 +31,30 @@ export async function invite(_prev: FormState, form: FormData): Promise<FormStat
 
 export async function revokeInvite(form: FormData) {
   await requireAdmin();
-  await db.invite.deleteMany({ where: { id: String(form.get("id")), acceptedAt: null } });
+  const invite = await db.invite.findFirst({ where: { id: String(form.get("id")), acceptedAt: null } });
+  if (invite) {
+    // Its password link goes with it, or the link would still let the person in.
+    await db.$transaction([
+      db.passwordLink.deleteMany({ where: { email: invite.email } }),
+      db.invite.deleteMany({ where: { id: invite.id, acceptedAt: null } }),
+    ]);
+  }
   revalidatePath("/members");
+}
+
+/**
+ * A new link the admin hands an invited person, or a member who signs in
+ * with a password, who chooses a password with it (lib/password.ts). It is
+ * shown this once, and the one made before stops working.
+ */
+export async function passwordLink(kind: "member" | "invite", id: string): Promise<{ email: string; url: string } | { error: string }> {
+  await requireAdmin();
+  const row =
+    kind === "member"
+      ? await db.user.findUnique({ where: { id }, select: { email: true } })
+      : await db.invite.findFirst({ where: { id, acceptedAt: null }, select: { email: true } });
+  const url = row && (await makePasswordLink(row.email));
+  return url ? { email: row.email, url } : { error: "No link can be made for this person." };
 }
 
 export async function changeRole(form: FormData) {

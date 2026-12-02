@@ -251,7 +251,10 @@ admins only) and strut's apps.
   so no app is rebuilt; stadeum keeps no copy. The preview draws the kit's
   components from strut's own variables (`ui/src/lib/brand.ts`), and a
   change shows in an app the next time it loads.
-- Sign-in: Microsoft Entra ID and Google when their `AUTH_*` vars are set;
+- Sign-in: Microsoft Entra ID and Google when their `AUTH_*` vars are set,
+  and an email with a password for a person with neither: an admin makes
+  them a link on the Members page and they choose the password there
+  (`docs/stack-spec.md`, "Sign-in with a password").
   `STADEUM_DEV_LOGIN=1` adds a password-less email login for local work.
   The first admin is `STADEUM_ADMIN_EMAIL` when it is set, else the first
   person to sign in; others need an invite or an email at

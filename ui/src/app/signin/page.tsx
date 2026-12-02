@@ -3,9 +3,12 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { AuthError, CredentialsSignin } from "next-auth";
+
 import { signIn, signInOptions } from "@/auth";
 import { env } from "@/lib/env";
 import { safeNext, signInHref } from "@/lib/next-path";
+import { passwordsInUse } from "@/lib/password";
 import { labelState } from "@/lib/signin-bounce";
 import { REJECTED_COOKIE, signInMessage } from "@/lib/signin-message";
 import { currentUser } from "@/lib/session";
@@ -47,6 +50,25 @@ async function otherAccount(form: FormData) {
   redirect(
     labelState(await signIn("google", { redirectTo: landing(form), redirect: false }, { prompt: "select_account" })),
   );
+}
+
+/** A refused password comes back here with why, and with the page the person was going to. */
+async function password(form: FormData) {
+  "use server";
+  try {
+    await signIn("password", {
+      email: String(form.get("email") ?? ""),
+      password: String(form.get("password") ?? ""),
+      redirectTo: landing(form),
+    });
+  } catch (err) {
+    if (!(err instanceof AuthError)) throw err;
+    const refused = err instanceof CredentialsSignin;
+    const query = new URLSearchParams({ error: !refused ? "SignInFailed" : err.code === "too-many" ? "TooManyAttempts" : "WrongPassword" });
+    const next = safeNext(form.get("next"));
+    if (next && next !== "/") query.set("next", next);
+    redirect(`/signin?${query}`);
+  }
 }
 
 async function dev(form: FormData) {
@@ -91,7 +113,14 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
               Back to sign in
             </Link>
           )}
-          <SignInChoices microsoft={microsoft} google={google} dev={dev} devAvailable={signInOptions().dev} next={next} />
+          <SignInChoices
+            microsoft={microsoft}
+            google={google}
+            password={(await passwordsInUse()) ? password : undefined}
+            dev={dev}
+            devAvailable={signInOptions().dev}
+            next={next}
+          />
         </div>
       </section>
     </div>

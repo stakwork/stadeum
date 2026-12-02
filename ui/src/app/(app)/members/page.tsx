@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { absoluteTime } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
+import { LINK_DAYS } from "@/lib/password";
 import { isRole, roleLabel, type Role } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { InviteForm, RowMenu } from "./forms";
@@ -106,7 +107,7 @@ export default async function MembersPage() {
                     </time>
                   </td>
                   <td className="px-3 py-2">
-                    {editable && <RowMenu kind="member" id={u.id} name={name} role={u.role as Role} />}
+                    {editable && <RowMenu kind="member" id={u.id} name={name} role={u.role as Role} hasPassword={!!u.passwordHash} linkDays={LINK_DAYS} />}
                   </td>
                 </tr>
               );
@@ -123,7 +124,7 @@ export default async function MembersPage() {
                 <td className={`${td} text-[13px]`}>—</td>
                 <td className={`${td} text-right`}>—</td>
                 <td className="px-3 py-2">
-                  <RowMenu kind="invite" id={i.id} email={i.email} />
+                  <RowMenu kind="invite" id={i.id} email={i.email} linkDays={LINK_DAYS} />
                 </td>
               </tr>
             ))}

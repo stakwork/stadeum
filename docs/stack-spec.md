@@ -589,6 +589,43 @@ checked".
   address in `x-stadeum-path`, set by it whatever the request carried;
   `next` is kept only as a path on this site, never sign-in or the API
   (`ui/src/lib/next-path.ts`).
+- **Sign-in with a password** (`ui/src/lib/password.ts`), for a person
+  with neither a Google nor a Microsoft account. Stadeum sends no mail, so
+  nothing proves who owns an address, and a password is never chosen by
+  signing up: whoever guessed an invited address would take the invite.
+  - **The link.** On the Members page an admin makes a link (the row's
+    menu, Password link) and sends it themselves. It is shown that once,
+    and only its hash is kept. It works once, for seven days; a new one
+    replaces it; revoking the invite or removing the person deletes it. A
+    forgotten password is a new link.
+  - **Who gets one.** An invited email, or a member who already signs in
+    with a password. Never a member who signs in with a provider: whoever
+    held the link could sign in as them unnoticed, since their own sign-in
+    would go on working. An invite's link stops working the same way once
+    the person has joined through a provider. An admin can still take over
+    a person who signs in with a password, by making a new link: that
+    person's own password stops working, which is how they find out.
+  - **Choosing.** The link opens `/password`, where the person chooses a
+    password of ten characters or more and is signed in. An invited person
+    becomes a member there, with the invite's role. The password is kept
+    as scrypt's hash on the person's row (N 2^15, r 8, p 3, the cost kept
+    in the hash so it can be raised).
+  - **Signing in.** The sign-in page shows an email and password under the
+    providers once anyone on the box has a password or a link, so a box
+    that uses neither looks as before. It is an Auth.js Credentials
+    provider (`password`), on every box, with no setting: without a link
+    from an admin nobody has a password to try.
+  - **Wrong tries.** Ten for an email, then none, right password or not,
+    until fifteen minutes after the first. An unknown email and a person
+    with no password are answered as a wrong password is, in the same
+    time. The count is in the process's memory, so a restart clears it.
+  - **Not built.** A password for the first admin of a new box, who has no
+    invite and no admin to make the link: they sign in with a provider, or
+    someone who can invites them. A person changing their own password. A
+    link sent by mail: the same link, once stadeum can send any.
+  - A person's email is their identity whichever way they sign in: Google
+    signs the same person in as a password does, when it vouches for the
+    same address.
 - **Sign-in through a bounce** (`STADEUM_SIGNIN_BOUNCE`,
   `ui/src/lib/signin-bounce.ts`). Google takes no wildcard in a redirect
   URL and has no API to add one, so boxes under one domain can't each
