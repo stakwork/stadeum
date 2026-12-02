@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 
 import { buttonClass } from "@/components/button";
+import { fieldClass } from "@/components/form";
 import {
   colorName,
   contrast,
@@ -27,7 +28,7 @@ import { Preview } from "./preview";
 /** Drops the fields set to nothing, so a brand compares and saves as strut keeps it. */
 function clean(b: StrutBrand): StrutBrand {
   const out: StrutBrand = {};
-  for (const k of ["color", "colorDark", "radius", "font"] as const) if (b[k]) out[k] = b[k];
+  for (const k of ["name", "color", "colorDark", "radius", "font"] as const) if (b[k]) out[k] = b[k];
   return out;
 }
 
@@ -54,7 +55,7 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
   };
   const save = (next: StrutBrand) =>
     start(async () => {
-      const r = await saveBrand(next);
+      const r = await saveBrand(clean({ ...next, name: next.name?.trim() }));
       setConfirmReset(false);
       if (r.error !== undefined) return setNote({ error: r.error });
       setSaved(clean(r.brand));
@@ -80,6 +81,19 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
         </div>
 
         <div className="@container flex min-w-0 flex-col gap-8 lg:order-1">
+          <Group id="brand-name" title="Name" hint="Shown in apps, sign-in pages and invites. Plain text, up to 60 characters.">
+            <input
+              type="text"
+              aria-labelledby="brand-name"
+              value={brand.name ?? ""}
+              placeholder="Acme"
+              maxLength={60}
+              autoComplete="off"
+              onChange={(e) => set({ name: e.target.value })}
+              className={fieldClass}
+            />
+          </Group>
+
           <Group id="brand-color" title="Color" hint="Primary buttons, switches, the selected item and focus rings.">
             <ColorPicker
               label="Color"

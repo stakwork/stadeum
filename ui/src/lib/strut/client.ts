@@ -1264,6 +1264,8 @@ export async function deleteApp(name: string, actor: string): Promise<void> {
 
 /** The look of every app on the box. A field left out is the kit's own. */
 export interface StrutBrand {
+  /** The name people know this server by: the employer, the org. Plain text, 1 to 60 characters. */
+  name?: string;
   /** `#rrggbb`: primary buttons, switches, the selected item, focus rings. */
   color?: string;
   /** The same in the dark theme. Each color falls back to the other. */
@@ -1277,7 +1279,7 @@ export interface StrutBrand {
 /** What strut's host sends every app page: each theme's MCP Apps style variables. Null for an empty brand. */
 export type StrutBrandStyles = Record<"light" | "dark", { variables: Record<string, string> }> | null;
 
-const BRAND_FIELDS = ["color", "colorDark", "radius", "font"] as const;
+const BRAND_FIELDS = ["name", "color", "colorDark", "radius", "font"] as const;
 
 function readBrand(data: unknown): { brand: StrutBrand; styles: StrutBrandStyles } {
   const { brand, styles } = (data ?? {}) as { brand?: Record<string, unknown>; styles?: unknown };

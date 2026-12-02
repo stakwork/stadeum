@@ -60,8 +60,9 @@ describe("textOn, strut's contrast pick", () => {
 });
 
 describe("brandStyles and the kit's tokens", () => {
-  it("sends nothing for an empty brand, and the kit keeps its defaults", () => {
+  it("sends nothing for an empty brand or a name alone, and the kit keeps its defaults", () => {
     expect(brandStyles({})).toBeNull();
+    expect(brandStyles({ name: "Northwind" })).toBeNull();
     const light = kitTokens({}, "light");
     expect(light["--k-primary"]).toBe("#171717");
     expect(light["--k-radius"]).toBe("0.625rem");

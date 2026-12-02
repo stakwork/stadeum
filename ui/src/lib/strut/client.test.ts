@@ -218,8 +218,8 @@ describe("the brand", () => {
 
   it("saves the whole brand and reads back what strut keeps, with each theme's variables", async () => {
     configure();
-    const saved = await putBrand({ color: "#0D9488", colorDark: "#2dd4bf", radius: "1rem", font: "Georgia, serif" });
-    expect(saved.brand).toEqual({ color: "#0d9488", colorDark: "#2dd4bf", radius: "1rem", font: "Georgia, serif" });
+    const saved = await putBrand({ name: "Northwind", color: "#0D9488", colorDark: "#2dd4bf", radius: "1rem", font: "Georgia, serif" });
+    expect(saved.brand).toEqual({ name: "Northwind", color: "#0d9488", colorDark: "#2dd4bf", radius: "1rem", font: "Georgia, serif" });
     expect(saved.styles?.light.variables).toMatchObject({ "--color-background-inverse": "#0d9488", "--color-text-inverse": "#0a0a0a" });
     expect(saved.styles?.dark.variables).toMatchObject({ "--color-background-inverse": "#2dd4bf", "--border-radius-md": "1rem", "--font-sans": "Georgia, serif" });
     expect(fake.state.requests).toContain("PUT /strut/brand");
@@ -228,8 +228,8 @@ describe("the brand", () => {
 
   it("replaces it: a field left out or empty is unset, and {} resets", async () => {
     configure();
-    await putBrand({ color: "#f80", radius: "0" });
-    expect((await getBrand()).brand).toEqual({ color: "#ff8800", radius: "0" });
+    await putBrand({ name: " Northwind ", color: "#f80", radius: "0" });
+    expect((await getBrand()).brand).toEqual({ name: "Northwind", color: "#ff8800", radius: "0" });
     expect((await putBrand({ radius: "0", font: "" })).brand).toEqual({ radius: "0" });
     expect(await putBrand({})).toEqual({ brand: {}, styles: null });
     expect(fake.state.brand).toEqual({});
@@ -239,6 +239,8 @@ describe("the brand", () => {
     configure();
     await putBrand({ color: "#0d9488" });
     for (const [bad, said] of [
+      [{ name: "x".repeat(61) }, "name is plain text, 1 to 60 characters"],
+      [{ name: "Acme\nInc" }, "name is plain text, 1 to 60 characters"],
       [{ color: "teal" }, "color is a hex color, #rrggbb"],
       [{ radius: "1.5" }, "radius is a length in px, rem or em (0.5rem, 6px)"],
       [{ font: "Georgia; color: red" }, 'font is a font-family list ("Avenir Next", system-ui, sans-serif)'],
@@ -253,18 +255,19 @@ describe("the brand", () => {
   });
 
   it("checks like strut: null and empty clear, a stranger field or a number is refused", () => {
-    expect(brandProblem({ color: null, colorDark: "", radius: "0", font: '"Avenir Next", system-ui' })).toBeUndefined();
-    expect(brandProblem({ radius: "6px" })).toBeUndefined();
+    expect(brandProblem({ name: "Northwind", color: null, colorDark: "", radius: "0", font: '"Avenir Next", system-ui' })).toBeUndefined();
+    expect(brandProblem({ name: "", radius: "6px" })).toBeUndefined();
+    expect(brandProblem({ name: "   " })).toBe("name is plain text, 1 to 60 characters");
     expect(brandProblem({ primary: "#fff" })).toMatch(/^unknown field "primary"/);
     expect(brandProblem({ radius: 6 })).toBe("radius is a string");
-    expect(brandProblem([])).toBe("the brand is { color?, colorDark?, radius?, font? }");
-    expect(brandProblem(undefined)).toBe("the brand is { color?, colorDark?, radius?, font? }");
+    expect(brandProblem([])).toBe("the brand is { name?, color?, colorDark?, radius?, font? }");
+    expect(brandProblem(undefined)).toBe("the brand is { name?, color?, colorDark?, radius?, font? }");
   });
 
-  it("sends only the brand's four fields", async () => {
+  it("sends only the brand's five fields", async () => {
     configure();
-    const sneaky = { color: "#0d9488", primary: "#ff0000" } as Parameters<typeof putBrand>[0];
-    expect((await putBrand(sneaky)).brand).toEqual({ color: "#0d9488" });
+    const sneaky = { name: "Northwind", color: "#0d9488", primary: "#ff0000" } as Parameters<typeof putBrand>[0];
+    expect((await putBrand(sneaky)).brand).toEqual({ name: "Northwind", color: "#0d9488" });
   });
 
   it("refuses with a key strut does not hold", async () => {
