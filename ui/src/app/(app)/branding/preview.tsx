@@ -20,6 +20,7 @@ export function Preview({ brand, theme, onTheme }: { brand: StrutBrand; theme: T
     colorScheme: theme,
   } as React.CSSProperties;
   const dark = theme === "dark";
+  const brandName = brand.name?.trim() || "Acme";
 
   return (
     <div className="@container flex flex-col gap-3">
@@ -51,9 +52,11 @@ export function Preview({ brand, theme, onTheme }: { brand: StrutBrand; theme: T
         className="grid min-h-[360px] grid-cols-[104px_minmax(0,1fr)] overflow-hidden rounded-[14px] border border-rule bg-(--k-background) text-[13px] leading-snug text-(--k-foreground) shadow-soft @md:grid-cols-[120px_minmax(0,1fr)]"
       >
         <aside className="flex flex-col gap-0.5 border-r border-(--k-border) bg-(--k-sidebar) p-2">
-          <span className="flex items-center gap-2 px-2 pt-1 pb-2.5 font-semibold">
-            <span className="grid size-5 place-items-center rounded-(--k-radius-sm) bg-(--k-primary) text-[10px] text-(--k-primary-foreground)">A</span>
-            Acme
+          <span className="flex min-w-0 items-center gap-2 px-2 pt-1 pb-2.5 font-semibold">
+            <span className="grid size-5 shrink-0 place-items-center rounded-(--k-radius-sm) bg-(--k-primary) text-[10px] text-(--k-primary-foreground)">
+              {brandName[0]?.toUpperCase()}
+            </span>
+            <span className="truncate">{brandName}</span>
           </span>
           {["Overview", "Invoices", "Clients", "Reports"].map((item) => (
             <span

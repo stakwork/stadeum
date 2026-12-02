@@ -238,6 +238,6 @@ export const FONTS: ReadonlyArray<{ name: string; value: string | undefined }> =
   { name: "Mono", value: 'ui-monospace, "SF Mono", Menlo, monospace' },
 ];
 
-/** Whether two brands set the same look. */
+/** Whether two brands set the same name and look. */
 export const sameBrand = (a: StrutBrand, b: StrutBrand) =>
-  (["color", "colorDark", "radius", "font"] as const).every((k) => (a[k] || undefined) === (b[k] || undefined));
+  (["name", "color", "colorDark", "radius", "font"] as const).every((k) => (a[k] || undefined) === (b[k] || undefined));
