@@ -856,7 +856,17 @@ checked".
   out: a hit is installed by its name through an index). Clicking one
   asks first, with what the index read off the release: what it brings,
   whether it spends model calls, acts on the world or runs code, and its
-  secrets. Install, on that question, is `POST /packages/install { ref: <name>, index, digest, wait:
+  secrets. For a package its publisher keeps in git (the hit's `source`,
+  a `git+` ref), the question also offers the admin's own forks of that
+  repository: `GET /packages/repos/forks?url=<source>` as the admin, the
+  GitHub forks their connected account can push to (none with no account
+  connected, and none from a strut that has no such route). **Install
+  fork** is `POST /packages/repos { url, path? }`, Publishing's Add: the
+  package is installed from the fork, editable here, and a Commit on
+  Publishing sends the changes to the repository the package is kept in
+  as a pull request. It is how someone who means to change a package
+  takes it, since strut refuses to open a repository over a package
+  installed by name. Install, on that question, is `POST /packages/install { ref: <name>, index, digest, wait:
   false }`: the release reviewed, through the index that listed it, as
   the admin. Strut answers at once with the install's record (stakwork/
   strut#588; an older strut answers when it is done), and the dialog

@@ -18,6 +18,7 @@ import {
   installWatch,
   PACKAGE_NAME_RE,
   parseRepositoryRef,
+  repoRefusal,
   settableSecret,
   SUBSCRIPTION_ID_RE,
   subscriptionIdOf,
@@ -34,6 +35,8 @@ import {
   listPackageInstalls,
   listPackages,
   listPackageSubscriptions,
+  listRepoForks,
+  openPackageRepo,
   putDeploymentSetting,
   searchPackages,
   startPackageInstall,
@@ -45,6 +48,7 @@ import {
   type PackageHit,
   type PackageIndex,
   type PackageSubscription,
+  type RepoFork,
   type UninstallResult,
 } from "@/lib/strut/client";
 
@@ -100,6 +104,47 @@ export async function install(pkg: string, index: string, digest?: string): Prom
     return watch;
   } catch (err) {
     return { error: refusal(err) };
+  }
+}
+
+/**
+ * The admin's own forks of the repository a package is kept in
+ * (`GET /packages/repos/forks`, with their GitHub account): the install
+ * dialog offers them beside Install, for someone who means to change the
+ * package. None is the usual answer, and a failure is none too.
+ */
+export async function forksOf(source: string): Promise<RepoFork[]> {
+  const me = await requireAdmin();
+  if (typeof source !== "string" || !source.startsWith("git+https://") || source.length > 500) return [];
+  try {
+    return await listRepoForks(source, me.actor);
+  } catch (err) {
+    console.warn(`[packages] forks not read: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
+export type ForkOutcome = { package: string; missingSecrets: string[]; error?: never } | (Failed & { package?: never });
+
+/**
+ * Install a fork in place of the package it is a fork of:
+ * `POST /packages/repos { url, path? }` as this admin, which is Publishing's
+ * Add. The package is installed from the fork and can be edited here; a
+ * Commit on Publishing sends the changes back as a pull request.
+ */
+export async function installFork(url: string, path?: string): Promise<ForkOutcome> {
+  const me = await requireAdmin();
+  if (typeof url !== "string" || !/^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(url)) return { error: "That isn’t a fork." };
+  if (path !== undefined && (typeof path !== "string" || path.length > 300 || !path.split("/").every((part) => /^[A-Za-z0-9._-]+$/.test(part) && !/^\.+$/.test(part)))) {
+    return { error: "That isn’t a folder." };
+  }
+  try {
+    const { repo, install: result } = await openPackageRepo({ url, ...(path ? { path } : {}) }, me.actor);
+    changed();
+    return { package: repo.package, missingSecrets: result.missingSecrets };
+  } catch (err) {
+    if (err instanceof StrutHttpError) return { error: repoRefusal(err.detail, err.status).error };
+    return { error: "Strut isn’t answering. Nothing changed." };
   }
 }
 

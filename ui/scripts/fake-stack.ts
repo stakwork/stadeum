@@ -24,6 +24,11 @@
  * (made up: the real one does not exist yet): three parts on `stable`,
  * one of which waits for PODS_URL and PODS_TOKEN.
  *
+ * FAKE_FORKS=1: Stakwork's index also lists stadeum/code from its
+ * repository, which has a fork the admin can push to (acme/strut-code): the
+ * install dialog offers "Install fork" beside Install, and the link it
+ * prints opens it.
+ *
  * Publishing: strut/selling is listed, so its section frames the stand-in
  * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
  * here, with a new app, an edited workflow and a deleted step since its
@@ -45,7 +50,7 @@
  * stadeum-ui's on localhost:3000).
  */
 import { DEV_LIVEKIT, FAKE_GITHUB_APP, FAKE_GOOGLE_CLIENT, startFakeStack } from "../src/test/fake-stack";
-import { ACME_TOOLS_REPO, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO, STRUT_SOFTWARE_REPO } from "../src/test/strut-packages";
+import { ACME_TOOLS_REPO, STADEUM_CODE, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO, STRUT_SOFTWARE_REPO } from "../src/test/strut-packages";
 
 const port = Number(process.env.FAKE_STACK_PORT ?? 4555);
 const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, FAKE_VOICE, FAKE_READY_AFTER, STRUT_VOICE_URL, STRUT_VOICE_TOKEN, FAKE_GITHUB_CALLBACK_URL, FAKE_GOOGLE_CALLBACK_URL } =
@@ -82,6 +87,15 @@ Object.assign(fake.state.opened[0]!, {
   deleted: [{ kind: "step", name: "stadeum/canvas/layout" }],
 });
 if (process.env.FAKE_PULL_CONFLICT) fake.state.pullConflict = process.env.FAKE_PULL_CONFLICT.split(",");
+// FAKE_FORKS=1: Stakwork's index lists stadeum/code from its repository, which has a fork the admin can push to, and a GitHub token to ask as.
+if (process.env.FAKE_FORKS) {
+  const fork = "https://github.com/acme/strut-code";
+  fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases.push({ ...structuredClone(STADEUM_CODE), source: `git+${STRUT_CODE_REPO}@main` });
+  fake.state.repos.set(fork, structuredClone(fake.state.repos.get(STRUT_CODE_REPO)!));
+  fake.state.forks.set(STRUT_CODE_REPO.toLowerCase(), [{ name: "acme/strut-code", url: fork, push: true }]);
+  fake.state.deploymentSecrets.set("GITHUB_TOKEN", "fake-token");
+  console.log(`a fork to install: /packages?install=stadeum/code&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`);
+}
 if (STRUT_VOICE_URL) fake.state.voice.forward = { url: STRUT_VOICE_URL.replace(/\/+$/, ""), token: STRUT_VOICE_TOKEN ?? "" };
 console.log(
   `fake stack on ${fake.base}  (bifrost ${fake.bifrostUrl}, strut ${fake.strutUrl}, neo4j ${fake.neo4jUrl}, github ${fake.githubUrl}, google ${fake.googleUrl})`,
