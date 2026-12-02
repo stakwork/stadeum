@@ -16,7 +16,10 @@
 # strut, stadeum and daemon: it promotes the newest images at or before
 # COMMIT (the default branch's newest without one: main, or master for
 # stakwork/sphinx): each repository builds an image only when what goes into
-# it changed. Without a commit it refuses while the branch's images are
+# it changed. It looks for them along the branch's own history, each
+# commit's first parent, 200 commits back, as stadeum's workflow does: a
+# pull request's own commits have no image and are not counted. Without a
+# commit it refuses while the branch's images are
 # still being published, or when the newest publish failed: `stable` would
 # move to an older image than the branch's. strut's workflow also moves
 # strut-browser:stable to the Playwright version that commit pins.
@@ -209,22 +212,55 @@ else
     start=$branch
   fi
 
-  # The branch's commits from START, newest first, with their subjects.
-  commits=$(gh api "repos/$repo/commits?sha=$start&per_page=100" --jq '.[] | "\(.sha) \(.commit.message | split("\n")[0])"')
-  head_sha=${commits%% *}
+  # The branch's own history from START, newest first, with subjects: the
+  # commits a push put at its head, which alone have images. That is each
+  # commit's first parent, as stadeum's promote workflow walks it (`git
+  # rev-list --first-parent --max-count=200`). GitHub lists a pull request's
+  # own commits among them, a hundred a page, and a hundred commits can be a
+  # dozen merges, so further pages are read as the walk needs them.
+  look_back=200 listed='[]' page=0 more=1
+  list_more() { # the next page of START's history, into `listed`; fails when there is none
+    [ -n "$more" ] && [ "$page" -lt 30 ] || return 1
+    page=$((page + 1))
+    local got
+    got=$(gh api "repos/$repo/commits?sha=$start&per_page=100&page=$page" \
+      --jq '[.[] | {sha, parent: .parents[0].sha, subject: (.commit.message | split("\n")[0])}]') ||
+      { echo "could not list $repo's commits" >&2; exit 1; }
+    [ "$(jq length <<< "$got")" -eq 100 ] || more=""
+    listed=$(jq -s add <<< "$listed $got")
+  }
+  own_line() { # that history as far as `listed` reaches: "sha subject" lines
+    jq -r --arg head "$head_sha" '
+      (map({key: .sha, value: .}) | from_entries) as $by
+      | def line($sha): if $sha != null and $by[$sha] then $by[$sha], line($by[$sha].parent) else empty end;
+      line($head) | "\(.sha) \(.subject)"' <<< "$listed"
+  }
+  list_more
+  head_sha=$(jq -r '.[0].sha // empty' <<< "$listed")
+  [ -n "$head_sha" ] || { echo "no commit at $start in $repo" >&2; exit 1; }
+  commits=$(own_line)
 
   # For each image, the newest commit that has one: what the workflow will promote.
   for i in "${!images[@]}"; do
-    image=${images[$i]} tok=$(token "${images[$i]}")
-    while read -r sha subject; do
+    image=${images[$i]} tok=$(token "${images[$i]}") n=0
+    while [ "$n" -lt "$look_back" ]; do
+      entry=$(sed -n "$((n + 1))p" <<< "$commits")
+      if [ -z "$entry" ]; then
+        # The line runs past what is listed: read on, or stop at the branch's first commit.
+        list_more || break
+        commits=$(own_line)
+        continue
+      fi
+      sha=${entry%% *}
       d=$(digest "$image" "${sha::7}" "$tok")
       if [ -n "$d" ]; then
-        from[i]="${sha::7} $subject" want[i]=$d
+        from[i]="${sha::7} ${entry#* }" want[i]=$d
         break
       fi
-    done <<< "$commits"
+      n=$((n + 1))
+    done
     if [ -z "${want[i]:-}" ]; then
-      echo "no $(name "$image") image at or before ${head_sha::7} in the last 100 commits" >&2
+      echo "no $(name "$image") image at or before ${head_sha::7} in $branch's last $look_back commits of its own (a pull request's are not counted)" >&2
       exit 1
     fi
     have[i]=$(digest "$image" stable "$tok")
