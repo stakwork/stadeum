@@ -260,11 +260,46 @@ describe("the brand", () => {
     expect(brandProblem({ name: "   " })).toBe("name is plain text, 1 to 60 characters");
     expect(brandProblem({ primary: "#fff" })).toMatch(/^unknown field "primary"/);
     expect(brandProblem({ radius: 6 })).toBe("radius is a string");
-    expect(brandProblem([])).toBe("the brand is { name?, color?, colorDark?, radius?, font? }");
-    expect(brandProblem(undefined)).toBe("the brand is { name?, color?, colorDark?, radius?, font? }");
+    expect(brandProblem([])).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? }");
+    expect(brandProblem(undefined)).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? }");
   });
 
-  it("sends only the brand's five fields", async () => {
+  it("saves and reads back a palette and a scheme, with the styles strut sends", async () => {
+    configure();
+    const palette = { dark: { background: "#0D3B29", muted: "#21503c", card: "#1a4a35", text: "#f2f5ee", textMuted: "#a7c2b1", border: "#2a5c46" } };
+    const saved = await putBrand({ color: "#d0ff4f", scheme: "dark", palette });
+    expect(saved.brand).toEqual({ color: "#d0ff4f", scheme: "dark", palette: { dark: { ...palette.dark, background: "#0d3b29" } } });
+    expect(saved.styles?.scheme).toBe("dark");
+    expect(saved.styles?.dark.variables).toMatchObject({ "--color-background-primary": "#0d3b29", "--color-text-inverse": "#0d3b29" });
+    expect(await getBrand()).toEqual(saved);
+    // A palette of nothing is no palette.
+    expect((await putBrand({ color: "#d0ff4f", palette: { light: {}, dark: { text: "" } } })).brand).toEqual({ color: "#d0ff4f" });
+  });
+
+  it("refuses a bad palette color in strut's own words, and sends no scheme but light or dark", async () => {
+    configure();
+    await expect(putBrand({ palette: { dark: { background: "green" } } })).rejects.toMatchObject({ status: 400, detail: "palette.dark.background is a hex color, #rrggbb" });
+    expect(brandProblem({ scheme: "dim" })).toBe('scheme is "light" or "dark"');
+    expect((await putBrand({ color: "#0d9488", scheme: "dim" as "dark" })).brand).toEqual({ color: "#0d9488" });
+  });
+
+  it("knows a strut older than palettes: its 400 on an unknown field", async () => {
+    configure();
+    const old = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ error: 'unknown field "palette" (the brand is { name?, color?, colorDark?, radius?, font? })' }, { status: 400 }));
+    try {
+      const err = await putBrand({ palette: { dark: { background: "#0d3b29" } } }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BrandUnsupportedError);
+      expect(err).toMatchObject({ feature: "palette" });
+      old.mockResolvedValue(Response.json({ error: "color is a hex color, #rrggbb" }, { status: 400 }));
+      await expect(putBrand({ color: "teal" })).rejects.toBeInstanceOf(StrutHttpError);
+    } finally {
+      old.mockRestore();
+    }
+  });
+
+  it("sends only the brand's fields", async () => {
     configure();
     const sneaky = { name: "Northwind", color: "#0d9488", primary: "#ff0000" } as Parameters<typeof putBrand>[0];
     expect((await putBrand(sneaky)).brand).toEqual({ name: "Northwind", color: "#0d9488" });

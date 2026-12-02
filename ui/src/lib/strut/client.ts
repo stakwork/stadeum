@@ -1,3 +1,4 @@
+import { PALETTE_FIELDS } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { requireSharedToken } from "@/lib/mothership/admin-credentials";
 import { isAdmin } from "@/lib/roles";
@@ -1274,12 +1275,57 @@ export interface StrutBrand {
   radius?: string;
   /** A font-family list. */
   font?: string;
+  /** The page's colors per theme. A theme or color left out keeps the kit's. */
+  palette?: StrutBrandPalette;
+  /** Every page in this one theme, whatever its host asks for. Absent: each person's light or dark. */
+  scheme?: "light" | "dark";
 }
 
-/** What strut's host sends every app page: each theme's MCP Apps style variables. Null for an empty brand. */
-export type StrutBrandStyles = Record<"light" | "dark", { variables: Record<string, string> }> | null;
+/** One theme's colors, each `#rrggbb` (strut#988). */
+export interface StrutPalette {
+  /** The page. */
+  background?: string;
+  /** Quiet fills: a choice to tap, a hover. */
+  muted?: string;
+  /** A card on the page; `muted` without it. */
+  card?: string;
+  text?: string;
+  /** Secondary text. */
+  textMuted?: string;
+  /** Hairlines. */
+  border?: string;
+  success?: string;
+  warning?: string;
+  danger?: string;
+}
+
+export type StrutBrandPalette = { light?: StrutPalette; dark?: StrutPalette };
+
+/**
+ * What strut's host sends every app page: each theme's MCP Apps style
+ * variables, and the one theme every page is shown in when the brand holds
+ * it to one. Null for an empty brand.
+ */
+export type StrutBrandStyles = (Record<"light" | "dark", { variables: Record<string, string> }> & { scheme?: "light" | "dark" }) | null;
 
 const BRAND_FIELDS = ["name", "color", "colorDark", "radius", "font"] as const;
+
+/** A palette with only its `#rrggbb` colors, or undefined when it sets none. */
+function readPalette(v: unknown): StrutBrandPalette | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const out: StrutBrandPalette = {};
+  for (const theme of ["light", "dark"] as const) {
+    const colors = (v as Record<string, unknown>)[theme];
+    if (!colors || typeof colors !== "object") continue;
+    const kept: StrutPalette = {};
+    for (const k of PALETTE_FIELDS) {
+      const c = (colors as Record<string, unknown>)[k];
+      if (typeof c === "string" && c) kept[k] = c;
+    }
+    if (Object.keys(kept).length) out[theme] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 
 function readBrand(data: unknown): { brand: StrutBrand; styles: StrutBrandStyles } {
   const { brand, styles } = (data ?? {}) as { brand?: Record<string, unknown>; styles?: unknown };
@@ -1288,13 +1334,22 @@ function readBrand(data: unknown): { brand: StrutBrand; styles: StrutBrandStyles
     const v = brand?.[k];
     if (typeof v === "string" && v) out[k] = v;
   }
+  const palette = readPalette(brand?.palette);
+  if (palette) out.palette = palette;
+  if (brand?.scheme === "light" || brand?.scheme === "dark") out.scheme = brand.scheme;
   return { brand: out, styles: styles && typeof styles === "object" ? (styles as StrutBrandStyles) : null };
 }
 
-/** Strut has no `/brand`: it is older than branding (stakwork/strut#538). */
+/**
+ * Strut has no `/brand` (it is older than branding, stakwork/strut#538), or
+ * has one without `feature`: palette and scheme came in stakwork/strut#988.
+ */
 export class BrandUnsupportedError extends Error {
-  constructor(base: string) {
-    super(`${base} has no /brand route (strut is older than branding)`);
+  constructor(
+    base: string,
+    readonly feature?: "palette" | "scheme",
+  ) {
+    super(feature ? `${base} keeps no brand ${feature} (strut is older than stakwork/strut#988)` : `${base} has no /brand route (strut is older than branding)`);
     this.name = "BrandUnsupportedError";
   }
 }
@@ -1314,13 +1369,22 @@ export async function getBrand(timeoutMs?: number): Promise<{ brand: StrutBrand;
 /**
  * `PUT /brand`: replaces the whole brand, so a field left out is unset and
  * `{}` resets it. A bad field is a 400 whose `detail` is strut's message,
- * and nothing changes.
+ * and nothing changes. A strut older than palettes refuses `palette` or
+ * `scheme` as an unknown field: a BrandUnsupportedError naming it.
  */
 export async function putBrand(brand: StrutBrand): Promise<{ brand: StrutBrand; styles: StrutBrandStyles }> {
   const body: StrutBrand = {};
   for (const k of BRAND_FIELDS) if (brand[k]) body[k] = brand[k];
+  const palette = readPalette(brand.palette);
+  if (palette) body.palette = palette;
+  if (brand.scheme === "light" || brand.scheme === "dark") body.scheme = brand.scheme;
   const res = await strutFetch("PUT", "/brand", body);
-  if (!res.ok) await fail("PUT", "/brand", res);
+  if (!res.ok) {
+    const err = await fail("PUT", "/brand", res).catch((e: unknown) => e);
+    const unknown = err instanceof StrutHttpError && err.status === 400 ? /unknown field "(palette|scheme)"/.exec(err.detail ?? "") : null;
+    if (unknown) throw new BrandUnsupportedError(env.strutUrl(), unknown[1] as "palette" | "scheme");
+    throw err;
+  }
   return readBrand(await res.json());
 }
 
