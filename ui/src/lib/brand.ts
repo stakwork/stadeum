@@ -442,6 +442,10 @@ export function cleanBrand(b: StrutBrand): StrutBrand {
   for (const k of LOOK_FIELDS) if (b[k]) (out as Record<string, unknown>)[k] = b[k];
   const palette = cleanPalette(b.palette);
   if (palette) out.palette = palette;
+  if (Array.isArray(b.unbranded)) {
+    const unbranded = [...new Set(b.unbranded.map((x) => x.trim()).filter(Boolean))].sort();
+    if (unbranded.length) out.unbranded = unbranded;
+  }
   return out;
 }
 

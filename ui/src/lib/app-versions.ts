@@ -118,3 +118,9 @@ export function pinNote(app: { pinned: boolean; admin: boolean }): string {
   if (app.pinned) return `The app leaves ${app.admin ? "admins'" : "everyone's"} rail. It stays installed, and admins can still open it from this page.`;
   return app.admin ? "Admins see the app in their rail." : "Everyone sees the app in their rail.";
 }
+
+/** What toggling branding does for one app: opts it out of (or back into) the workspace's visual brand styles. */
+export function brandNote(app: { branded: boolean }): string {
+  if (app.branded) return "This app will use its default look instead of the workspace brand colors, font, radius, and theme.";
+  return "This app will use the workspace brand styles the next time it loads.";
+}

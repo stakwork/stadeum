@@ -7,6 +7,7 @@ import { canPin, managedApp, versionsHref } from "@/lib/app-admin";
 import {
   STATE_LABEL,
   appVersionRows,
+  brandNote,
   followNote,
   holdNote,
   liveLabel,
@@ -15,12 +16,12 @@ import {
   pinNote,
   restoreNote,
 } from "@/lib/app-versions";
-import { listApps } from "@/lib/apps";
+import { isAssistant, listApps } from "@/lib/apps";
 import { db } from "@/lib/db";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { requireAdmin } from "@/lib/session";
 import { appName } from "../../app-name";
-import { LiveChange, PinToggle } from "../../manage";
+import { BrandToggle, LiveChange, PinToggle } from "../../manage";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +66,10 @@ export default async function AppVersionsPage({ params }: Params) {
   return (
     <>
       <PageHeader title={app.title}>
-        {canPin(app) && <PinToggle name={app.name} pinned={app.pinned} note={pinNote(app)} />}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <BrandToggle name={app.name} branded={app.branded} note={brandNote(app)} reloadHome={isAssistant(app.name)} />
+          {canPin(app) && <PinToggle name={app.name} pinned={app.pinned} note={pinNote(app)} />}
+        </div>
       </PageHeader>
 
       <section aria-labelledby="live" className="flex flex-col gap-3">

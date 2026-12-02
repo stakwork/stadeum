@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   brandStyles,
+  cleanBrand,
   contrast,
   contrastProblems,
   derivePalette,
@@ -159,6 +160,16 @@ describe("sameBrand", () => {
     expect(sameBrand({ color: "#0d9488" }, { color: "#0d9488", font: "" })).toBe(true);
     expect(sameBrand({ color: "#0d9488" }, { color: "#0d9489" })).toBe(false);
     expect(sameBrand({ radius: "0" }, {})).toBe(false);
+  });
+
+  it("preserves, dedupes and sorts unbranded opt-outs in cleanBrand", () => {
+    expect(cleanBrand({ color: "#0d9488", unbranded: [" strut/jamie ", "acme/books", "strut/jamie"] })).toEqual({
+      color: "#0d9488",
+      unbranded: ["acme/books", "strut/jamie"],
+    });
+    expect(cleanBrand({ color: "#0d9488", unbranded: [] })).toEqual({ color: "#0d9488" });
+    expect(sameBrand({ color: "#0d9488", unbranded: ["a", "b"] }, { color: "#0d9488", unbranded: ["b", "a"] })).toBe(true);
+    expect(sameBrand({ color: "#0d9488", unbranded: ["a"] }, { color: "#0d9488" })).toBe(false);
   });
 });
 

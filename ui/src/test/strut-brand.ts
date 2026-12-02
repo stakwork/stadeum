@@ -6,8 +6,8 @@
 import { PALETTE_FIELDS } from "@/lib/brand";
 import type { StrutBrand, StrutPalette } from "@/lib/strut/client";
 
-const FIELDS = ["name", "color", "colorDark", "radius", "font", "palette", "scheme"] as const;
-const SHAPE = "the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? }";
+const FIELDS = ["name", "color", "colorDark", "radius", "font", "palette", "scheme", "unbranded"] as const;
+const SHAPE = "the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme?, unbranded? }";
 /** Plain text, no control characters. */
 const NAME = /^[^\p{Cc}]{1,60}$/u;
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -25,6 +25,11 @@ export function brandProblem(body: unknown): string | undefined {
     if (v === null || v === "") continue;
     if (k === "palette") {
       const problem = paletteProblem(v);
+      if (problem) return problem;
+      continue;
+    }
+    if (k === "unbranded") {
+      const problem = unbrandedProblem(v);
       if (problem) return problem;
       continue;
     }
@@ -53,6 +58,23 @@ function paletteProblem(v: unknown): string | undefined {
   return undefined;
 }
 
+function unbrandedProblem(v: unknown): string | undefined {
+  if (!Array.isArray(v)) return "unbranded is an array of app names";
+  for (const item of v) {
+    if (typeof item !== "string" || !item.trim()) return "unbranded entries are non-empty app names";
+    const name = item.trim();
+    if (name.length > 120 || name.includes("@") || name.startsWith("/") || name.endsWith("/") || name.includes("//") || name.includes("\\")) {
+      return `Invalid app name "${name}"`;
+    }
+    for (const seg of name.split("/")) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(seg) || seg === "." || seg === ".." || /^v\d+$/.test(seg) || seg === "data.db") {
+        return `Invalid app name "${name}"`;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** The brand as kept: empty fields dropped, a color as lowercase `#rrggbb`. */
 export function normalizeBrand(body: Record<string, unknown>): StrutBrand {
   const out: StrutBrand = {};
@@ -61,6 +83,12 @@ export function normalizeBrand(body: Record<string, unknown>): StrutBrand {
     if (k === "palette") {
       const palette = normalizePalette(v);
       if (palette) out.palette = palette;
+      continue;
+    }
+    if (k === "unbranded") {
+      if (!Array.isArray(v)) continue;
+      const names = [...new Set(v.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))].sort();
+      if (names.length) out.unbranded = names;
       continue;
     }
     if (typeof v !== "string" || !v.trim()) continue;

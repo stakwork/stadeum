@@ -3,11 +3,11 @@ import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
 import { Dot } from "@/components/state";
-import { adminAppHref, appHref } from "@/lib/apps";
+import { adminAppHref, appHref, isAssistant } from "@/lib/apps";
 import { canDelete, canPin, managedApps, versionsHref, type ManagedApp } from "@/lib/app-admin";
-import { liveLabel, pinNote } from "@/lib/app-versions";
+import { brandNote, liveLabel, pinNote } from "@/lib/app-versions";
 import { requireAdmin } from "@/lib/session";
-import { DeleteApp, PinToggle } from "./manage";
+import { BrandToggle, DeleteApp, PinToggle } from "./manage";
 
 export const metadata: Metadata = { title: "Apps" };
 export const dynamic = "force-dynamic";
@@ -37,7 +37,7 @@ export default async function AppsAdminPage() {
         </p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-rule bg-surface">
-          <table className="w-full min-w-[600px] border-collapse text-[14px]">
+          <table className="w-full min-w-[680px] border-collapse text-[14px]">
             <thead>
               <tr className="text-left text-[12px] text-ink-3">
                 <th scope="col" className="px-5 py-3 font-medium">
@@ -52,7 +52,7 @@ export default async function AppsAdminPage() {
                 <th scope="col" className="w-[120px] px-5 py-3 font-medium">
                   Warnings
                 </th>
-                <th scope="col" className="w-[260px] px-5 py-3 font-medium">
+                <th scope="col" className="w-[340px] px-5 py-3 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -90,6 +90,7 @@ function Row({ app: a }: { app: ManagedApp }) {
           <Link href={a.admin ? adminAppHref(a.name) : appHref(a.name)} className={small}>
             Open
           </Link>
+          <BrandToggle name={a.name} branded={a.branded} note={brandNote(a)} reloadHome={isAssistant(a.name)} />
           {canPin(a) && <PinToggle name={a.name} pinned={a.pinned} note={pinNote(a)} />}
           {canDelete(a) && <DeleteApp name={a.name} title={a.title} />}
         </div>
