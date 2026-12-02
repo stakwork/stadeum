@@ -11,8 +11,9 @@ import { checkSignIn } from "@/lib/signin-check";
 /**
  * Sign-in: Microsoft Entra ID and Google when configured, plus an
  * email-only login when STADEUM_DEV_LOGIN=1. JWT sessions; the session
- * carries only the email, and role/membership are read fresh from the DB
- * on every request (lib/session.ts), so a removal takes effect at once.
+ * carries the email (and optional profile picture URL), and role/membership
+ * are read fresh from the DB on every request (lib/session.ts), so a removal
+ * takes effect at once.
  */
 
 export function providers(): Provider[] {
@@ -49,6 +50,8 @@ function emailFrom(
   return email ?? null;
 }
 
+const isHttpsUrl = (v: unknown): v is string => typeof v === "string" && /^https:\/\//.test(v);
+
 export const authConfig: NextAuthConfig = {
   providers: providers(),
   session: { strategy: "jwt" },
@@ -60,15 +63,19 @@ export const authConfig: NextAuthConfig = {
       return checkSignIn(user, email, account?.provider);
     },
     jwt({ token, user, profile }) {
-      if (user?.email) token.email = user.email.toLowerCase();
-      // The provider's profile picture (Google's `picture`), kept on the token so the avatar can show it.
-      const picture = user?.image ?? (profile as { picture?: unknown } | undefined)?.picture;
-      if (typeof picture === "string" && /^https:\/\//.test(picture)) token.picture = picture;
+      if (user) {
+        if (user.email) token.email = user.email.toLowerCase();
+        // The provider's profile picture (Google's `picture`), kept on the token so the avatar can show it.
+        // Auth.js pre-populates `token.picture = user.image`, so strip non-https values (e.g. Entra data URIs).
+        const picture = user.image ?? (profile as { picture?: unknown } | undefined)?.picture;
+        if (isHttpsUrl(picture)) token.picture = picture;
+        else delete token.picture;
+      }
       return token;
     },
     session({ session, token }) {
       if (typeof token.email === "string") session.user.email = token.email;
-      if (typeof token.picture === "string") session.user.image = token.picture;
+      session.user.image = isHttpsUrl(token.picture) ? token.picture : null;
       return session;
     },
   },

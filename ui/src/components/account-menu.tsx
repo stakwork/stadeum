@@ -27,17 +27,27 @@ function initials(name: string): string {
 
 /** The profile picture, or the initials when there is none or it fails to load. Google-hosted images refuse a referrer, so none is sent. */
 function Avatar({ name, image }: { name: string; image?: string | null }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [image]);
-  if (!image || failed) return <>{initials(name)}</>;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // Catch images that already failed before hydration attached onError.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (image && img?.complete && img.naturalWidth === 0) setFailedSrc(image);
+  }, [image]);
+
+  if (!image || failedSrc === image) return <>{initials(name)}</>;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      ref={imgRef}
       src={image}
       alt=""
+      width={32}
+      height={32}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="size-full rounded-full object-cover"
+      onError={() => setFailedSrc(image)}
+      className="size-8 rounded-full object-cover"
     />
   );
 }
