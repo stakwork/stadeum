@@ -7,11 +7,18 @@ import { db } from "@/lib/db";
 import { PATH_HEADER, signInHref } from "@/lib/next-path";
 import { isAdmin } from "@/lib/roles";
 
+/** The signed-in person, fresh from the DB, with their provider avatar URL if any; redirects to /signin when signed out. */
+export async function requireSession(): Promise<{ user: User; image: string | null }> {
+  const session = await auth();
+  const email = session?.user?.email;
+  const user = email ? await db.user.findUnique({ where: { email } }) : null;
+  if (!user) redirect(signInHref(await askedFor()));
+  return { user, image: session?.user?.image ?? null };
+}
+
 /** The signed-in person, fresh from the DB, or a redirect to /signin, which comes back to this page. */
 export async function requireUser(): Promise<User> {
-  const user = await currentUser();
-  if (!user) redirect(signInHref(await askedFor()));
-  return user;
+  return (await requireSession()).user;
 }
 
 /** The page this request is for, as the middleware saw it; null outside a page's request (a test, an action). */

@@ -13,6 +13,8 @@ export interface Person {
   role: string;
   tone: Tone;
   state: string;
+  /** Profile picture URL from the sign-in provider, if any. */
+  image?: string | null;
 }
 
 function initials(name: string): string {
@@ -21,6 +23,33 @@ function initials(name: string): string {
     .split(/[\s._-]+/)
     .filter(Boolean);
   return ((words[0]?.[0] ?? "") + (words.length > 1 ? (words.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
+}
+
+/** The profile picture, or the initials when there is none or it fails to load. Google-hosted images refuse a referrer, so none is sent. */
+function Avatar({ name, image }: { name: string; image?: string | null }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // Catch images that already failed before hydration attached onError.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (image && img?.complete && img.naturalWidth === 0) setFailedSrc(image);
+  }, [image]);
+
+  if (!image || failedSrc === image) return <>{initials(name)}</>;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      ref={imgRef}
+      src={image}
+      alt=""
+      width={32}
+      height={32}
+      referrerPolicy="no-referrer"
+      onError={() => setFailedSrc(image)}
+      className="size-8 rounded-full object-cover"
+    />
+  );
 }
 
 const menuItem =
@@ -98,7 +127,7 @@ export function AccountMenu({ person, admin }: { person: Person; admin: boolean 
         className={`flex w-full items-center gap-2.5 rounded-[10px] p-2 text-left transition-colors duration-150 hover:bg-raised ${open ? "bg-raised" : ""}`}
       >
         <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-raised text-[12px] font-semibold text-ink-2 ring-1 ring-rule">
-          {initials(person.name)}
+          <Avatar name={person.name} image={person.image} />
           {person.tone !== "ok" && (
             <span
               aria-label={`AI access: ${person.state}`}
