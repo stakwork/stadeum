@@ -223,6 +223,11 @@ describe("the palette and scheme (strut#988)", () => {
     expect(same(FOREST, { ...FOREST, palette: { dark: { ...FOREST.palette!.dark, card: "#1a4a36" } } })).toBe(false);
     expect(same({ palette: { light: { text: "" } } }, {})).toBe(true);
   });
+
+  it("treats an empty palette object as no look", () => {
+    expect(brandStyles({ palette: {} })).toBeNull();
+    expect(brandStyles({ palette: { light: {}, dark: { text: "" } } })).toBeNull();
+  });
 });
 
 describe("deriving page colors from a background", () => {
@@ -244,13 +249,18 @@ describe("deriving page colors from a background", () => {
       expect(contrast(p.text!, bg), `${bg} text`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(p.textMuted!, bg), `${bg} secondary text`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(p.text!, p.card!), `${bg} text on a card`).toBeGreaterThanOrEqual(4.5);
+      if (bg !== "#7c7c7c") expect(contrast(p.text!, p.muted!), `${bg} text on choices`).toBeGreaterThanOrEqual(4.5);
       const [, c, h] = toOklch(bg);
       if (c > 0.03) for (const k of ["muted", "card", "border"] as const) expect(Math.abs(toOklch(p[k]!)[2] - h), `${bg} ${k}`).toBeLessThan(6);
     }
+    // Mid-tone greys where lifted/darkened surfaces fall short fall all the way back to pure white or black.
+    expect(derivePalette("#757575").text).toBe("#ffffff");
+    expect(derivePalette("#7c7c7c").text).toBe("#000000");
   });
 
   it("flags text under 4.5:1, and every preset reads", () => {
     expect(contrastProblems({ palette: { dark: { background: "#444444", text: "#666666" } } }, "dark").map((p) => p.what)).toContain("Text");
+    expect(contrastProblems({ palette: { dark: { background: "#0d3b29", card: "#1a4a35", muted: "#dddddd", text: "#f2f5ee", textMuted: "#a7c2b1" } } }, "dark").map((p) => p.what)).toEqual(["Text on choices"]);
     expect(contrastProblems({ color: "#777777", palette: { light: { background: "#ffffff" } } }, "light").map((p) => p.what)).toEqual(["Button text"]);
     for (const p of PALETTE_PRESETS) for (const t of ["light", "dark"] as const) if (p.brand.palette?.[t]) expect(contrastProblems(p.brand, t), `${p.name} ${t}`).toEqual([]);
   });

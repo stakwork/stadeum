@@ -27,6 +27,7 @@ import {
   shownTheme,
   SWATCHES,
   textOn,
+  textOnColor,
   TEXT_CONTRAST,
   themeColor,
   type PalettePreset,
@@ -188,10 +189,11 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
               label="Color"
               options={LIGHT}
               value={brand.color}
-              onChange={(color) => set({ color }, "light")}
+              background={brand.palette?.[brand.scheme ?? "light"]?.background}
+              onChange={(color) => set({ color }, brand.scheme ?? "light")}
               withDefault
             />
-            {brand.color && paleOnLight(brand.color) && (
+            {brand.scheme !== "dark" && brand.color && paleOnLight(brand.color) && (
               <Suggestion
                 hex={deeperForLight(brand.color)}
                 onUse={(color) => set({ color }, "light")}
@@ -202,47 +204,59 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
             )}
           </Group>
 
-          <Group id="brand-dark" title="Dark theme" hint="Apps follow each person’s light or dark setting.">
-            <label className={`flex items-start gap-3 text-[14.5px] text-ink ${brand.color || ownDark ? "" : "opacity-60"}`}>
-              <input
-                type="checkbox"
-                checked={ownDark}
-                disabled={!brand.color && !ownDark}
-                onChange={(e) => set({ colorDark: e.target.checked ? darkFor(brand.color!) : undefined }, "dark")}
-                className="mt-1 size-4 accent-[var(--accent)]"
-              />
-              <span className="flex flex-col gap-0.5">
-                Use a different color in dark mode
-                <span className="text-[13px] text-ink-3">
-                  {ownDark ? (
-                    "Lighter colors read best on a dark background."
-                  ) : brand.color ? (
-                    <>
-                      Dark mode uses <ColorWord hex={brand.color} /> too.
-                    </>
-                  ) : (
-                    "Pick a color above first."
-                  )}
+          {brand.scheme !== "light" && (
+            <Group
+              id="brand-dark"
+              title="Dark theme"
+              hint={brand.scheme === "dark" ? "Every app is shown in the dark theme." : "Apps follow each person’s light or dark setting."}
+            >
+              <label className={`flex items-start gap-3 text-[14.5px] text-ink ${brand.color || ownDark ? "" : "opacity-60"}`}>
+                <input
+                  type="checkbox"
+                  checked={ownDark}
+                  disabled={!brand.color && !ownDark}
+                  onChange={(e) => set({ colorDark: e.target.checked ? darkFor(brand.color!) : undefined }, "dark")}
+                  className="mt-1 size-4 accent-[var(--accent)]"
+                />
+                <span className="flex flex-col gap-0.5">
+                  Use a different color in dark mode
+                  <span className="text-[13px] text-ink-3">
+                    {ownDark ? (
+                      "Lighter colors read best on a dark background."
+                    ) : brand.color ? (
+                      <>
+                        Dark mode uses <ColorWord hex={brand.color} /> too.
+                      </>
+                    ) : (
+                      "Pick a color above first."
+                    )}
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
 
-            {ownDark ? (
-              <>
-                <ColorPicker label="Dark mode color" options={DARK} value={brand.colorDark} onChange={(colorDark) => set({ colorDark }, "dark")} />
-                {!brand.color && <p className="text-[13px] text-ink-3">With no color above, light mode uses this too.</p>}
-              </>
-            ) : null}
-            {darkShown && darkOnDark(darkShown) && (
-              <Suggestion
-                hex={ownDark ? lighterForDark(darkShown) : darkFor(darkShown)}
-                onUse={(colorDark) => set({ colorDark }, "dark")}
-                label="Use it in dark mode"
-              >
-                {colorName(darkShown) ?? "This color"} is hard to see on dark. Try a lighter one:
-              </Suggestion>
-            )}
-          </Group>
+              {ownDark ? (
+                <>
+                  <ColorPicker
+                    label="Dark mode color"
+                    options={DARK}
+                    value={brand.colorDark}
+                    background={brand.palette?.dark?.background}
+                    onChange={(colorDark) => set({ colorDark }, "dark")}
+                  />
+                  {!brand.color && <p className="text-[13px] text-ink-3">With no color above, light mode uses this too.</p>}
+                </>
+              ) : null}
+              {darkShown && darkOnDark(darkShown) && (
+                <Suggestion
+                  hex={ownDark ? lighterForDark(darkShown) : darkFor(darkShown)}
+                  onUse={(colorDark) => set({ colorDark }, "dark")}
+                  label="Use it in dark mode"
+                >
+                  {colorName(darkShown) ?? "This color"} is hard to see on dark. Try a lighter one:
+                </Suggestion>
+              )}
+            </Group>
+          )}
 
           <Group id="brand-corners" title="Corners" hint="Buttons, fields, cards and the selected item.">
             <div role="radiogroup" aria-labelledby="brand-corners" className="grid grid-cols-2 gap-1 self-start rounded-[12px] bg-raised p-1 @md:inline-flex">
@@ -480,9 +494,9 @@ function CustomPalette({
         <ColorField
           label="Background"
           value={palette.background ?? tokens["--k-background"]}
-          onChange={(background) => setPalette({ success: palette.success, warning: palette.warning, danger: palette.danger, ...derivePalette(background) })}
+          onChange={(background) => background && setPalette({ success: palette.success, warning: palette.warning, danger: palette.danger, ...derivePalette(background) })}
         />
-        <ColorField label="Button color" value={themeColor(brand, theme)} onChange={(color) => onChange({ [accentField]: color })} />
+        <ColorField label="Button color" value={themeColor(brand, theme)} onChange={(color) => color && onChange({ [accentField]: color })} />
       </div>
       <p className="text-[13px] text-ink-3">Cards, choices, text and lines follow the background in its own hue. A new background redraws them.</p>
 
@@ -495,7 +509,14 @@ function CustomPalette({
         </summary>
         <div className="mt-4 grid gap-x-6 gap-y-4 @md:grid-cols-2">
           {PALETTE_FIELDS.filter((k) => k !== "background").map((k) => (
-            <ColorField key={k} label={PALETTE_LABELS[k]} value={palette[k]} fallback={tokens[PALETTE_TOKENS[k]]} onChange={(hex) => setPalette({ ...palette, [k]: hex })} />
+            <ColorField
+              key={k}
+              label={PALETTE_LABELS[k]}
+              value={palette[k]}
+              fallback={tokens[PALETTE_TOKENS[k]]}
+              clearable
+              onChange={(hex) => setPalette({ ...palette, [k]: hex })}
+            />
           ))}
         </div>
       </details>
@@ -504,24 +525,52 @@ function CustomPalette({
 }
 
 /** A labelled color: the platform's picker on a swatch, and a hex field. Unset shows what the kit draws instead. */
-function ColorField({ label, value, fallback, onChange }: { label: string; value: string | undefined; fallback?: string; onChange: (hex: string) => void }) {
+function ColorField({
+  label,
+  value,
+  fallback,
+  clearable,
+  onChange,
+}: {
+  label: string;
+  value: string | undefined;
+  fallback?: string;
+  clearable?: boolean;
+  onChange: (hex: string | undefined) => void;
+}) {
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[13px] font-medium text-ink-2">{label}</span>
       <span className="flex items-center gap-2">
-        <span className="relative size-10 shrink-0 rounded-[10px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: value ?? fallback }}>
+        <span className="relative size-10 shrink-0 rounded-[10px]">
           <input
             type="color"
+            data-own-ring
             aria-label={`${label}: any color`}
             value={value ?? (fallback && parseHex(fallback)) ?? "#000000"}
             onChange={(e) => {
               const hex = parseHex(e.target.value);
               if (hex) onChange(hex);
             }}
-            className="absolute inset-0 size-full cursor-pointer rounded-[10px] opacity-0"
+            className="peer absolute inset-0 z-10 size-full cursor-pointer rounded-[10px] opacity-0"
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-[10px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent"
+            style={{ background: value ?? fallback }}
           />
         </span>
-        <HexField label={label} value={value} onChange={(hex) => hex && onChange(hex)} />
+        <HexField label={label} value={value} clearable={clearable} onChange={(hex) => (hex || clearable ? onChange(hex) : undefined)} />
+        {clearable && value && (
+          <button
+            type="button"
+            onClick={() => onChange(undefined)}
+            aria-label={`Reset ${label}`}
+            className="text-[12.5px] text-ink-3 transition-colors hover:text-ink"
+          >
+            Reset
+          </button>
+        )}
       </span>
     </div>
   );
@@ -572,12 +621,14 @@ function ColorPicker({
   label,
   options,
   value,
+  background,
   onChange,
   withDefault,
 }: {
   label: string;
   options: Array<{ name: string; hex: string }>;
   value: string | undefined;
+  background?: string;
   onChange: (hex: string | undefined) => void;
   withDefault?: boolean;
 }) {
@@ -636,7 +687,7 @@ function ColorPicker({
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <HexField label={label} value={value} onChange={onChange} />
         <span className="text-[14px] text-ink">{named?.name ?? (custom ? "Custom" : "Default")}</span>
-        {value ? <TextOn hex={value} /> : <span className="text-[13px] text-ink-3">Default: near-black buttons, light grey in dark mode.</span>}
+        {value ? <TextOn hex={value} background={background} /> : <span className="text-[13px] text-ink-3">Default: near-black buttons, light grey in dark mode.</span>}
       </div>
     </div>
   );
@@ -646,7 +697,17 @@ function ColorPicker({
  * `#rrggbb` applies as it is typed; `#rgb` once the field is left, so
  * typing a long one never flashes the short one it starts with.
  */
-function HexField({ label, value, onChange }: { label: string; value: string | undefined; onChange: (hex: string | undefined) => void }) {
+function HexField({
+  label,
+  value,
+  clearable,
+  onChange,
+}: {
+  label: string;
+  value: string | undefined;
+  clearable?: boolean;
+  onChange: (hex: string | undefined) => void;
+}) {
   const [text, setText] = useState(value ?? "");
   const [seen, setSeen] = useState(value);
   if (seen !== value) {
@@ -654,6 +715,11 @@ function HexField({ label, value, onChange }: { label: string; value: string | u
     if (parseHex(text) !== value) setText(value ?? "");
   }
   const commit = () => {
+    if (clearable && text.trim() === "") {
+      onChange(undefined);
+      setText("");
+      return;
+    }
     const hex = parseHex(text);
     if (hex) {
       onChange(hex);
@@ -688,14 +754,15 @@ function HexField({ label, value, onChange }: { label: string; value: string | u
 }
 
 /** The text strut will put on the color, and how well it reads. */
-function TextOn({ hex }: { hex: string }) {
-  const text = textOn(hex);
+function TextOn({ hex, background }: { hex: string; background?: string }) {
+  const text = textOnColor(hex, background);
+  const label = text === "#ffffff" ? "White" : text === "#0a0a0a" ? "Near-black" : "Page";
   return (
     <span className="inline-flex items-center gap-2 text-[13px] text-ink-3">
       <span className="inline-flex h-7 items-center rounded-md px-2.5 text-[12.5px] font-semibold" style={{ background: hex, color: text }}>
         Button
       </span>
-      {text === "#ffffff" ? "White" : "Near-black"} text, {contrast(hex, text).toFixed(1)}:1
+      {label} text, {contrast(hex, text).toFixed(1)}:1
     </span>
   );
 }

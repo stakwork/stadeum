@@ -76,15 +76,16 @@ export type BrandStyleSet = Record<Theme, { variables: Record<string, string> }>
 
 /** Strut's `brandStyles`: each theme's MCP Apps style variables and the scheme, or null when the brand sets no look. */
 export function brandStyles(brand: StrutBrand): BrandStyleSet | null {
-  if (!brand.color && !brand.colorDark && !brand.radius && !brand.font && !brand.palette && !brand.scheme) return null;
-  const forTheme = (color: string | undefined, palette: StrutPalette | undefined) => {
+  const palette = cleanPalette(brand.palette);
+  if (!brand.color && !brand.colorDark && !brand.radius && !brand.font && !palette && !brand.scheme) return null;
+  const forTheme = (color: string | undefined, p: StrutPalette | undefined) => {
     const v: Record<string, string> = {};
-    for (const k of PALETTE_FIELDS) if (palette?.[k]) v[PALETTE_VARS[k]] = palette[k];
+    for (const k of PALETTE_FIELDS) if (p?.[k]) v[PALETTE_VARS[k]] = p[k];
     // No card of its own: a card is the quiet fill.
-    if (palette?.muted && !palette.card) v["--color-background-tertiary"] = palette.muted;
+    if (p?.muted && !p.card) v["--color-background-tertiary"] = p.muted;
     if (color) {
       v["--color-background-inverse"] = color;
-      v["--color-text-inverse"] = textOnColor(color, palette?.background);
+      v["--color-text-inverse"] = textOnColor(color, p?.background);
       v["--color-ring-primary"] = color;
     }
     if (brand.radius) v["--border-radius-md"] = brand.radius;
@@ -92,8 +93,8 @@ export function brandStyles(brand: StrutBrand): BrandStyleSet | null {
     return { variables: v };
   };
   return {
-    light: forTheme(brand.color ?? brand.colorDark, brand.palette?.light),
-    dark: forTheme(brand.colorDark ?? brand.color, brand.palette?.dark),
+    light: forTheme(brand.color ?? brand.colorDark, palette?.light),
+    dark: forTheme(brand.colorDark ?? brand.color, palette?.dark),
     ...(brand.scheme ? { scheme: brand.scheme } : {}),
   };
 }
@@ -354,8 +355,8 @@ export function derivePalette(background: string): StrutPalette {
   const readable = (l: number, c: number, on: string[]) => {
     const step = dark ? 0.01 : -0.01;
     let hex = at(l, c);
-    for (let i = l; i >= 0 && i <= 1 && on.some((s) => contrast(hex, s) < TEXT_CONTRAST); i += step) hex = at(i, c);
-    return hex;
+    for (let i = l + step; i >= 0 && i <= 1 && on.some((s) => contrast(hex, s) < TEXT_CONTRAST); i += step) hex = at(i, c);
+    return on.some((s) => contrast(hex, s) < TEXT_CONTRAST) ? (dark ? "#ffffff" : "#000000") : hex;
   };
   const surfaces = dark
     ? { card: at(L + 0.055, C * 1.05), muted: at(L + 0.075, C * 1.05), border: at(L + 0.115, C * 1.1) }
@@ -364,7 +365,7 @@ export function derivePalette(background: string): StrutPalette {
   return {
     background: bg,
     ...surfaces,
-    text: dark ? readable(0.965, Math.min(C * 0.2, 0.012), on) : readable(0.2, Math.min(C * 1.2, 0.02), on),
+    text: dark ? readable(0.965, Math.min(C * 0.2, 0.012), [...on, surfaces.muted]) : readable(0.2, Math.min(C * 1.2, 0.02), [...on, surfaces.muted]),
     textMuted: dark ? readable(0.79, Math.min(C * 0.65, 0.05), on) : readable(0.47, Math.min(C * 1.5, 0.03), on),
   };
 }
@@ -379,6 +380,7 @@ export function contrastProblems(brand: StrutBrand, theme: Theme): Array<{ what:
     ["Text", t["--k-foreground"]!, t["--k-background"]!],
     ["Secondary text", t["--k-muted-foreground"]!, t["--k-background"]!],
     ["Text on a card", t["--k-foreground"]!, t["--k-card"]!],
+    ["Text on choices", t["--k-foreground"]!, t["--k-muted"]!],
     ["Button text", t["--k-primary-foreground"]!, t["--k-primary"]!],
   ];
   return pairs

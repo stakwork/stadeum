@@ -21,9 +21,9 @@ export function Preview({ brand, theme: asked, onTheme }: { brand: StrutBrand; t
   const theme = shownTheme(brand, asked);
   const tokens = {
     ...kitTokens(brand, theme),
-    "--k-radius-sm": "calc(var(--k-radius) - 4px)",
-    "--k-radius-md": "calc(var(--k-radius) - 2px)",
-    "--k-radius-xl": "calc(var(--k-radius) + 4px)",
+    "--k-radius-sm": "calc(var(--k-radius) * 0.6)",
+    "--k-radius-md": "calc(var(--k-radius) * 0.8)",
+    "--k-radius-xl": "calc(var(--k-radius) * 1.4)",
     fontFamily: "var(--k-font)",
     colorScheme: theme,
   } as React.CSSProperties;
