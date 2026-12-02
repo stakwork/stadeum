@@ -25,7 +25,7 @@ export async function setRole(me: Pick<User, "id">, id: string, role: Role): Pro
   });
 }
 
-/** Removes the person and any invite for their email; returns them so the caller can clean up elsewhere. */
+/** Removes the person, any invite for their email and any password link; returns them so the caller can clean up elsewhere. */
 export async function removeUser(me: Pick<User, "id">, id: string): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };
   return db.$transaction(async (tx) => {
@@ -35,6 +35,7 @@ export async function removeUser(me: Pick<User, "id">, id: string): Promise<Memb
       return { ok: false, reason: "last-admin" } as const;
     }
     await tx.invite.deleteMany({ where: { email: target.email } });
+    await tx.passwordLink.deleteMany({ where: { email: target.email } });
     await tx.user.delete({ where: { id } });
     return { ok: true, user: target } as const;
   });
