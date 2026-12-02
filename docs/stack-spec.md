@@ -966,7 +966,10 @@ checked".
   opens `<the address a visitor saved>/?install=<publisher/name>&index=<z-base-32 key>&index_url=<its card>`,
   keeping the saved path: an admin who saves `https://<HOST>/packages`
   lands on this page (Next drops the trailing slash and keeps the query;
-  signed out, they come back to it after sign-in). The page reads it as
+  signed out, they come back to it after sign-in), and one who saves the
+  box's address alone asks for the home page, which the middleware sends
+  on to this page when the link names a package (`ui/src/middleware.ts`,
+  `installLinkHref`). The page reads it as
   strut's shell does (`parseInstallLink`: a package name; the index only
   with a 52-character z-base-32 key and an http(s) address). When strut
   follows no index with that key, the page shows the key and offers

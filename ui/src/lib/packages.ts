@@ -42,6 +42,18 @@ export function parseInstallLink(q: Query): InstallLink | null {
   return key && Z32_KEY_RE.test(key) && url && HTTP_URL_RE.test(url) ? { pkg, index: { key, url } } : { pkg };
 }
 
+/** The Packages page on an install link, which reads it: where the
+ *  middleware sends one that asked for the home page, since the store's link
+ *  names only the address a visitor saved. */
+export function installLinkHref(link: InstallLink): string {
+  const q = new URLSearchParams({ install: link.pkg });
+  if (link.index) {
+    q.set("index", link.index.key);
+    q.set("index_url", link.index.url);
+  }
+  return `/packages?${q}`;
+}
+
 /** The id an index is filed under when followed from its address: its host (strut `indexIdOf`). */
 export function indexIdOf(url: string): string {
   let host = "index";
