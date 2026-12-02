@@ -135,18 +135,32 @@ fi
 # strut's, stadeum's, the daemon's and mothership's, Docker Hub sphinx-voice's.
 if [ "$project" = voice ]; then
   owner=sphinxlightning api=registry-1.docker.io
-  token() { curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$owner/$1:pull" | jq -r .token; }
+  token() { pull_token "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$owner/$1:pull" "$1"; }
   name() { echo "$owner/$1"; }
 else
   owner=stakwork api=ghcr.io
-  token() { curl -fsS "https://ghcr.io/token?scope=repository:$owner/$1:pull" | jq -r .token; }
+  token() { pull_token "https://ghcr.io/token?scope=repository:$owner/$1:pull" "$1"; }
   name() { echo "ghcr.io/$owner/$1"; }
 fi
+pull_token() { # URL IMAGE: an anonymous pull token. It stops without one: every tag would then look missing
+  local t
+  t=$(curl -fsS "$1" 2> /dev/null | jq -r '.token // empty') || true
+  [ -n "$t" ] || { echo "$api gave no pull token for $(name "$2"). Try again." >&2; exit 1; }
+  echo "$t"
+}
 digest() { # IMAGE TAG TOKEN: the tag's digest, or nothing when there is no such tag
-  curl -fsSI -H "Authorization: Bearer $3" \
+  local headers status
+  headers=$(curl -sSI -H "Authorization: Bearer $3" \
     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-    "https://$api/v2/$owner/$1/manifests/$2" 2> /dev/null |
-    tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }' || true
+    "https://$api/v2/$owner/$1/manifests/$2" 2> /dev/null | tr -d '\r') || true
+  status=$(awk '/^HTTP\// { s = $2 } END { print s }' <<< "$headers")
+  case "$status" in
+    200) awk 'tolower($1) == "docker-content-digest:" { print $2 }' <<< "$headers" ;;
+    404) ;;
+    # Anything else is no answer (a token refused, a limit, the registry
+    # down). Taken for "no such tag", it reads as an image never built.
+    *) echo "$api did not answer for $(name "$1"):$2 (HTTP ${status:-none}). Try again." >&2; exit 1 ;;
+  esac
 }
 
 from=() want=() have=() moves=""
