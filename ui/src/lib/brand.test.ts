@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   brandStyles,
   contrast,
+  contrastProblems,
+  derivePalette,
+  fromOklch,
+  PALETTE_PRESETS,
+  sameBrand as same,
+  shownTheme,
+  textOnColor,
+  toOklch,
   darkFor,
   darkOnDark,
   deeperForLight,
@@ -151,5 +159,99 @@ describe("sameBrand", () => {
     expect(sameBrand({ color: "#0d9488" }, { color: "#0d9488", font: "" })).toBe(true);
     expect(sameBrand({ color: "#0d9488" }, { color: "#0d9489" })).toBe(false);
     expect(sameBrand({ radius: "0" }, {})).toBe(false);
+  });
+});
+
+const FOREST = PALETTE_PRESETS.find((p) => p.name === "Forest")!.brand;
+
+describe("the palette and scheme (strut#988)", () => {
+  it("sends each theme's palette as strut's variables, the scheme beside them", () => {
+    const styles = brandStyles(FOREST)!;
+    expect(styles.scheme).toBe("dark");
+    expect(styles.dark.variables).toEqual({
+      "--color-background-primary": "#0d3b29",
+      "--color-background-secondary": "#21503c",
+      "--color-background-tertiary": "#1a4a35",
+      "--color-text-primary": "#f2f5ee",
+      "--color-text-secondary": "#a7c2b1",
+      "--color-border-primary": "#2a5c46",
+      "--color-background-inverse": "#d0ff4f",
+      // Dark green on lime: the page's color carried into its buttons.
+      "--color-text-inverse": "#0d3b29",
+      "--color-ring-primary": "#d0ff4f",
+    });
+    // No light palette: the light theme has the color alone, its text picked for contrast.
+    expect(styles.light.variables).toEqual({ "--color-background-inverse": "#d0ff4f", "--color-text-inverse": "#0a0a0a", "--color-ring-primary": "#d0ff4f" });
+    expect(brandStyles({ scheme: "light" })).toEqual({ light: { variables: {} }, dark: { variables: {} }, scheme: "light" });
+  });
+
+  it("puts the palette's background on the color only where it reads at 4.5:1", () => {
+    expect(textOnColor("#d0ff4f", "#0d3b29")).toBe("#0d3b29");
+    expect(textOnColor("#2563eb", "#0d3b29")).toBe(textOn("#2563eb"));
+    expect(textOnColor("#2563eb")).toBe("#ffffff");
+  });
+
+  it("draws a card as the quiet fill without one, and on the page without either, as the kit does", () => {
+    expect(brandStyles({ palette: { light: { muted: "#eeeeee" } } })!.light.variables["--color-background-tertiary"]).toBe("#eeeeee");
+    expect(kitTokens({ palette: { light: { muted: "#eeeeee" } } }, "light")["--k-card"]).toBe("#eeeeee");
+    expect(kitTokens({ palette: { light: { background: "#fafaf0" } } }, "light")["--k-card"]).toBe("#fafaf0");
+    const t = kitTokens(FOREST, "dark");
+    expect(t).toMatchObject({
+      "--k-background": "#0d3b29",
+      "--k-foreground": "#f2f5ee",
+      "--k-card": "#1a4a35",
+      "--k-muted": "#21503c",
+      "--k-sidebar": "#21503c",
+      "--k-muted-foreground": "#a7c2b1",
+      "--k-border": "#2a5c46",
+      "--k-input": "#2a5c46",
+      "--k-primary": "#d0ff4f",
+      "--k-primary-foreground": "#0d3b29",
+    });
+    // A theme the palette leaves out keeps the kit's surfaces.
+    expect(kitTokens(FOREST, "light")["--k-background"]).toBe("#ffffff");
+  });
+
+  it("shows the scheme's theme whatever is asked for", () => {
+    expect(shownTheme(FOREST, "light")).toBe("dark");
+    expect(shownTheme({}, "light")).toBe("light");
+  });
+
+  it("compares palettes and the scheme", () => {
+    expect(same(FOREST, { ...FOREST })).toBe(true);
+    expect(same(FOREST, { ...FOREST, scheme: undefined })).toBe(false);
+    expect(same(FOREST, { ...FOREST, palette: { dark: { ...FOREST.palette!.dark, card: "#1a4a36" } } })).toBe(false);
+    expect(same({ palette: { light: { text: "" } } }, {})).toBe(true);
+  });
+});
+
+describe("deriving page colors from a background", () => {
+  it("converts to OKLCH and back", () => {
+    for (const hex of ["#0d3b29", "#d0ff4f", "#f6f4ee", "#000000", "#ffffff", "#2563eb"]) expect(fromOklch(...toOklch(hex))).toBe(hex);
+  });
+
+  it("draws Forest from its background within a shade", () => {
+    const derived = derivePalette("#0d3b29");
+    for (const k of ["muted", "card", "text", "textMuted", "border"] as const) {
+      expect(contrast(derived[k]!, FOREST.palette!.dark![k]!), k).toBeLessThan(1.1);
+    }
+  });
+
+  it("keeps the background's hue and reads at 4.5:1, dark or light", () => {
+    for (const bg of ["#0d3b29", "#1e1b4b", "#3b0a0a", "#0a0a0a", "#f6f4ee", "#eef6ff", "#ffffff", "#fde68a", "#7c7c7c"]) {
+      const p = derivePalette(bg);
+      expect(p.background).toBe(bg);
+      expect(contrast(p.text!, bg), `${bg} text`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.textMuted!, bg), `${bg} secondary text`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.text!, p.card!), `${bg} text on a card`).toBeGreaterThanOrEqual(4.5);
+      const [, c, h] = toOklch(bg);
+      if (c > 0.03) for (const k of ["muted", "card", "border"] as const) expect(Math.abs(toOklch(p[k]!)[2] - h), `${bg} ${k}`).toBeLessThan(6);
+    }
+  });
+
+  it("flags text under 4.5:1, and every preset reads", () => {
+    expect(contrastProblems({ palette: { dark: { background: "#444444", text: "#666666" } } }, "dark").map((p) => p.what)).toContain("Text");
+    expect(contrastProblems({ color: "#777777", palette: { light: { background: "#ffffff" } } }, "light").map((p) => p.what)).toEqual(["Button text"]);
+    for (const p of PALETTE_PRESETS) for (const t of ["light", "dark"] as const) if (p.brand.palette?.[t]) expect(contrastProblems(p.brand, t), `${p.name} ${t}`).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import type { StrutBrand } from "@/lib/strut/client";
+import type { StrutBrand, StrutPalette } from "@/lib/strut/client";
 
 /**
  * The Branding page's arithmetic, none of it a copy of the brand: strut
@@ -10,6 +10,9 @@ import type { StrutBrand } from "@/lib/strut/client";
  */
 
 export type Theme = "light" | "dark";
+
+/** A palette's colors, in strut's order (strut `src/brand.ts`). */
+export const PALETTE_FIELDS = ["background", "muted", "card", "text", "textMuted", "border", "success", "warning", "danger"] as const;
 
 const HEX = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -48,21 +51,51 @@ export function textOn(hex: string): string {
   return (l + 0.05) / (dark + 0.05) >= 1.05 / (l + 0.05) ? "#0a0a0a" : "#ffffff";
 }
 
-/** Strut's `brandStyles`: each theme's MCP Apps style variables, or null when the brand sets nothing. */
-export function brandStyles(brand: StrutBrand): Record<Theme, { variables: Record<string, string> }> | null {
-  if (!brand.color && !brand.colorDark && !brand.radius && !brand.font) return null;
-  const forTheme = (color: string | undefined) => {
+/**
+ * Strut's `textOnColor`: the theme's page background when it reads on the
+ * color (dark green on lime), else `textOn`.
+ */
+export function textOnColor(color: string, background?: string): string {
+  return background && contrast(color, background) >= 4.5 ? background : textOn(color);
+}
+
+/** Each palette field and the standard variable strut sends it as. */
+const PALETTE_VARS: Record<keyof StrutPalette, string> = {
+  background: "--color-background-primary",
+  muted: "--color-background-secondary",
+  card: "--color-background-tertiary",
+  text: "--color-text-primary",
+  textMuted: "--color-text-secondary",
+  border: "--color-border-primary",
+  success: "--color-text-success",
+  warning: "--color-text-warning",
+  danger: "--color-text-danger",
+};
+
+export type BrandStyleSet = Record<Theme, { variables: Record<string, string> }> & { scheme?: Theme };
+
+/** Strut's `brandStyles`: each theme's MCP Apps style variables and the scheme, or null when the brand sets no look. */
+export function brandStyles(brand: StrutBrand): BrandStyleSet | null {
+  if (!brand.color && !brand.colorDark && !brand.radius && !brand.font && !brand.palette && !brand.scheme) return null;
+  const forTheme = (color: string | undefined, palette: StrutPalette | undefined) => {
     const v: Record<string, string> = {};
+    for (const k of PALETTE_FIELDS) if (palette?.[k]) v[PALETTE_VARS[k]] = palette[k];
+    // No card of its own: a card is the quiet fill.
+    if (palette?.muted && !palette.card) v["--color-background-tertiary"] = palette.muted;
     if (color) {
       v["--color-background-inverse"] = color;
-      v["--color-text-inverse"] = textOn(color);
+      v["--color-text-inverse"] = textOnColor(color, palette?.background);
       v["--color-ring-primary"] = color;
     }
     if (brand.radius) v["--border-radius-md"] = brand.radius;
     if (brand.font) v["--font-sans"] = brand.font;
     return { variables: v };
   };
-  return { light: forTheme(brand.color ?? brand.colorDark), dark: forTheme(brand.colorDark ?? brand.color) };
+  return {
+    light: forTheme(brand.color ?? brand.colorDark, brand.palette?.light),
+    dark: forTheme(brand.colorDark ?? brand.color, brand.palette?.dark),
+    ...(brand.scheme ? { scheme: brand.scheme } : {}),
+  };
 }
 
 /** The kit's defaults (base.css, shadcn neutral, as hex), for what a brand leaves unset. */
@@ -82,6 +115,9 @@ const KIT = {
     sidebarPrimary: "#171717",
     sidebarPrimaryForeground: "#fafafa",
     ring: "#a1a1a1",
+    success: "#03813a",
+    warning: "#b55200",
+    danger: "#e30117",
   },
   dark: {
     background: "#0a0a0a",
@@ -98,6 +134,9 @@ const KIT = {
     sidebarPrimary: "#1447e6",
     sidebarPrimaryForeground: "#fafafa",
     ring: "#737373",
+    success: "#05df72",
+    warning: "#f9bc06",
+    danger: "#ff6668",
   },
 } as const;
 
@@ -105,31 +144,45 @@ const KIT = {
 export const KIT_FONT = 'ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"';
 export const KIT_RADIUS = "0.625rem";
 
-/** The kit's tokens for one theme under a brand: `--k-*` custom properties for the preview's wrapper. */
+/**
+ * The kit's tokens for one theme under a brand: `--k-*` custom properties
+ * for the preview's wrapper, each read from strut's variables the way
+ * `kit/src/styles/base.css` reads them.
+ */
 export function kitTokens(brand: StrutBrand, theme: Theme): Record<string, string> {
   const v = brandStyles(brand)?.[theme].variables ?? {};
   const k = KIT[theme];
   const primary = v["--color-background-inverse"];
   const primaryForeground = v["--color-text-inverse"];
+  const background = v["--color-background-primary"];
+  const muted = v["--color-background-secondary"];
+  const tertiary = v["--color-background-tertiary"];
+  const border = v["--color-border-primary"];
   return {
-    "--k-background": k.background,
-    "--k-foreground": k.foreground,
-    "--k-card": k.card,
-    "--k-border": k.border,
-    "--k-input": k.input,
-    "--k-muted": k.muted,
-    "--k-muted-foreground": k.mutedForeground,
-    "--k-sidebar": k.sidebar,
-    "--k-sidebar-accent": k.sidebarAccent,
+    "--k-background": background ?? k.background,
+    "--k-foreground": v["--color-text-primary"] ?? k.foreground,
+    "--k-card": tertiary ?? background ?? k.card,
+    "--k-border": border ?? k.border,
+    "--k-input": border ?? k.input,
+    "--k-muted": muted ?? k.muted,
+    "--k-muted-foreground": v["--color-text-secondary"] ?? k.mutedForeground,
+    "--k-sidebar": muted ?? k.sidebar,
+    "--k-sidebar-accent": tertiary ?? k.sidebarAccent,
     "--k-primary": primary ?? k.primary,
     "--k-primary-foreground": primaryForeground ?? k.primaryForeground,
     "--k-sidebar-primary": primary ?? k.sidebarPrimary,
     "--k-sidebar-primary-foreground": primaryForeground ?? k.sidebarPrimaryForeground,
     "--k-ring": v["--color-ring-primary"] ?? k.ring,
+    "--k-success": v["--color-text-success"] ?? k.success,
+    "--k-warning": v["--color-text-warning"] ?? k.warning,
+    "--k-danger": v["--color-text-danger"] ?? k.danger,
     "--k-radius": v["--border-radius-md"] ?? KIT_RADIUS,
     "--k-font": v["--font-sans"] ?? KIT_FONT,
   };
 }
+
+/** The theme a page is shown in: the brand's scheme when it holds one, else the one asked for. */
+export const shownTheme = (brand: StrutBrand, theme: Theme): Theme => brand.scheme ?? theme;
 
 /** The color each theme shows: each falls back to the other, then to the kit's. */
 export function themeColor(brand: StrutBrand, theme: Theme): string {
@@ -238,6 +291,160 @@ export const FONTS: ReadonlyArray<{ name: string; value: string | undefined }> =
   { name: "Mono", value: 'ui-monospace, "SF Mono", Menlo, monospace' },
 ];
 
+// ── the page's colors ───────────────────────────────────────────────────
+
+type Oklch = [l: number, c: number, h: number];
+
+const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const fromLinear = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+
+/** OKLCH of a hex color: lightness 0 to 1, chroma, hue in degrees. */
+export function toOklch(hex: string): Oklch {
+  const [r, g, b] = rgb(hex).map((x) => toLinear(x / 255)) as [number, number, number];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const C = Math.hypot(A, B);
+  return [L, C, C < 1e-4 ? 0 : ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360];
+}
+
+function oklchToLinear([L, C, h]: Oklch): [number, number, number] {
+  const a = C * Math.cos((h * Math.PI) / 180);
+  const b = C * Math.sin((h * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+
+/** A hex color for an OKLCH one, its chroma lowered until it fits sRGB. */
+export function fromOklch(l: number, c: number, h: number): string {
+  const L = Math.min(1, Math.max(0, l));
+  let C = Math.max(0, c);
+  let lin = oklchToLinear([L, C, h]);
+  while (C > 0 && lin.some((x) => x < -1e-4 || x > 1 + 1e-4)) {
+    C = Math.max(0, C - 0.002);
+    lin = oklchToLinear([L, C, h]);
+  }
+  return `#${lin
+    .map((x) => Math.round(fromLinear(Math.min(1, Math.max(0, x))) * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/**
+ * A page's colors from its background alone, in OKLCH with the background's
+ * hue: surfaces a step lighter on a dark page and a step either side of a
+ * light one, text near the far end, secondary text between, each moved
+ * further out until it reads at 4.5:1 on the page and on a card. Status
+ * colors stay the kit's.
+ */
+export function derivePalette(background: string): StrutPalette {
+  const bg = parseHex(background) ?? "#ffffff";
+  const [L, C, h] = toOklch(bg);
+  const at = (l: number, c: number) => fromOklch(l, c, h);
+  const dark = contrast(bg, "#ffffff") > contrast(bg, "#000000");
+  /** From `l` toward white on a dark page, black on a light one, until it reads on every surface. */
+  const readable = (l: number, c: number, on: string[]) => {
+    const step = dark ? 0.01 : -0.01;
+    let hex = at(l, c);
+    for (let i = l; i >= 0 && i <= 1 && on.some((s) => contrast(hex, s) < TEXT_CONTRAST); i += step) hex = at(i, c);
+    return hex;
+  };
+  const surfaces = dark
+    ? { card: at(L + 0.055, C * 1.05), muted: at(L + 0.075, C * 1.05), border: at(L + 0.115, C * 1.1) }
+    : { card: at(Math.min(1, L + 0.035), C * 0.3), muted: at(L - 0.04, C * 1.6), border: at(L - 0.065, C * 1.6) };
+  const on = [bg, surfaces.card];
+  return {
+    background: bg,
+    ...surfaces,
+    text: dark ? readable(0.965, Math.min(C * 0.2, 0.012), on) : readable(0.2, Math.min(C * 1.2, 0.02), on),
+    textMuted: dark ? readable(0.79, Math.min(C * 0.65, 0.05), on) : readable(0.47, Math.min(C * 1.5, 0.03), on),
+  };
+}
+
+/** WCAG's line for text under 24px. */
+export const TEXT_CONTRAST = 4.5;
+
+/** Each pair of a theme's page that reads under 4.5:1, with its ratio. */
+export function contrastProblems(brand: StrutBrand, theme: Theme): Array<{ what: string; ratio: number }> {
+  const t = kitTokens(brand, theme);
+  const pairs: Array<[string, string, string]> = [
+    ["Text", t["--k-foreground"]!, t["--k-background"]!],
+    ["Secondary text", t["--k-muted-foreground"]!, t["--k-background"]!],
+    ["Text on a card", t["--k-foreground"]!, t["--k-card"]!],
+    ["Button text", t["--k-primary-foreground"]!, t["--k-primary"]!],
+  ];
+  return pairs
+    .filter(([, a, b]) => a.startsWith("#") && b.startsWith("#"))
+    .map(([what, a, b]) => ({ what, ratio: contrast(a, b) }))
+    .filter((p) => p.ratio < TEXT_CONTRAST);
+}
+
+/** A ready look: the palette, and the color and scheme drawn for it. */
+export interface PalettePreset {
+  name: string;
+  hint: string;
+  brand: Pick<StrutBrand, "color" | "colorDark" | "palette" | "scheme">;
+}
+
+export const PALETTE_PRESETS: ReadonlyArray<PalettePreset> = [
+  {
+    name: "Stadeum paper",
+    hint: "Warm paper and ink, light and dark.",
+    brand: {
+      color: "#23436b",
+      colorDark: "#9db7d9",
+      palette: {
+        light: { background: "#f6f4ee", muted: "#ece8de", card: "#ffffff", text: "#1b1a17", textMuted: "#5f5b52", border: "#e4e0d6" },
+        dark: { background: "#161513", muted: "#2a2824", card: "#1f1e1b", text: "#eeebe4", textMuted: "#a19b8f", border: "#34322d" },
+      },
+    },
+  },
+  {
+    name: "Forest",
+    hint: "Deep green with lime buttons, always dark.",
+    brand: {
+      color: "#d0ff4f",
+      scheme: "dark",
+      palette: {
+        dark: { background: "#0d3b29", muted: "#21503c", card: "#1a4a35", text: "#f2f5ee", textMuted: "#a7c2b1", border: "#2a5c46" },
+      },
+    },
+  },
+];
+
+// ── comparing ───────────────────────────────────────────────────────────
+
+const LOOK_FIELDS = ["name", "color", "colorDark", "radius", "font", "scheme"] as const;
+
+function cleanPalette(p: StrutBrand["palette"]): StrutBrand["palette"] {
+  const out: NonNullable<StrutBrand["palette"]> = {};
+  for (const theme of ["light", "dark"] as const) {
+    const kept: StrutPalette = {};
+    for (const k of PALETTE_FIELDS) if (p?.[theme]?.[k]) kept[k] = p[theme][k];
+    if (Object.keys(kept).length) out[theme] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The brand as strut keeps it: fields set to nothing dropped, keys in one order. */
+export function cleanBrand(b: StrutBrand): StrutBrand {
+  const out: StrutBrand = {};
+  for (const k of LOOK_FIELDS) if (b[k]) (out as Record<string, unknown>)[k] = b[k];
+  const palette = cleanPalette(b.palette);
+  if (palette) out.palette = palette;
+  return out;
+}
+
+/** Whether two palettes set the same colors. */
+export const samePalette = (a: StrutBrand["palette"], b: StrutBrand["palette"]) => JSON.stringify(cleanPalette(a)) === JSON.stringify(cleanPalette(b));
+
 /** Whether two brands set the same name and look. */
-export const sameBrand = (a: StrutBrand, b: StrutBrand) =>
-  (["name", "color", "colorDark", "radius", "font"] as const).every((k) => (a[k] || undefined) === (b[k] || undefined));
+export const sameBrand = (a: StrutBrand, b: StrutBrand) => JSON.stringify(cleanBrand(a)) === JSON.stringify(cleanBrand(b));

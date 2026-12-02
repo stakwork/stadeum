@@ -5,32 +5,36 @@ import { useState, useTransition } from "react";
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import {
+  cleanBrand,
   colorName,
   contrast,
+  contrastProblems,
   darkFor,
   darkOnDark,
   deeperForLight,
+  derivePalette,
   FONTS,
   KIT_FONT,
+  kitTokens,
   lighterForDark,
+  PALETTE_FIELDS,
+  PALETTE_PRESETS,
   paleOnLight,
   parseHex,
   RADII,
   sameBrand,
+  samePalette,
+  shownTheme,
   SWATCHES,
   textOn,
+  TEXT_CONTRAST,
+  themeColor,
+  type PalettePreset,
   type Theme,
 } from "@/lib/brand";
-import type { StrutBrand } from "@/lib/strut/client";
+import type { StrutBrand, StrutPalette } from "@/lib/strut/client";
 import { saveBrand } from "./actions";
 import { Preview } from "./preview";
-
-/** Drops the fields set to nothing, so a brand compares and saves as strut keeps it. */
-function clean(b: StrutBrand): StrutBrand {
-  const out: StrutBrand = {};
-  for (const k of ["name", "color", "colorDark", "radius", "font"] as const) if (b[k]) out[k] = b[k];
-  return out;
-}
 
 const LIGHT = SWATCHES.map((s) => ({ name: s.name, hex: s.light }));
 const DARK = SWATCHES.map((s) => ({ name: s.name, hex: s.dark }));
@@ -40,26 +44,27 @@ const DARK = SWATCHES.map((s) => ({ name: s.name, hex: s.dark }));
  * reaches strut until Save. Starts from what strut holds.
  */
 export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
-  const [saved, setSaved] = useState(() => clean(initial));
-  const [brand, setBrand] = useState(() => clean(initial));
+  const [saved, setSaved] = useState(() => cleanBrand(initial));
+  const [brand, setBrand] = useState(() => cleanBrand(initial));
   const [theme, setTheme] = useState<Theme>("light");
   const [note, setNote] = useState<{ ok?: string; error?: string }>({});
   const [confirmReset, setConfirmReset] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
   const [pending, start] = useTransition();
 
   const dirty = !sameBrand(brand, saved);
   const set = (patch: StrutBrand, show?: Theme) => {
-    setBrand((b) => clean({ ...b, ...patch }));
+    setBrand((b) => cleanBrand({ ...b, ...patch }));
     setNote({});
     if (show) setTheme(show);
   };
   const save = (next: StrutBrand) =>
     start(async () => {
-      const r = await saveBrand(clean({ ...next, name: next.name?.trim() }));
+      const r = await saveBrand(cleanBrand({ ...next, name: next.name?.trim() }));
       setConfirmReset(false);
       if (r.error !== undefined) return setNote({ error: r.error });
-      setSaved(clean(r.brand));
-      setBrand(clean(r.brand));
+      setSaved(cleanBrand(r.brand));
+      setBrand(cleanBrand(r.brand));
       setNote({ ok: Object.keys(r.brand).length ? "Saved." : "Reset to the default look." });
     });
 
@@ -69,6 +74,19 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
       ? [...RADII, { name: saved.radius, value: saved.radius, px: parseFloat(saved.radius) * (/em$/.test(saved.radius) ? 16 : 1) }]
       : RADII;
   const fonts = saved.font && !FONTS.some((f) => f.value === saved.font) ? [...FONTS, { name: "Current", value: saved.font }] : FONTS;
+
+  // The theme whose page colors are edited: the one every page is held to, else the one previewed.
+  const shown = shownTheme(brand, theme);
+  const preset = PALETTE_PRESETS.find((p) => samePalette(brand.palette, p.brand.palette));
+  const look = !brand.palette && !customOpen ? "default" : preset && !customOpen ? preset.name : "custom";
+  const pickPreset = (p: PalettePreset) => {
+    setCustomOpen(false);
+    set({ palette: p.brand.palette, scheme: p.brand.scheme, color: p.brand.color, colorDark: p.brand.colorDark }, p.brand.scheme ?? shown);
+  };
+  const pickCustom = () => {
+    setCustomOpen(true);
+    if (!brand.palette?.[shown]) set({ palette: { ...brand.palette, [shown]: derivePalette(kitTokens(brand, shown)["--k-background"]!) } });
+  };
 
   const ownDark = !!brand.colorDark;
   const darkShown = brand.colorDark ?? brand.color;
@@ -92,6 +110,77 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
               onChange={(e) => set({ name: e.target.value })}
               className={fieldClass}
             />
+          </Group>
+
+          <Group id="brand-look" title="Page colors" hint="The page, cards, choices, text and lines behind every app.">
+            <div role="radiogroup" aria-labelledby="brand-look" className="grid gap-2 @md:grid-cols-2">
+              <LookTile
+                name="Default"
+                hint="The kit’s own neutral page."
+                on={look === "default"}
+                tokens={kitTokens({ color: brand.color, colorDark: brand.colorDark }, shown)}
+                onClick={() => {
+                  setCustomOpen(false);
+                  set({ palette: undefined, scheme: undefined });
+                }}
+              />
+              {PALETTE_PRESETS.map((p) => (
+                <LookTile
+                  key={p.name}
+                  name={p.name}
+                  hint={p.hint}
+                  on={look === p.name}
+                  tokens={kitTokens(p.brand, p.brand.scheme ?? shown)}
+                  onClick={() => pickPreset(p)}
+                />
+              ))}
+              <LookTile
+                name="Custom"
+                hint="Pick a background and a color; the rest follows."
+                on={look === "custom"}
+                tokens={look === "custom" ? kitTokens(brand, shown) : undefined}
+                onClick={pickCustom}
+              />
+            </div>
+            {look === "custom" && (
+              <CustomPalette brand={brand} theme={shown} onTheme={brand.scheme ? undefined : setTheme} onChange={(patch) => set(patch)} />
+            )}
+            {brand.palette && <ContrastNote brand={brand} theme={shown} />}
+          </Group>
+
+          <Group id="brand-scheme" title="Theme" hint="Whether apps follow each person’s light or dark setting.">
+            <div role="radiogroup" aria-labelledby="brand-scheme" className="grid grid-cols-1 gap-1 self-start rounded-[12px] bg-raised p-1 @md:inline-flex">
+              {(
+                [
+                  [undefined, "Follow device"],
+                  ["light", "Always light"],
+                  ["dark", "Always dark"],
+                ] as const
+              ).map(([value, label]) => {
+                const on = brand.scheme === value;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => set({ scheme: value }, value)}
+                    className={`h-9 rounded-[9px] px-4 text-[14px] transition-colors duration-150 ${
+                      on ? "bg-surface font-medium text-ink shadow-soft" : "text-ink-3 hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[13px] text-ink-3">
+              {brand.scheme
+                ? `Every app shows its ${brand.scheme} theme, whatever the device asks for.`
+                : brand.palette && (!brand.palette.light || !brand.palette.dark)
+                  ? `The ${brand.palette.light ? "dark" : "light"} theme keeps the default colors: these page colors are drawn for ${brand.palette.light ? "light" : "dark"}.`
+                  : "Each person sees the light or dark theme their device asks for."}
+            </p>
           </Group>
 
           <Group id="brand-color" title="Color" hint="Primary buttons, switches, the selected item and focus rings.">
@@ -247,6 +336,7 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
                   type="button"
                   onClick={() => {
                     setBrand(saved);
+                    setCustomOpen(false);
                     setNote({});
                   }}
                   className={buttonClass.quiet}
@@ -273,6 +363,183 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** A look to pick, drawn as a small page: its background, a card with text, and a button. */
+function LookTile({ name, hint, on, tokens, onClick }: { name: string; hint: string; on: boolean; tokens?: Record<string, string>; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      onClick={onClick}
+      className={`flex min-w-0 items-center gap-3 rounded-[12px] border p-2.5 pr-4 text-left transition-colors duration-150 ${
+        on ? "border-ink bg-surface shadow-[0_0_0_1px_var(--ink)]" : "border-rule bg-surface hover:border-rule-strong"
+      }`}
+    >
+      {tokens ? (
+        <span aria-hidden style={tokens as React.CSSProperties} className="flex h-14 w-20 shrink-0 rounded-[8px] bg-(--k-background) p-1.5 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)]">
+          <span className="flex flex-1 flex-col gap-1 rounded-[4px] border border-(--k-border) bg-(--k-card) p-1.5">
+            <span className="h-1.5 w-8 rounded-full bg-(--k-foreground)" />
+            <span className="h-1 w-10 rounded-full bg-(--k-muted-foreground)" />
+            <span className="mt-auto h-2.5 rounded-[3px] bg-(--k-primary)" />
+          </span>
+        </span>
+      ) : (
+        <span aria-hidden className="grid h-14 w-20 shrink-0 place-items-center rounded-[8px] border border-dashed border-dash text-[18px] text-ink-3">
+          +
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex items-center justify-between gap-2 text-[14px] font-medium text-ink">
+          {name}
+          {on && <Check className="text-ink" />}
+        </span>
+        <span className="text-[13px] text-ink-3">{hint}</span>
+      </span>
+    </button>
+  );
+}
+
+const PALETTE_LABELS: Record<keyof StrutPalette, string> = {
+  background: "Background",
+  muted: "Choices and fills",
+  card: "Cards",
+  text: "Text",
+  textMuted: "Secondary text",
+  border: "Lines",
+  success: "Success",
+  warning: "Warning",
+  danger: "Danger",
+};
+
+/** The kit token each palette color takes the place of, for what a color left unset shows. */
+const PALETTE_TOKENS: Record<keyof StrutPalette, string> = {
+  background: "--k-background",
+  muted: "--k-muted",
+  card: "--k-card",
+  text: "--k-foreground",
+  textMuted: "--k-muted-foreground",
+  border: "--k-border",
+  success: "--k-success",
+  warning: "--k-warning",
+  danger: "--k-danger",
+};
+
+/**
+ * One theme's page colors, picked from a background and the color: the
+ * background derives cards, fills, text and lines in its own hue, and
+ * Advanced sets any of them, or the status colors, by hand.
+ */
+function CustomPalette({
+  brand,
+  theme,
+  onTheme,
+  onChange,
+}: {
+  brand: StrutBrand;
+  theme: Theme;
+  /** Absent when the brand holds every page to one theme. */
+  onTheme?: (t: Theme) => void;
+  onChange: (patch: StrutBrand) => void;
+}) {
+  const palette = brand.palette?.[theme] ?? {};
+  const tokens = kitTokens(brand, theme);
+  const setPalette = (next: StrutPalette) => onChange({ palette: { ...brand.palette, [theme]: next } });
+  // The dark theme's own color when it has one; otherwise the one color both themes use.
+  const accentField = theme === "dark" && brand.colorDark ? "colorDark" : "color";
+
+  return (
+    <div className="flex flex-col gap-4 border-t border-rule pt-4">
+      {onTheme && (
+        <div className="flex flex-wrap items-center gap-3">
+          <span id="brand-custom-theme" className="text-[13px] text-ink-3">
+            Colors for
+          </span>
+          <div role="radiogroup" aria-labelledby="brand-custom-theme" className="inline-flex gap-0.5 rounded-lg bg-raised p-0.5">
+            {(["light", "dark"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={theme === t}
+                onClick={() => onTheme(t)}
+                className={`h-7 rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-150 ${
+                  theme === t ? "bg-surface text-ink shadow-soft" : "text-ink-3 hover:text-ink"
+                }`}
+              >
+                {t === "light" ? "Light theme" : "Dark theme"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-x-6 gap-y-4">
+        <ColorField
+          label="Background"
+          value={palette.background ?? tokens["--k-background"]}
+          onChange={(background) => setPalette({ success: palette.success, warning: palette.warning, danger: palette.danger, ...derivePalette(background) })}
+        />
+        <ColorField label="Button color" value={themeColor(brand, theme)} onChange={(color) => onChange({ [accentField]: color })} />
+      </div>
+      <p className="text-[13px] text-ink-3">Cards, choices, text and lines follow the background in its own hue. A new background redraws them.</p>
+
+      <details className="group">
+        <summary className="inline-flex cursor-pointer items-center gap-1.5 text-[13.5px] font-medium text-ink-2 select-none hover:text-ink">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className="transition-transform duration-150 group-open:rotate-90">
+            <path d="M4.5 2.5l3.5 3.5-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          Advanced
+        </summary>
+        <div className="mt-4 grid gap-x-6 gap-y-4 @md:grid-cols-2">
+          {PALETTE_FIELDS.filter((k) => k !== "background").map((k) => (
+            <ColorField key={k} label={PALETTE_LABELS[k]} value={palette[k]} fallback={tokens[PALETTE_TOKENS[k]]} onChange={(hex) => setPalette({ ...palette, [k]: hex })} />
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** A labelled color: the platform's picker on a swatch, and a hex field. Unset shows what the kit draws instead. */
+function ColorField({ label, value, fallback, onChange }: { label: string; value: string | undefined; fallback?: string; onChange: (hex: string) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[13px] font-medium text-ink-2">{label}</span>
+      <span className="flex items-center gap-2">
+        <span className="relative size-10 shrink-0 rounded-[10px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: value ?? fallback }}>
+          <input
+            type="color"
+            aria-label={`${label}: any color`}
+            value={value ?? (fallback && parseHex(fallback)) ?? "#000000"}
+            onChange={(e) => {
+              const hex = parseHex(e.target.value);
+              if (hex) onChange(hex);
+            }}
+            className="absolute inset-0 size-full cursor-pointer rounded-[10px] opacity-0"
+          />
+        </span>
+        <HexField label={label} value={value} onChange={(hex) => hex && onChange(hex)} />
+      </span>
+    </div>
+  );
+}
+
+/** Each pair on the theme's page that reads under 4.5:1, measured, rounded down so 4.44 never shows as 4.5. */
+function ContrastNote({ brand, theme }: { brand: StrutBrand; theme: Theme }) {
+  const problems = contrastProblems(brand, theme);
+  if (!problems.length) return null;
+  return (
+    <div role="status" className="flex flex-col gap-1 rounded-[12px] bg-warn-soft px-4 py-3 text-[13.5px] text-ink-2">
+      {problems.map((p) => (
+        <span key={p.what}>
+          {p.what} reads at <span className="font-medium text-ink tabular-nums">{(Math.floor(p.ratio * 10) / 10).toFixed(1)}:1</span> in the {theme} theme.
+        </span>
+      ))}
+      <span className="text-ink-3">Text needs {TEXT_CONTRAST}:1 to read easily. Pick a lighter or darker color.</span>
+    </div>
   );
 }
 
