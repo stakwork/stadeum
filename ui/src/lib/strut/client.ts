@@ -1563,16 +1563,8 @@ export async function embedArtifactUrl(person: FramedPerson, path: string): Prom
   return framed(person, { artifact: path });
 }
 
-async function framed({ actor, role, name }: FramedPerson, open: Record<string, string>): Promise<string> {
-  const res = await strutFetch("POST", "/auth/ticket", {
-    actor,
-    role: isAdmin(role) ? "admin" : "member",
-    ...(name?.trim() ? { name } : {}),
-  });
-  if (!res.ok) await fail("POST", "/auth/ticket", res);
-  const { ticket } = (await res.json()) as { ticket?: unknown };
-  if (typeof ticket !== "string" || !ticket) throw new Error("POST /auth/ticket returned no ticket");
-
+async function framed(person: FramedPerson, open: Record<string, string>): Promise<string> {
+  const ticket = await signInTicket(person);
   const url = new URL(`${env.strutPublicUrl()}/`);
   url.searchParams.set("ticket", ticket);
   for (const k of ["app", "artifact"]) if (open[k]) url.searchParams.set(k, open[k]);
@@ -1582,4 +1574,21 @@ async function framed({ actor, role, name }: FramedPerson, open: Record<string, 
   if (open.page) url.searchParams.set("embed_page", new URL(open.page, origin).href);
   if (open.input) url.searchParams.set("input", open.input);
   return url.toString();
+}
+
+/**
+ * A one-use sign-in ticket for one person (`POST /auth/ticket`): what a
+ * frame loads with, and what a frame whose session ran out asks for to sign
+ * in again in place (`strut:need-ticket`, ../../app/(app)/apps/strut-frame).
+ */
+export async function signInTicket({ actor, role, name }: FramedPerson): Promise<string> {
+  const res = await strutFetch("POST", "/auth/ticket", {
+    actor,
+    role: isAdmin(role) ? "admin" : "member",
+    ...(name?.trim() ? { name } : {}),
+  });
+  if (!res.ok) await fail("POST", "/auth/ticket", res);
+  const { ticket } = (await res.json()) as { ticket?: unknown };
+  if (typeof ticket !== "string" || !ticket) throw new Error("POST /auth/ticket returned no ticket");
+  return ticket;
 }

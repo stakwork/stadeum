@@ -5,7 +5,7 @@ import { isAppKey } from "@/lib/call-transcript";
 import { ensureDelegation } from "@/lib/mothership/delegation";
 import { isAdmin } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
-import { embedUrl } from "@/lib/strut/client";
+import { embedUrl, signInTicket } from "@/lib/strut/client";
 
 /**
  * Where a framed app loads, for this person, now: strut's page with a
@@ -31,6 +31,16 @@ export async function openApp(app: string, input?: string): Promise<{ src: strin
     console.warn(`[apps] no frame for ${app}: ${err instanceof Error ? err.message : String(err)}`);
     return { error: true };
   }
+}
+
+/**
+ * A fresh one-use ticket for this person, for a frame whose strut session
+ * ran out (`strut:need-ticket`): it signs in again in place, nothing
+ * reloaded. `null` when strut will not mint one.
+ */
+export async function freshTicket(): Promise<string | null> {
+  const user = await requireUser();
+  return signInTicket(user).catch(() => null);
 }
 
 /**
