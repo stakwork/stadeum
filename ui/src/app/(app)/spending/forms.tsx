@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 
 import { buttonClass } from "@/components/button";
-import { fieldClass, FormNote, Submit } from "@/components/form";
+import { fieldClass, FormNote, Select, Submit } from "@/components/form";
 import { RESETS, resetLabel, type Reset } from "@/lib/spend/rules";
 import { saveDefaults, setPersonLimit, type Result } from "./actions";
 
@@ -40,13 +40,13 @@ export function DefaultsForm({ limit, reset }: { limit: number; reset: Reset }) 
           <label htmlFor="reset" className="text-[13px] font-medium text-ink">
             Resets
           </label>
-          <select id="reset" name="reset" defaultValue={reset} className={fieldClass}>
+          <Select id="reset" name="reset" defaultValue={reset}>
             {RESETS.map((r) => (
               <option key={r} value={r}>
                 {resetLabel[r]}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <Submit className={buttonClass.primary} pendingLabel="Saving…">
           Save

@@ -1,24 +1,11 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
-import { useFormStatus } from "react-dom";
-
 import { buttonClass } from "@/components/button";
+import { fieldClass, Select, Submit } from "@/components/form";
 import { Modal } from "@/components/modal";
 import type { Role } from "@/lib/roles";
 import { changeRole, invite, passwordLink, removeMember, revokeInvite, type FormState } from "./actions";
-
-const field =
-  "h-11 w-full rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none";
-
-function Submit({ children, className }: { children: React.ReactNode; className: string }) {
-  const { pending } = useFormStatus();
-  return (
-    <button type="submit" disabled={pending} className={className}>
-      {children}
-    </button>
-  );
-}
 
 export function InviteForm({ domainNote, placeholderDomain }: { domainNote?: React.ReactNode; placeholderDomain: string }) {
   const [state, action] = useActionState<FormState, FormData>(invite, {});
@@ -28,16 +15,16 @@ export function InviteForm({ domainNote, placeholderDomain }: { domainNote?: Rea
         <label htmlFor="invite-email" className="text-[13px] font-medium text-ink">
           Invite by email
         </label>
-        <input id="invite-email" name="email" type="email" required placeholder={`name@${placeholderDomain}`} className={field} />
+        <input id="invite-email" name="email" type="email" required placeholder={`name@${placeholderDomain}`} className={fieldClass} />
       </div>
       <div className="flex flex-[0_1_160px] flex-col gap-1.5">
         <label htmlFor="invite-role" className="text-[13px] font-medium text-ink">
           Role
         </label>
-        <select id="invite-role" name="role" defaultValue="member" className={`${field} px-3`}>
+        <Select id="invite-role" name="role" defaultValue="member">
           <option value="member">Member</option>
           <option value="admin">Admin</option>
-        </select>
+        </Select>
       </div>
       <Submit className={buttonClass.primary}>Send invite</Submit>
       <p aria-live="polite" className="mt-1 basis-full text-[13px] text-ink-3">
@@ -78,7 +65,7 @@ function PasswordLinkModal({ email, url, days, onClose }: { email: string; url: 
         value={url}
         aria-label="Password link"
         onFocus={(e) => e.currentTarget.select()}
-        className={`${field} font-mono text-[13px]`}
+        className={`${fieldClass} font-mono text-[13px]`}
       />
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onClose} className={buttonClass.quiet}>

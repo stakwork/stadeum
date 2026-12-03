@@ -7,6 +7,35 @@ import { useFormStatus } from "react-dom";
 export const fieldClass =
   "h-11 w-full rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none";
 
+/**
+ * A select in the field style: the native arrow hidden, a chevron of our own
+ * in the ink colour, with room for it on the right. `className` sizes the
+ * wrapper (max-w-md); everything else goes to the <select>.
+ */
+export function Select({ className = "", children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <div className={`relative w-full ${className}`}>
+      <select {...props} className={`${fieldClass} appearance-none truncate pr-10`}>
+        {children}
+      </select>
+      <svg
+        aria-hidden
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-3"
+      >
+        <path d="M4 6l4 4 4-4" />
+      </svg>
+    </div>
+  );
+}
+
 export function Submit({ children, className, pendingLabel }: { children: React.ReactNode; className: string; pendingLabel?: string }) {
   const { pending } = useFormStatus();
   return (
