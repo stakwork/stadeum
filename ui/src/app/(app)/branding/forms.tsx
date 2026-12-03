@@ -25,6 +25,7 @@ import {
   sameBrand,
   samePalette,
   shownTheme,
+  STATUS_FIELDS,
   SWATCHES,
   textOn,
   textOnColor,
@@ -163,6 +164,7 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
             {look === "custom" && (
               <CustomPalette brand={brand} theme={shown} onTheme={brand.scheme ? undefined : setTheme} onChange={(patch) => set(patch)} />
             )}
+            <StatusColors brand={brand} theme={shown} onTheme={!brand.scheme && look !== "custom" ? setTheme : undefined} onChange={(patch) => set(patch)} />
             {brand.palette && <ContrastNote brand={brand} theme={shown} />}
           </Group>
 
@@ -494,10 +496,40 @@ const PALETTE_TOKENS: Record<keyof StrutPalette, string> = {
   danger: "--k-danger",
 };
 
+const SURFACE_FIELDS = PALETTE_FIELDS.filter(
+  (k) => k !== "background" && !(STATUS_FIELDS as readonly string[]).includes(k),
+);
+
+function ThemeSwitch({ id, theme, onTheme }: { id: string; theme: Theme; onTheme: (t: Theme) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span id={id} className="text-[13px] text-ink-3">
+        Colors for
+      </span>
+      <div role="radiogroup" aria-labelledby={id} className="inline-flex gap-0.5 rounded-lg bg-raised p-0.5">
+        {(["light", "dark"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="radio"
+            aria-checked={theme === t}
+            onClick={() => onTheme(t)}
+            className={`h-7 rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-150 ${
+              theme === t ? "bg-surface text-ink shadow-soft" : "text-ink-3 hover:text-ink"
+            }`}
+          >
+            {t === "light" ? "Light theme" : "Dark theme"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * One theme's page colors, picked from a background and the color: the
  * background derives cards, fills, text and lines in its own hue, and
- * Advanced sets any of them, or the status colors, by hand.
+ * Advanced sets any of those surfaces by hand.
  */
 function CustomPalette({
   brand,
@@ -519,29 +551,7 @@ function CustomPalette({
 
   return (
     <div className="flex flex-col gap-4 border-t border-rule pt-4">
-      {onTheme && (
-        <div className="flex flex-wrap items-center gap-3">
-          <span id="brand-custom-theme" className="text-[13px] text-ink-3">
-            Colors for
-          </span>
-          <div role="radiogroup" aria-labelledby="brand-custom-theme" className="inline-flex gap-0.5 rounded-lg bg-raised p-0.5">
-            {(["light", "dark"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={theme === t}
-                onClick={() => onTheme(t)}
-                className={`h-7 rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-150 ${
-                  theme === t ? "bg-surface text-ink shadow-soft" : "text-ink-3 hover:text-ink"
-                }`}
-              >
-                {t === "light" ? "Light theme" : "Dark theme"}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {onTheme && <ThemeSwitch id="brand-custom-theme" theme={theme} onTheme={onTheme} />}
 
       <div className="flex flex-wrap gap-x-6 gap-y-4">
         <ColorField
@@ -561,7 +571,7 @@ function CustomPalette({
           Advanced
         </summary>
         <div className="mt-4 grid gap-x-6 gap-y-4 @md:grid-cols-2">
-          {PALETTE_FIELDS.filter((k) => k !== "background").map((k) => (
+          {SURFACE_FIELDS.map((k) => (
             <ColorField
               key={k}
               label={PALETTE_LABELS[k]}
@@ -573,6 +583,45 @@ function CustomPalette({
           ))}
         </div>
       </details>
+    </div>
+  );
+}
+
+/** Semantic status colors (`success`, `warning`, `danger`) for the shown theme, editable on any preset or custom palette. */
+function StatusColors({
+  brand,
+  theme,
+  onTheme,
+  onChange,
+}: {
+  brand: StrutBrand;
+  theme: Theme;
+  /** Absent when the brand holds every page to one theme or CustomPalette already shows the switcher. */
+  onTheme?: (t: Theme) => void;
+  onChange: (patch: StrutBrand) => void;
+}) {
+  const palette = brand.palette?.[theme] ?? {};
+  const tokens = kitTokens(brand, theme);
+  const setPalette = (next: StrutPalette) => onChange({ palette: { ...brand.palette, [theme]: next } });
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-rule pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[13.5px] font-medium text-ink-2">Status colors</span>
+        {onTheme && <ThemeSwitch id="brand-status-theme" theme={theme} onTheme={onTheme} />}
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-4">
+        {STATUS_FIELDS.map((k) => (
+          <ColorField
+            key={k}
+            label={PALETTE_LABELS[k]}
+            value={palette[k]}
+            fallback={tokens[PALETTE_TOKENS[k]]}
+            clearable
+            onChange={(hex) => setPalette({ ...palette, [k]: hex })}
+          />
+        ))}
+      </div>
     </div>
   );
 }

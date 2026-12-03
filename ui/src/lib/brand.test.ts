@@ -202,6 +202,9 @@ describe("the palette and scheme (strut#988)", () => {
       "--color-text-primary": "#f2f5ee",
       "--color-text-secondary": "#a7c2b1",
       "--color-border-primary": "#2a5c46",
+      "--color-text-success": "#6ee7b7",
+      "--color-text-warning": "#f5d87a",
+      "--color-text-danger": "#fca5a5",
       "--color-background-inverse": "#d0ff4f",
       // Dark green on lime: the page's color carried into its buttons.
       "--color-text-inverse": "#0d3b29",
@@ -232,6 +235,9 @@ describe("the palette and scheme (strut#988)", () => {
       "--k-muted-foreground": "#a7c2b1",
       "--k-border": "#2a5c46",
       "--k-input": "#2a5c46",
+      "--k-success": "#6ee7b7",
+      "--k-warning": "#f5d87a",
+      "--k-danger": "#fca5a5",
       "--k-primary": "#d0ff4f",
       "--k-primary-foreground": "#0d3b29",
     });
@@ -285,10 +291,22 @@ describe("deriving page colors from a background", () => {
     expect(derivePalette("#7c7c7c").text).toBe("#000000");
   });
 
-  it("flags text under 4.5:1, and every preset reads", () => {
+  it("flags text and status colors under 4.5:1, and every preset reads", () => {
     expect(contrastProblems({ palette: { dark: { background: "#444444", text: "#666666" } } }, "dark").map((p) => p.what)).toContain("Text");
-    expect(contrastProblems({ palette: { dark: { background: "#0d3b29", card: "#1a4a35", muted: "#dddddd", text: "#f2f5ee", textMuted: "#a7c2b1" } } }, "dark").map((p) => p.what)).toEqual(["Text on choices"]);
+    expect(contrastProblems({ palette: { dark: { ...FOREST.palette!.dark, muted: "#dddddd" } } }, "dark").map((p) => p.what)).toEqual(["Text on choices"]);
     expect(contrastProblems({ color: "#777777", palette: { light: { background: "#ffffff" } } }, "light").map((p) => p.what)).toEqual(["Button text"]);
+    // Status colors are validated against both background and card (reporting the tighter surface).
+    expect(contrastProblems({ palette: { dark: { ...FOREST.palette!.dark, warning: "#6b4f00" } } }, "dark").map((p) => p.what)).toEqual(["Warning on a card"]);
+    expect(contrastProblems({ palette: { light: { ...PALETTE_PRESETS[0]!.brand.palette!.light, danger: "#e30117" } } }, "light").map((p) => p.what)).toEqual(["Danger"]);
+    // Without tuned status colors on Forest, the kit's default dark danger (#ff6668) falls short on the card.
+    const { danger: _ignored, ...forestNoDanger } = FOREST.palette!.dark!;
+    expect(contrastProblems({ palette: { dark: forestNoDanger } }, "dark").map((p) => p.what)).toEqual(["Danger on a card"]);
     for (const p of PALETTE_PRESETS) for (const t of ["light", "dark"] as const) if (p.brand.palette?.[t]) expect(contrastProblems(p.brand, t), `${p.name} ${t}`).toEqual([]);
+    // Forest's status colors read at >= 4.5:1 on both background and card.
+    const forestDark = FOREST.palette!.dark!;
+    for (const k of ["success", "warning", "danger"] as const) {
+      expect(contrast(forestDark[k]!, forestDark.background!), `Forest ${k} on background`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(forestDark[k]!, forestDark.card!), `Forest ${k} on card`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
