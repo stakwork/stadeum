@@ -1,4 +1,5 @@
-# stadeum's router: TLS and the three sites, the only published ports.
+# stadeum's router: TLS and the three sites, the only published ports, and
+# last, over https, an app's own domain.
 # SCHEME, HOST and ACME_EMAIL come from stack/stadeum.yml (stack/dev.yml:
 # plain http on *.localhost). With https, Caddy fetches and renews the
 # certificates itself.
@@ -19,6 +20,12 @@
 	# never did this (2026-11-26).
 	servers {
 		protocols h1 h2
+	}
+	# An app's own domain (the last site below): its certificate is fetched
+	# at the first request for the name, and only when strut says a public
+	# app lists it. Anyone can point a name at a box.
+	on_demand_tls {
+		ask http://strut:3000/public/domain
 	}
 }
 
@@ -117,3 +124,24 @@
 	}
 	respond 404
 }
+
+# An app's own domain (strut's public view: an app's `domains`). Any other
+# name that points here is strut's, which answers a listed host with that
+# app alone. Its certificate is fetched on demand, after strut's yes
+# (`on_demand_tls` above): a name no app lists gets none. Over plain http
+# (stack/dev.yml) there is no certificate to fetch, and no such site.
+# docs/stack-spec.md, "An app's own domain".
+(app_domains_https) {
+	https:// {
+		import access_log
+		tls {
+			on_demand
+		}
+		reverse_proxy strut:3000 {
+			flush_interval -1
+		}
+	}
+}
+(app_domains_http) {
+}
+import app_domains_{$SCHEME}

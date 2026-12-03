@@ -241,7 +241,7 @@ order of the work, each step its own PR:
 | Path | What |
 | --- | --- |
 | `stack/stadeum.yml` | The deployment (docker compose), on published images (the voice service's on Docker Hub): a release's, which ops writes onto a box. `stack/local.yml` is a box's own override, never in a release. `stack/dev.yml` overlays local mode: plain http on `*.localhost`, stadeum-ui and ops built here |
-| `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints and its issuer documents alone; after a move, `$OLD_HOST`'s three too |
+| `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints and its issuer documents alone; after a move, `$OLD_HOST`'s three too; over https, any other name → strut, its certificate fetched on demand once strut says a public app lists it (an app's own domain) |
 | `stack/bootstrap/` | First boot: the org signing key and its registration with the gateway |
 | `ui/` | stadeum-ui: Next.js 15, Auth.js v5, Prisma on SQLite (`/data/stadeum.db`) |
 | `ui/src/lib/password.ts`, `ui/src/app/password/` | Sign-in with an email and a password, for a person with neither provider: the link an admin makes on the Members page (for an invited email, or a member who already has a password), the page it opens, where the person chooses the password, its hash, and the limit on wrong tries |
