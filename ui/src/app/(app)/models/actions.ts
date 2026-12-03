@@ -11,6 +11,7 @@ import {
   hasKey,
   providerStates,
   removeProviderKey,
+  restoreGivenKey,
   setProviderFederation,
   setProviderKey,
   type ProviderState,
@@ -136,6 +137,20 @@ export async function removeKey(provider: string): Promise<Result> {
   }
   await carryOut();
   return { ok: "Removed." };
+}
+
+/** Take the host's key back for a provider the host gives, in place of the admin's own. */
+export async function backToHost(provider: string): Promise<Result> {
+  await requireAdmin();
+  let state: ProviderState;
+  try {
+    state = await restoreGivenKey(provider);
+  } catch (err) {
+    return { error: gatewaySays(err) };
+  }
+  await carryOut();
+  if (state.check?.ok === false) return { error: `Back to your host’s key, but ${refused(state)}` };
+  return { ok: "Back to your host’s key." };
 }
 
 const applyNotes = (r: ApplyResult, priced: boolean) =>

@@ -4,7 +4,7 @@ import { KNOWN_CUSTOM, PROVIDERS, RESERVED_PROVIDER_NAMES } from "@/lib/mothersh
 import { BifrostHttpError } from "@/lib/mothership/http";
 import type { BifrostKey, BifrostProviderEntry } from "@/lib/mothership/types";
 import { federationInput, federationOfKey, federationProblem, type Federation } from "./federation";
-import { GIVEN_REFUSAL, givenProviders, type GivenProvider } from "./given";
+import { GIVEN_REFUSAL, givenProviders, ownKeys, setOwnKey, type GivenProvider } from "./given";
 
 /**
  * Each provider's key, in the gateway and nowhere else (docs/models.md).
@@ -24,8 +24,9 @@ import { GIVEN_REFUSAL, givenProviders, type GivenProvider } from "./given";
  *   bifrost routes `<name>/<id>` on its OpenAI route to it.
  *
  * A built-in the box's host gives (models/given.ts) is written by upkeep,
- * with its address when it has one, and an admin can test it but not change
- * or remove it.
+ * with its address when it has one. An admin can test it, and can set their
+ * own key in its place (asOwn), which upkeep then leaves alone until they
+ * take the host's back (restoreGivenKey). They can't remove it.
  *
  * Anthropic's key may instead be federated (models/federation.ts): no
  * value, and the IDs of the rule in Anthropic's console that trusts the
@@ -43,8 +44,10 @@ export interface ProviderState {
   kind: ProviderKind;
   /** A custom provider's address (what bifrost appends `/v1/chat/completions` to), or a given one's. */
   baseUrl?: string;
-  /** The box's host gives this provider's key: the page shows it, and does not change it. */
+  /** The box's host gives this provider's key. */
   given?: boolean;
+  /** A given provider whose key an admin set in place of the host's. */
+  own?: boolean;
   /** One line about a known provider. */
   note?: string;
   /** bifrost's masked preview of the key; "" when none is set, or the key is federated. */
@@ -129,11 +132,14 @@ export async function providerStates(client?: BifrostClient): Promise<ProviderSt
     .sort((a, b) => a.name.localeCompare(b.name));
   const shapes: Shape[] = [...PROVIDERS.map((p) => builtinShape(p.id)!), ...KNOWN_CUSTOM.map((p) => knownShape(p.id)!), ...others.map(otherShape)];
   const given = new Map(givenProviders().map((g) => [g.id, g]));
+  const own = given.size ? await ownKeys() : new Set<string>();
   return Promise.all(
     shapes.map(async (s) => {
       const state = stateOf(s, s.kind === "known" && !has.has(s.id) ? [] : await keysOf(c, s.id));
       const g = given.get(s.id);
-      return g ? { ...state, given: true, ...(g.url ? { baseUrl: g.url } : {}) } : state;
+      if (!g) return state;
+      if (own.has(s.id)) return { ...state, given: true, own: true };
+      return { ...state, given: true, ...(g.url ? { baseUrl: g.url } : {}) };
     }),
   );
 }
@@ -206,31 +212,31 @@ async function shapeOf(c: BifrostClient, id: string): Promise<Shape | undefined>
 
 /**
  * Set a provider's key. A known provider (Maple, Numes) is added to the
- * gateway first when it is not there. Throws when the gateway refuses, or
- * for a provider stadeum does not offer.
+ * gateway first when it is not there; a given one takes the admin's key in
+ * place of the host's (asOwn). Throws when the gateway refuses, or for a
+ * provider stadeum does not offer.
  */
 export async function setProviderKey(id: string, value: string, client?: BifrostClient): Promise<ProviderState> {
-  if (isGiven(id)) throw new Error(GIVEN_REFUSAL);
   const c = client ?? (await governanceClient());
   const shape = await shapeOf(c, id);
   if (!shape) throw new Error("Unknown provider.");
   if (shape.kind === "known") await ensureCustomProvider(c, shape.id, shape.baseUrl!);
-  return writeKey(c, shape, { value });
+  return asOwn(c, id, () => writeKey(c, shape, { value }));
 }
 
 /**
  * Connect Anthropic without a key: its key becomes a federated one, with
- * the IDs of the rule in Anthropic's console that trusts the gateway.
- * Throws when the IDs are malformed, when the gateway refuses (one too old
- * to federate), or for any other provider.
+ * the IDs of the rule in Anthropic's console that trusts the gateway. When
+ * the host gives Anthropic, this takes the host's place (asOwn). Throws
+ * when the IDs are malformed, when the gateway refuses (one too old to
+ * federate), or for any other provider.
  */
 export async function setProviderFederation(id: string, federation: Federation, client?: BifrostClient): Promise<ProviderState> {
   if (id !== "anthropic") throw new Error("Only Anthropic can be connected without a key.");
-  if (isGiven(id)) throw new Error(GIVEN_REFUSAL);
   const problem = federationProblem(federation);
   if (problem) throw new Error(problem);
   const c = client ?? (await governanceClient());
-  return writeKey(c, builtinShape(id)!, { federation });
+  return asOwn(c, id, () => writeKey(c, builtinShape(id)!, { federation }));
 }
 
 /** A name an Other provider may take: aieo's rule for a gateway provider (strut src/aieo/resolve.ts), not one taken. */
@@ -284,14 +290,17 @@ export async function checkProviderKey(id: string, client?: BifrostClient): Prom
  * does within a minute or so of the box first answering, and until then
  * Anthropic refuses the gateway's token (`jwks_unavailable`). Upkeep's
  * next check is six hours on, so the Models page would say Refused all
- * that time, of a key that works. True once none is refused.
+ * that time, of a key that works. One an admin set their own key for is
+ * theirs to test. True once none is refused.
  */
 export async function recheckGivenFederation(client?: BifrostClient): Promise<boolean> {
   const federated = givenProviders().filter((g) => g.federation);
   if (!federated.length) return true;
+  const own = await ownKeys();
   const c = client ?? (await governanceClient());
   let settled = true;
   for (const g of federated) {
+    if (own.has(g.id)) continue;
     if (stateOf(builtinShape(g.id)!, await keysOf(c, g.id)).check?.ok) continue;
     const again = await checkProviderKey(g.id, c).catch(() => undefined);
     if (!again?.check?.ok) settled = false;
@@ -304,7 +313,7 @@ export async function recheckGivenFederation(client?: BifrostClient): Promise<bo
  * comes back at the gateway's next start); a custom provider goes whole.
  */
 export async function removeProviderKey(id: string, client?: BifrostClient): Promise<void> {
-  if (isGiven(id)) throw new Error(GIVEN_REFUSAL);
+  if (givenProviders().some((g) => g.id === id)) throw new Error(GIVEN_REFUSAL);
   const c = client ?? (await governanceClient());
   const shape = await shapeOf(c, id);
   if (!shape) throw new Error("Unknown provider.");
@@ -319,39 +328,86 @@ export async function removeProviderKey(id: string, client?: BifrostClient): Pro
 
 // ── given providers ─────────────────────────────────────────────────────
 
-const isGiven = (id: string) => givenProviders().some((g) => g.id === id);
-
 /**
- * The provider's address: the given url, or the provider's own (no
- * `base_url`). Untouched when it already is; the rest of its network
- * settings, and its concurrency, are sent back as read.
+ * The provider's address: `url`, or the provider's own (no `base_url`).
+ * Untouched when it already is; the rest of its network settings, and its
+ * concurrency, are sent back as read.
  */
-async function setAddress(c: BifrostClient, g: GivenProvider): Promise<void> {
-  const current = await c.getProvider(g.id);
+async function setAddress(c: BifrostClient, id: string, url?: string): Promise<void> {
+  const current = await c.getProvider(id);
   const net = { ...(current.network_config ?? {}) };
-  const want = g.url ? rootOf(g.url) : undefined;
+  const want = url ? rootOf(url) : undefined;
   if ((net.base_url || undefined) === want) return;
   delete net.base_url;
   delete net.allow_private_network;
   if (want) Object.assign(net, { base_url: want }, isPrivateHost(want) ? { allow_private_network: true } : {});
-  await c.updateProvider(g.id, { network_config: net, concurrency_and_buffer_size: current.concurrency_and_buffer_size });
+  await c.updateProvider(id, { network_config: net, concurrency_and_buffer_size: current.concurrency_and_buffer_size });
+}
+
+/** The host's address and key for the provider, written into the gateway, which then checks the key. */
+async function writeGiven(c: BifrostClient, g: GivenProvider): Promise<ProviderState> {
+  await setAddress(c, g.id, g.url);
+  return writeKey(c, builtinShape(g.id)!, g.federation ? { federation: g.federation } : { value: g.key });
+}
+
+/**
+ * Write the admin's key (`write`). For a provider the host gives, it takes
+ * the host's place: marked as the admin's first, so upkeep leaves it, and
+ * at the provider's own address, since the host's may be an upstream
+ * gateway that would not take this key. If the write fails, the host's key
+ * goes back.
+ */
+async function asOwn(c: BifrostClient, id: string, write: () => Promise<ProviderState>): Promise<ProviderState> {
+  const g = givenProviders().find((x) => x.id === id);
+  if (!g) return write();
+  const taking = !(await ownKeys()).has(id);
+  try {
+    if (taking) {
+      await setOwnKey(id, true);
+      await setAddress(c, id);
+    }
+    return { ...(await write()), given: true, own: true };
+  } catch (err) {
+    if (taking) {
+      await setOwnKey(id, false).catch(() => undefined);
+      await writeGiven(c, g).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Take the host's key back in place of the admin's: written into the
+ * gateway at once, with its address, as upkeep would. Throws for a provider
+ * the host does not give, or when the gateway refuses (upkeep then writes
+ * it on its next pass).
+ */
+export async function restoreGivenKey(id: string, client?: BifrostClient): Promise<ProviderState> {
+  const g = givenProviders().find((x) => x.id === id);
+  if (!g) throw new Error("Your host gives no key for this provider.");
+  const c = client ?? (await governanceClient());
+  await setOwnKey(id, false);
+  const state = await writeGiven(c, g);
+  return { ...state, given: true, ...(g.url ? { baseUrl: g.url } : {}) };
 }
 
 /**
  * Write each given provider into the gateway: its address, then its key,
  * which the gateway then checks. Upkeep runs it, so a gateway that lost
- * them (a restart, a restore, a hand edit) gets them back. One that fails is
- * logged and the others go on. Returns how many were written.
+ * them (a restart, a restore, a hand edit) gets them back. One an admin set
+ * their own key for is left alone. One that fails is logged and the others
+ * go on. Returns how many were written.
  */
 export async function applyGivenProviders(client?: BifrostClient): Promise<number> {
   const given = givenProviders();
   if (!given.length) return 0;
+  const own = await ownKeys();
   const c = client ?? (await governanceClient());
   let written = 0;
   for (const g of given) {
+    if (own.has(g.id)) continue;
     try {
-      await setAddress(c, g);
-      await writeKey(c, builtinShape(g.id)!, g.federation ? { federation: g.federation } : { value: g.key });
+      await writeGiven(c, g);
       written++;
     } catch (err) {
       console.warn(`[models] given provider ${g.id} not written: ${err instanceof Error ? err.message : String(err)}`);
