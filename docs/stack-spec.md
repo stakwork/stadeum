@@ -12,7 +12,7 @@ but maple (`ui/src/lib/status.ts`, `SERVICES`).
 
 | Service | Image | Role | Status page check |
 | --- | --- | --- | --- |
-| `caddy` | `caddy:2.11.8-alpine` | TLS and routing, the only published ports: `$HOST` → stadeum-ui, `strut.$HOST` → strut | None (stadeum-ui never calls it) |
+| `caddy` | `caddy:2.11.8-alpine` | TLS and routing, the only published ports: `$HOST` → stadeum-ui, `strut.$HOST` → strut, an app's own domain → strut | None (stadeum-ui never calls it) |
 | `neo4j` | `neo4j:5.26.32` | The graph: strut's workflows, steps and knowledge graph; bifrost's agent catalog | `GET {NEO4J_HTTP_URL}/` |
 | `redis` | `redis:7.4.2-alpine` | bifrost's plugin state | None (stadeum-ui never calls it) |
 | `bifrost` | `ghcr.io/stakwork/mothership:stable` | Model gateway: provider keys, a virtual key and a cap per person, the price table; accepts only macaroon v2; its own OIDC issuer for Anthropic | `/_plugin/trust/status` |
@@ -68,7 +68,8 @@ checked".
 - `stack/caddy/Caddyfile`, three sites: `{SCHEME}://{HOST}` → `stadeum-ui:3000`,
   `{SCHEME}://strut.{HOST}` → `strut:3000`, and
   `{SCHEME}://mothership.{HOST}` → `bifrost:8181`. The compose file sets
-  `SCHEME=https`, `HOST` and `ACME_EMAIL` in its environment.
+  `SCHEME=https`, `HOST` and `ACME_EMAIL` in its environment. Over https a
+  fourth, with no name, is an app's own domain (below).
 - **https:** Caddy fetches and renews the certificates (Let's Encrypt; also
   ZeroSSL when `ACME_EMAIL` is set) and redirects http to https. Ports 80
   and 443 must reach the box from the internet.
@@ -132,6 +133,34 @@ checked".
   The gateway signs as `https://mothership.{HOST}` from the restart on
   (`BIFROST_IDENTITY_ISSUER`): for Anthropic without a key, its new issuer
   is registered first (`docs/models.md`, "Anthropic without a key").
+- **An app's own domain.** A public app can be the whole of a domain its
+  owner has (`example.com` shows the app at `/`): strut's public view keeps
+  the names (an app's `domains`, the Domain box in the Public view tab) and
+  answers a listed host with that app alone. The Caddyfile's last site,
+  `https://` with no name, is every name that is none of the box's own: it
+  is strut's, the `Host` kept. Its certificate is fetched ON DEMAND, at the
+  first request for the name, and only after strut says a public app lists
+  it (`on_demand_tls`'s `ask`, strut's open `GET /public/domain?domain=`,
+  called on the box's network). So:
+  - The owner does two things and an operator none: type the domain in,
+    and point its DNS at the box (an `A` record at the address `{HOST}`
+    has; a subdomain can be a `CNAME` to `{HOST}`). The first visit waits
+    while the certificate is fetched. Nothing in `.env` changes.
+  - A name nothing lists gets no certificate, whoever points it here, so
+    its https never connects; its plain http is sent on to https like any
+    other. Taking a domain off the app stops the next certificate, not the
+    one Caddy holds.
+  - A request that names one of the box's own hosts in TLS and another in
+    `Host` reaches strut under that other name. It gains nothing: strut
+    answers a host no app lists as it answers its own name, behind the
+    same key.
+  - Plain http (`stack/dev.yml`) has no certificate to fetch and no such
+    site: the snippet `app_domains_http` is empty, `app_domains_https` is
+    the site, and the Caddyfile imports `app_domains_{$SCHEME}`.
+  - A visitor's browser sign-in is kept per site, so a person who used the
+    app at `strut.{HOST}` is a new visitor on the domain.
+  - `scripts/install-test.sh` (15) runs it over https with Caddy's own CA
+    and a stand-in strut.
 
 ### neo4j
 - The stock `neo4j:5.26.32`: no APOC, no GDS, no index initializers. 5.26 is
