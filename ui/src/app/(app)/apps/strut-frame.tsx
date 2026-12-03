@@ -6,7 +6,7 @@ import { preconnect } from "react-dom";
 
 import { STRUT_FRAME_ALLOW } from "@/lib/frame-allow";
 import { shownTheme } from "@/lib/theme";
-import { appPage, openApp } from "./open";
+import { appPage, freshTicket, openApp } from "./open";
 
 /**
  * A strut app's page, framed for one person, in the theme stadeum shows
@@ -37,6 +37,11 @@ import { appPage, openApp } from "./open";
  * one-use ticket minted then. The server's render never carries one: Next
  * shows a page it already has again (Back, a page a redirect rendered)
  * without rendering it, and the ticket in it would be spent.
+ *
+ * Strut's session in the frame lives 12 hours; stadeum's, 30 days. When it
+ * runs out (a laptop asleep overnight), strut posts `{type:
+ * "strut:need-ticket"}` and is answered `{type: "strut:ticket", ticket}`,
+ * a fresh one minted then (`freshTicket`), and signs in again in place.
  *
  * The frame stays hidden until the app is on screen, then fades in: strut
  * posts `{type: "strut:ready"}` once the app's page has started (strut
@@ -138,6 +143,14 @@ export function StrutFrame({
       if (e.origin !== origin || e.source !== ref.current?.contentWindow) return;
       const data = e.data as { type?: string; params?: Record<string, string>; app?: unknown; input?: unknown } | null;
       if (data?.type === "strut:ready") setLoaded(true);
+      // Its session ran out (a laptop asleep): a fresh ticket, to its origin alone.
+      if (data?.type === "strut:need-ticket") {
+        const frame = e.source as Window;
+        freshTicket().then(
+          (ticket) => frame.postMessage({ type: "strut:ticket", ticket }, origin),
+          () => frame.postMessage({ type: "strut:ticket", ticket: null }, origin),
+        );
+      }
       if (data?.type === "strut:location") {
         where.current = data.params?.input;
         if (shown) follow(where.current);

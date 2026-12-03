@@ -2413,7 +2413,8 @@ function embedPage(who: { actor: string; role: string } | undefined, q: URLSearc
       : `<h1 style="font-weight:600;font-size:18px">${esc(app.title)}</h1>
 <p>App: <code>${esc(app.name)}</code>${q.get("solo") === "1" ? " alone" : ""}, input <code>${esc(q.get("input") ?? "(none)")}</code>, theme <code>${esc(q.get("theme") ?? "dark")}</code></p>
 <p>Signed in as actor: <code>${esc(who.actor)}</code>, role <code>${esc(who.role)}</code></p>
-<p>This page stands in for strut's app host. It was opened with a one-use sign-in ticket, not the shared token.</p>${
+<p>This page stands in for strut's app host. It was opened with a one-use sign-in ticket, not the shared token.</p>
+<p><button onclick="renew()">Renew sign-in</button> <span id="renewed"></span></p>${
           app.name === "strut/jamie"
             ? ""
             : `\n<p><button onclick="parent.postMessage({type:'strut:open',app:'strut/jamie',input:'session=fake-chat'},new URLSearchParams(location.search).get('embed_origin'))">Open a chat in Jamie</button></p>`
@@ -2421,5 +2422,7 @@ function embedPage(who: { actor: string; role: string } | undefined, q: URLSearc
   return `<!doctype html><meta charset="utf-8"><title>Strut (fake)</title>
 <style>body{font:15px system-ui;margin:0;padding:32px;color:#333;background:#fafafa}code{background:#eee;padding:2px 6px;border-radius:4px}</style>
 ${body}
-<script>(function(){var o=new URLSearchParams(location.search).get("embed_origin");if(o&&parent!==window)setTimeout(function(){parent.postMessage({type:"strut:ready"},o)},${readyAfter})})()</script>`;
+<script>(function(){var o=new URLSearchParams(location.search).get("embed_origin");if(o&&parent!==window)setTimeout(function(){parent.postMessage({type:"strut:ready"},o)},${readyAfter})})()</script>
+<script>/* A session that ran out asks the host for a fresh ticket, as strut does (strut:need-ticket). */
+function renew(){var o=new URLSearchParams(location.search).get("embed_origin"),el=document.getElementById("renewed");if(!o)return;addEventListener("message",function f(e){if(e.origin!==o||e.source!==parent||!e.data||e.data.type!=="strut:ticket")return;removeEventListener("message",f);el.textContent=typeof e.data.ticket==="string"&&e.data.ticket.indexOf("strut-ticket.")===0?"Signed in again with a fresh ticket":"No ticket";});parent.postMessage({type:"strut:need-ticket"},o);}</script>`;
 }
