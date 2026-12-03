@@ -55,32 +55,6 @@ export async function pin(name: string, pinned: boolean): Promise<ChangeResult> 
   return {};
 }
 
-/** Turn workspace branding on or off for any opened app (including Jamie and built-in apps). */
-export async function setAppBranded(name: string, branded: boolean): Promise<ChangeResult> {
-  await requireAdmin();
-  if (typeof name !== "string" || name.length > 200 || !isOpened(name) || typeof branded !== "boolean") {
-    return { error: "That change isn’t allowed." };
-  }
-  try {
-    const { brand } = await getBrand();
-    const current = new Set(brand.unbranded ?? []);
-    if (branded) current.delete(name);
-    else current.add(name);
-    const unbranded = [...current].sort();
-    const next: StrutBrand = { ...brand };
-    if (unbranded.length) next.unbranded = unbranded;
-    else delete next.unbranded;
-    await putBrand(next);
-  } catch (err) {
-    if (err instanceof BrandUnsupportedError) {
-      return { error: "Per-app branding needs a newer version of strut. Nothing changed." };
-    }
-    return { error: refusal(err) };
-  }
-  revalidatePath("/", "layout");
-  return {};
-}
-
 /** Unpublish the app: `DELETE /apps/:name`, as this admin. Not the assistant, and not an app strut seeds (it would come back at the next start). */
 export async function remove(name: string): Promise<ChangeResult> {
   const me = await requireAdmin();

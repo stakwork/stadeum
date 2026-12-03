@@ -10,7 +10,7 @@ const who = vi.hoisted(() => ({ email: null as string | null }));
 vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.email } } : null) }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
-const { pin, remove, setAppBranded } = await import("./actions");
+const { pin, remove } = await import("./actions");
 
 let fake: FakeStack;
 const saved = { ...process.env };
@@ -106,35 +106,5 @@ describe("remove", () => {
     expect(await remove("stadeum/code/code")).toEqual({});
     expect(fake.state.brand).toEqual({ color: "#0d9488", unbranded: ["strut/jamie"] });
     fake.state.brand = {};
-  });
-});
-
-describe("setAppBranded", () => {
-  it("toggles branding for any opened app including Jamie and built-in apps while preserving other brand settings", async () => {
-    fake.publish("stadeum/code/code", "Code");
-    fake.state.brand = { name: "Acme", color: "#0d9488" };
-
-    expect(await setAppBranded("strut/jamie", false)).toEqual({});
-    expect(fake.state.brand).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["strut/jamie"] });
-
-    expect(await setAppBranded("strut/earnings", false)).toEqual({});
-    expect(fake.state.brand).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["strut/earnings", "strut/jamie"] });
-
-    expect(await setAppBranded("stadeum/code/code", false)).toEqual({});
-    expect(fake.state.brand).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["stadeum/code/code", "strut/earnings", "strut/jamie"] });
-
-    expect(await setAppBranded("strut/jamie", true)).toEqual({});
-    expect(fake.state.brand).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["stadeum/code/code", "strut/earnings"] });
-
-    expect(await setAppBranded("strut/earnings", true)).toEqual({});
-    expect(await setAppBranded("stadeum/code/code", true)).toEqual({});
-    expect(fake.state.brand).toEqual({ name: "Acme", color: "#0d9488" });
-    fake.state.brand = {};
-  });
-
-  it("refuses strut/views and non-admins", async () => {
-    expect(await setAppBranded("strut/views", false)).toEqual({ error: "That change isn’t allowed." });
-    who.email = "ben@acme.test";
-    await expect(setAppBranded("strut/jamie", false)).rejects.toEqual(expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/;/) }));
   });
 });
