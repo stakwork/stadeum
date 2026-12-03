@@ -1,9 +1,13 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import type { App } from "@/lib/apps";
 import { StrutFrame } from "./strut-frame";
+
+/** Dispatched in the browser when Jamie's branding changes so the already-mounted frame reloads. */
+export const RELOAD_HOME_EVENT = "stadeum:reload-home";
 
 /**
  * The assistant's frame, held by the (app) layout above every page: shown
@@ -17,5 +21,13 @@ import { StrutFrame } from "./strut-frame";
 export function HomeFrame({ app, origin }: { app: Pick<App, "name" | "title">; origin: string }) {
   const shown = usePathname() === "/";
   const input = useSearchParams().get("input");
-  return <StrutFrame app={app.name} title={app.title} origin={origin} shown={shown} input={shown && input ? input : undefined} />;
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const onReload = () => setReload((n) => n + 1);
+    window.addEventListener(RELOAD_HOME_EVENT, onReload);
+    return () => window.removeEventListener(RELOAD_HOME_EVENT, onReload);
+  }, []);
+
+  return <StrutFrame key={reload} app={app.name} title={app.title} origin={origin} shown={shown} input={shown && input ? input : undefined} />;
 }

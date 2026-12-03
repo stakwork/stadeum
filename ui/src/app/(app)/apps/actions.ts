@@ -6,7 +6,17 @@ import { setAppPinned } from "@/lib/app-pins";
 import { isSeeded } from "@/lib/app-versions";
 import { isAssistant, isOpened } from "@/lib/apps";
 import { requireAdmin } from "@/lib/session";
-import { deleteApp, getAppVersions, setAppLive, StrutHttpError, type LiveTarget } from "@/lib/strut/client";
+import {
+  BrandUnsupportedError,
+  deleteApp,
+  getAppVersions,
+  getBrand,
+  putBrand,
+  setAppLive,
+  StrutHttpError,
+  type LiveTarget,
+  type StrutBrand,
+} from "@/lib/strut/client";
 
 /** A refusal in strut's own words; `instead`: the version a refused Restore can make live as it is now. */
 export type ChangeResult = { error?: string; instead?: string };
@@ -45,6 +55,32 @@ export async function pin(name: string, pinned: boolean): Promise<ChangeResult> 
   return {};
 }
 
+/** Turn workspace branding on or off for any opened app (including Jamie and built-in apps). */
+export async function setAppBranded(name: string, branded: boolean): Promise<ChangeResult> {
+  await requireAdmin();
+  if (typeof name !== "string" || name.length > 200 || !isOpened(name) || typeof branded !== "boolean") {
+    return { error: "That change isn’t allowed." };
+  }
+  try {
+    const { brand } = await getBrand();
+    const current = new Set(brand.unbranded ?? []);
+    if (branded) current.delete(name);
+    else current.add(name);
+    const unbranded = [...current].sort();
+    const next: StrutBrand = { ...brand };
+    if (unbranded.length) next.unbranded = unbranded;
+    else delete next.unbranded;
+    await putBrand(next);
+  } catch (err) {
+    if (err instanceof BrandUnsupportedError) {
+      return { error: "Per-app branding needs a newer version of strut. Nothing changed." };
+    }
+    return { error: refusal(err) };
+  }
+  revalidatePath("/", "layout");
+  return {};
+}
+
 /** Unpublish the app: `DELETE /apps/:name`, as this admin. Not the assistant, and not an app strut seeds (it would come back at the next start). */
 export async function remove(name: string): Promise<ChangeResult> {
   const me = await requireAdmin();
@@ -57,6 +93,20 @@ export async function remove(name: string): Promise<ChangeResult> {
     return { error: refusal(err) };
   }
   await setAppPinned(name, true); // forget the unpin: a later app of this name starts pinned
+  try {
+    const { brand } = await getBrand();
+    if (brand.unbranded?.includes(name)) {
+      const unbranded = brand.unbranded.filter((n) => n !== name);
+      const next: StrutBrand = { ...brand };
+      if (unbranded.length) next.unbranded = unbranded;
+      else delete next.unbranded;
+      await putBrand(next);
+    }
+  } catch (err) {
+    if (!(err instanceof BrandUnsupportedError)) {
+      console.warn(`[apps] failed to prune ${name} from brand.unbranded: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   revalidatePath("/", "layout");
   return {};
 }

@@ -6,7 +6,8 @@ import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Modal } from "@/components/modal";
 import type { LiveTarget } from "@/lib/strut/client";
-import { makeLive, pin, remove, type ChangeResult } from "./actions";
+import { makeLive, pin, remove, setAppBranded, type ChangeResult } from "./actions";
+import { RELOAD_HOME_EVENT } from "./home-frame";
 
 const small =
   "inline-flex h-8 items-center justify-center rounded-lg border border-rule-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:border-ink-3 disabled:pointer-events-none disabled:opacity-50";
@@ -118,6 +119,23 @@ export function PinToggle({ name, pinned, note }: { name: string; pinned: boolea
       note={note}
       confirmLabel={pinned ? "Unpin" : "Pin"}
       run={() => pin(name, !pinned)}
+    />
+  );
+}
+
+/** Turn workspace branding on or off for this app. */
+export function BrandToggle({ name, branded, note, reloadHome }: { name: string; branded: boolean; note: string; reloadHome?: boolean }) {
+  return (
+    <Confirm
+      label={branded ? "Branded" : "Unbranded"}
+      pressed={branded}
+      note={note}
+      confirmLabel={branded ? "Turn off branding" : "Turn on branding"}
+      run={async () => {
+        const r = await setAppBranded(name, !branded);
+        if (!r.error && reloadHome) window.dispatchEvent(new Event(RELOAD_HOME_EVENT));
+        return r;
+      }}
     />
   );
 }

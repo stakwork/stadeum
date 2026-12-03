@@ -2,8 +2,10 @@ import { draftsOf, isHeld, isSeeded } from "@/lib/app-versions";
 import { unpinnedApps } from "@/lib/app-pins";
 import { isAssistant, isOpened, launcherOrder } from "@/lib/apps";
 import {
+  BrandUnsupportedError,
   getAppUsage,
   getAppVersions,
+  getBrand,
   listApps,
   type StrutApp,
   type StrutAppVersions,
@@ -28,6 +30,8 @@ export interface ManagedApp {
   drafts: number;
   /** In the rail (`./app-pins.ts`): stadeum's, not strut's pin. */
   pinned: boolean;
+  /** Whether this app receives the workspace's visual brand styles (false when in `brand.unbranded`). */
+  branded: boolean;
   /** The live version's usage warnings in the last day. */
   warnings: number;
   /** Strut makes its committed version live at every start: read-only here, but for the pin. */
@@ -46,7 +50,17 @@ export const canDelete = (app: Pick<ManagedApp, "name" | "seeded">) => !isAssist
 export const versionsHref = (name: string, version?: string) =>
   `/apps/${encodeURIComponent(name)}/versions${version ? `/${encodeURIComponent(version)}` : ""}`;
 
-function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<string>): ManagedApp {
+async function unbrandedApps(): Promise<ReadonlySet<string>> {
+  try {
+    const { brand } = await getBrand();
+    return new Set(brand.unbranded ?? []);
+  } catch (err) {
+    if (err instanceof BrandUnsupportedError) return new Set();
+    throw err;
+  }
+}
+
+function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<string>, unbranded: ReadonlySet<string>): ManagedApp {
   return {
     name: app.name,
     title: app.title,
@@ -55,6 +69,7 @@ function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<strin
     held: isHeld(v.live),
     drafts: draftsOf(v),
     pinned: !unpinned.has(app.name),
+    branded: !unbranded.has(app.name),
     warnings: app.warnings ?? 0,
     seeded: isSeeded(v),
     admin: !!app.admin,
@@ -64,8 +79,12 @@ function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<strin
 /** Every app a person opens, in the launcher's order. Throws when strut does not answer. */
 export async function managedApps(): Promise<ManagedApp[]> {
   const apps = launcherOrder(await listApps());
-  const [versions, unpinned] = await Promise.all([Promise.all(apps.map((a) => getAppVersions(a.name))), unpinnedApps()]);
-  return apps.map((a, i) => managed(a, versions[i]!, unpinned));
+  const [versions, unpinned, unbranded] = await Promise.all([
+    Promise.all(apps.map((a) => getAppVersions(a.name))),
+    unpinnedApps(),
+    unbrandedApps(),
+  ]);
+  return apps.map((a, i) => managed(a, versions[i]!, unpinned, unbranded));
 }
 
 /** One app with its versions and the last day's warnings; null when strut lists no such app a person opens. */
@@ -75,6 +94,11 @@ export async function managedApp(
   if (!isOpened(name)) return null;
   const app = (await listApps()).find((a) => a.name === name);
   if (!app) return null;
-  const [versions, usage, unpinned] = await Promise.all([getAppVersions(name), getAppUsage(name), unpinnedApps()]);
-  return { app: managed(app, versions, unpinned), versions, usage: usage.warnings };
+  const [versions, usage, unpinned, unbranded] = await Promise.all([
+    getAppVersions(name),
+    getAppUsage(name),
+    unpinnedApps(),
+    unbrandedApps(),
+  ]);
+  return { app: managed(app, versions, unpinned, unbranded), versions, usage: usage.warnings };
 }

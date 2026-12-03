@@ -260,8 +260,27 @@ describe("the brand", () => {
     expect(brandProblem({ name: "   " })).toBe("name is plain text, 1 to 60 characters");
     expect(brandProblem({ primary: "#fff" })).toMatch(/^unknown field "primary"/);
     expect(brandProblem({ radius: 6 })).toBe("radius is a string");
-    expect(brandProblem([])).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? }");
-    expect(brandProblem(undefined)).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? }");
+    expect(brandProblem([])).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme?, unbranded? }");
+    expect(brandProblem(undefined)).toBe("the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme?, unbranded? }");
+  });
+
+  it("saves and reads back unbranded app opt-outs, and handles older strut refusals", async () => {
+    configure();
+    const saved = await putBrand({ color: "#0d9488", unbranded: [" strut/jamie ", "acme/books", "strut/jamie"] });
+    expect(saved.brand).toEqual({ color: "#0d9488", unbranded: ["acme/books", "strut/jamie"] });
+    expect((await getBrand()).brand).toEqual({ color: "#0d9488", unbranded: ["acme/books", "strut/jamie"] });
+    expect((await putBrand({ color: "#0d9488", unbranded: [] })).brand).toEqual({ color: "#0d9488" });
+
+    const old = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ error: 'unknown field "unbranded" (the brand is { name?, color?, colorDark?, radius?, font?, palette?, scheme? })' }, { status: 400 }));
+    try {
+      const err = await putBrand({ unbranded: ["strut/jamie"] }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BrandUnsupportedError);
+      expect(err).toMatchObject({ feature: "unbranded" });
+    } finally {
+      old.mockRestore();
+    }
   });
 
   it("saves and reads back a palette and a scheme, with the styles strut sends", async () => {

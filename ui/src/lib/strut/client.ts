@@ -1311,6 +1311,8 @@ export interface StrutBrand {
   palette?: StrutBrandPalette;
   /** Every page in this one theme, whatever its host asks for. Absent: each person's light or dark. */
   scheme?: "light" | "dark";
+  /** App names that opt out of visual brand styles (colors, palette, radius, font, forced scheme). */
+  unbranded?: string[];
 }
 
 /** One theme's colors, each `#rrggbb` (strut#988). */
@@ -1359,6 +1361,12 @@ function readPalette(v: unknown): StrutBrandPalette | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+function readUnbranded(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const names = [...new Set(v.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))].sort();
+  return names.length ? names : undefined;
+}
+
 function readBrand(data: unknown): { brand: StrutBrand; styles: StrutBrandStyles } {
   const { brand, styles } = (data ?? {}) as { brand?: Record<string, unknown>; styles?: unknown };
   const out: StrutBrand = {};
@@ -1369,19 +1377,26 @@ function readBrand(data: unknown): { brand: StrutBrand; styles: StrutBrandStyles
   const palette = readPalette(brand?.palette);
   if (palette) out.palette = palette;
   if (brand?.scheme === "light" || brand?.scheme === "dark") out.scheme = brand.scheme;
+  const unbranded = readUnbranded(brand?.unbranded);
+  if (unbranded) out.unbranded = unbranded;
   return { brand: out, styles: styles && typeof styles === "object" ? (styles as StrutBrandStyles) : null };
 }
 
 /**
  * Strut has no `/brand` (it is older than branding, stakwork/strut#538), or
- * has one without `feature`: palette and scheme came in stakwork/strut#988.
+ * has one without `feature`: palette and scheme came in stakwork/strut#988,
+ * unbranded came later.
  */
 export class BrandUnsupportedError extends Error {
   constructor(
     base: string,
-    readonly feature?: "palette" | "scheme",
+    readonly feature?: "palette" | "scheme" | "unbranded",
   ) {
-    super(feature ? `${base} keeps no brand ${feature} (strut is older than stakwork/strut#988)` : `${base} has no /brand route (strut is older than branding)`);
+    super(
+      feature
+        ? `${base} keeps no brand ${feature} (strut is older than ${feature === "unbranded" ? "per-app brand opt-out" : "stakwork/strut#988"})`
+        : `${base} has no /brand route (strut is older than branding)`,
+    );
     this.name = "BrandUnsupportedError";
   }
 }
@@ -1401,8 +1416,9 @@ export async function getBrand(timeoutMs?: number): Promise<{ brand: StrutBrand;
 /**
  * `PUT /brand`: replaces the whole brand, so a field left out is unset and
  * `{}` resets it. A bad field is a 400 whose `detail` is strut's message,
- * and nothing changes. A strut older than palettes refuses `palette` or
- * `scheme` as an unknown field: a BrandUnsupportedError naming it.
+ * and nothing changes. A strut older than palettes/unbranded refuses
+ * `palette`, `scheme`, or `unbranded` as an unknown field: a
+ * BrandUnsupportedError naming it.
  */
 export async function putBrand(brand: StrutBrand): Promise<{ brand: StrutBrand; styles: StrutBrandStyles }> {
   const body: StrutBrand = {};
@@ -1410,11 +1426,13 @@ export async function putBrand(brand: StrutBrand): Promise<{ brand: StrutBrand; 
   const palette = readPalette(brand.palette);
   if (palette) body.palette = palette;
   if (brand.scheme === "light" || brand.scheme === "dark") body.scheme = brand.scheme;
+  const unbranded = readUnbranded(brand.unbranded);
+  if (unbranded) body.unbranded = unbranded;
   const res = await strutFetch("PUT", "/brand", body);
   if (!res.ok) {
     const err = await fail("PUT", "/brand", res).catch((e: unknown) => e);
-    const unknown = err instanceof StrutHttpError && err.status === 400 ? /unknown field "(palette|scheme)"/.exec(err.detail ?? "") : null;
-    if (unknown) throw new BrandUnsupportedError(env.strutUrl(), unknown[1] as "palette" | "scheme");
+    const unknown = err instanceof StrutHttpError && err.status === 400 ? /unknown field "(palette|scheme|unbranded)"/.exec(err.detail ?? "") : null;
+    if (unknown) throw new BrandUnsupportedError(env.strutUrl(), unknown[1] as "palette" | "scheme" | "unbranded");
     throw err;
   }
   return readBrand(await res.json());
