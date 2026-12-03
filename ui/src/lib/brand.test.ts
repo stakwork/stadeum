@@ -12,6 +12,7 @@ import {
   shownTheme,
   textOnColor,
   toOklch,
+  withAppBranded,
   darkFor,
   darkOnDark,
   deeperForLight,
@@ -170,6 +171,21 @@ describe("sameBrand", () => {
     expect(cleanBrand({ color: "#0d9488", unbranded: [] })).toEqual({ color: "#0d9488" });
     expect(sameBrand({ color: "#0d9488", unbranded: ["a", "b"] }, { color: "#0d9488", unbranded: ["b", "a"] })).toBe(true);
     expect(sameBrand({ color: "#0d9488", unbranded: ["a"] }, { color: "#0d9488" })).toBe(false);
+  });
+
+  it("toggles a single app in withAppBranded without touching other brand settings", () => {
+    const base = { name: "Acme", color: "#0d9488" };
+    const offJamie = withAppBranded(base, "strut/jamie", false);
+    expect(offJamie).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["strut/jamie"] });
+
+    const offBoth = withAppBranded(offJamie, "acme/books", false);
+    expect(offBoth).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["acme/books", "strut/jamie"] });
+
+    const onJamie = withAppBranded(offBoth, "strut/jamie", true);
+    expect(onJamie).toEqual({ name: "Acme", color: "#0d9488", unbranded: ["acme/books"] });
+
+    const allOn = withAppBranded(onJamie, "acme/books", true);
+    expect(allOn).toEqual(base);
   });
 });
 

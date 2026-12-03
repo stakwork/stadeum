@@ -30,12 +30,20 @@ import {
   textOnColor,
   TEXT_CONTRAST,
   themeColor,
+  withAppBranded,
   type PalettePreset,
   type Theme,
 } from "@/lib/brand";
 import type { StrutBrand, StrutPalette } from "@/lib/strut/client";
+import { RELOAD_HOME_EVENT } from "../apps/home-frame";
 import { saveBrand } from "./actions";
 import { Preview } from "./preview";
+
+export interface BrandApp {
+  name: string;
+  title: string;
+  assistant?: boolean;
+}
 
 const LIGHT = SWATCHES.map((s) => ({ name: s.name, hex: s.light }));
 const DARK = SWATCHES.map((s) => ({ name: s.name, hex: s.dark }));
@@ -44,7 +52,7 @@ const DARK = SWATCHES.map((s) => ({ name: s.name, hex: s.dark }));
  * The brand, picked: every pick restyles the preview at once, and nothing
  * reaches strut until Save. Starts from what strut holds.
  */
-export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
+export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; apps?: BrandApp[] }) {
   const [saved, setSaved] = useState(() => cleanBrand(initial));
   const [brand, setBrand] = useState(() => cleanBrand(initial));
   const [theme, setTheme] = useState<Theme>("light");
@@ -53,20 +61,29 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
   const [customOpen, setCustomOpen] = useState(false);
   const [pending, start] = useTransition();
 
+  const assistant = apps.find((a) => a.assistant)?.name;
   const dirty = !sameBrand(brand, saved);
   const set = (patch: StrutBrand, show?: Theme) => {
     setBrand((b) => cleanBrand({ ...b, ...patch }));
     setNote({});
     if (show) setTheme(show);
   };
+  const toggleApp = (name: string, branded: boolean) => {
+    setBrand((b) => withAppBranded(b, name, branded));
+    setNote({});
+  };
   const save = (next: StrutBrand) =>
     start(async () => {
       const r = await saveBrand(cleanBrand({ ...next, name: next.name?.trim() }));
       setConfirmReset(false);
       if (r.error !== undefined) return setNote({ error: r.error });
-      setSaved(cleanBrand(r.brand));
-      setBrand(cleanBrand(r.brand));
-      setNote({ ok: Object.keys(r.brand).length ? "Saved." : "Reset to the default look." });
+      const nextSaved = cleanBrand(r.brand);
+      const assistantChanged =
+        !!assistant && (saved.unbranded ?? []).includes(assistant) !== (nextSaved.unbranded ?? []).includes(assistant);
+      setSaved(nextSaved);
+      setBrand(nextSaved);
+      setNote({ ok: Object.keys(nextSaved).length ? "Saved." : "Reset to the default look." });
+      if (assistantChanged) window.dispatchEvent(new Event(RELOAD_HOME_EVENT));
     });
 
   // A radius or font strut holds that is not one of ours stays a choice.
@@ -314,6 +331,42 @@ export function BrandForm({ saved: initial }: { saved: StrutBrand }) {
               })}
             </div>
           </Group>
+
+          {apps.length > 0 && (
+            <Group id="brand-apps" title="Applies to" hint="Turn branding off for any app that should keep its own default look.">
+              <ul className="-my-2 divide-y divide-rule-soft">
+                {apps.map((app) => {
+                  const branded = !(brand.unbranded ?? []).includes(app.name);
+                  const labelId = `brand-app-${app.name}`;
+                  return (
+                    <li key={app.name} className="flex items-center justify-between gap-4 py-3">
+                      <div id={labelId} className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-[14.5px] font-medium text-ink">{app.title}</span>
+                        <span className="truncate font-mono text-[12px] text-ink-3">{app.name}</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={branded}
+                        aria-labelledby={labelId}
+                        onClick={() => toggleApp(app.name, !branded)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                          branded ? "bg-accent" : "bg-rule-strong"
+                        }`}
+                      >
+                        <span
+                          aria-hidden
+                          className={`inline-block size-5 rounded-full shadow-soft transition-transform duration-150 ease-out ${
+                            branded ? "translate-x-[22px] bg-accent-ink" : "translate-x-0.5 bg-surface"
+                          }`}
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Group>
+          )}
         </div>
       </div>
 

@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { requireAdmin } from "@/lib/session";
 import { BrandUnsupportedError, putBrand, StrutHttpError, type StrutBrand } from "@/lib/strut/client";
 
@@ -14,7 +16,9 @@ export type SaveResult = { brand: StrutBrand; error?: never } | { error: string;
 export async function saveBrand(brand: StrutBrand): Promise<SaveResult> {
   await requireAdmin();
   try {
-    return { brand: (await putBrand(brand && typeof brand === "object" ? brand : {})).brand };
+    const saved = (await putBrand(brand && typeof brand === "object" ? brand : {})).brand;
+    revalidatePath("/branding");
+    return { brand: saved };
   } catch (err) {
     if (err instanceof BrandUnsupportedError) {
       return {

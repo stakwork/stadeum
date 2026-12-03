@@ -449,6 +449,14 @@ export function cleanBrand(b: StrutBrand): StrutBrand {
   return out;
 }
 
+/** Return a copy of `brand` with one app opted into (`branded: true`) or out of (`branded: false`) branding. */
+export function withAppBranded(brand: StrutBrand, name: string, branded: boolean): StrutBrand {
+  const unbranded = new Set(brand.unbranded ?? []);
+  if (branded) unbranded.delete(name);
+  else unbranded.add(name);
+  return cleanBrand({ ...brand, unbranded: unbranded.size ? [...unbranded] : undefined });
+}
+
 /** Whether two palettes set the same colors. */
 export const samePalette = (a: StrutBrand["palette"], b: StrutBrand["palette"]) => JSON.stringify(cleanPalette(a)) === JSON.stringify(cleanPalette(b));
 
