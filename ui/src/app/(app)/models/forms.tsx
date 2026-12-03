@@ -8,7 +8,7 @@ import { Dot } from "@/components/state";
 import type { ModelRow } from "@/lib/models/apply";
 import type { Issuer } from "@/lib/models/federation";
 import type { ProviderState } from "@/lib/models/providers";
-import { addProvider, removeKey, saveFederation, saveKey, saveModels, testKey, type Result } from "./actions";
+import { addProvider, backToHost, removeKey, saveFederation, saveKey, saveModels, testKey, type Result } from "./actions";
 
 const small =
   "inline-flex h-8 items-center justify-center rounded-lg border border-rule-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:border-ink-3 disabled:pointer-events-none disabled:opacity-50";
@@ -46,10 +46,13 @@ function KeyState({ p }: { p: ProviderState }) {
 /**
  * One provider: its key as the gateway shows it (masked), whether the key
  * works, and Set, Test and Remove. The key goes from this form to the
- * gateway and nowhere else. A provider the box's host gives has Test alone.
+ * gateway and nowhere else. A provider the box's host gives has Test and
+ * "Use your own key"; once the admin's key is in its place, the row is an
+ * ordinary one with "Use your host's key" where Remove would be.
  * Anthropic can instead be connected without a key (FederationForm).
  */
 function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null }) {
+  const locked = p.given && !p.own;
   const [editing, setEditing] = useState(false);
   const [federating, setFederating] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -73,8 +76,9 @@ function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null })
         <div className="flex min-w-[180px] flex-1 flex-col gap-0.5">
           <span className="text-[15px] font-medium text-ink">{p.label}</span>
           {p.note && <span className="text-[13px] text-ink-2">{p.note}</span>}
-          {p.given && <span className="text-[13px] text-ink-2">Given by your host.</span>}
-          {(p.kind === "other" || p.given) && p.baseUrl && <span className="font-mono text-[12.5px] text-ink-3">{p.baseUrl}</span>}
+          {locked && <span className="text-[13px] text-ink-2">Given by your host.</span>}
+          {p.own && <span className="text-[13px] text-ink-2">Your own key, in place of your host&rsquo;s.</span>}
+          {(p.kind === "other" || locked) && p.baseUrl && <span className="font-mono text-[12.5px] text-ink-3">{p.baseUrl}</span>}
           <span className="font-mono text-[12.5px] text-ink-3">
             {p.preview || (p.federation ? `Without a key · ${p.federation.ruleId}` : "—")}
           </span>
@@ -84,20 +88,18 @@ function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null })
         </span>
         {!p.missing && (
           <div className="flex flex-wrap gap-2 md:w-[262px] md:justify-end">
-            {!p.given && (
-              <button
-                type="button"
-                className={small}
-                onClick={() => {
-                  setEditing((e) => !e);
-                  setFederating(false);
-                }}
-                aria-expanded={editing}
-              >
-                {p.preview ? "Replace key" : "Set key"}
-              </button>
-            )}
-            {!p.given && p.id === "anthropic" && (
+            <button
+              type="button"
+              className={small}
+              onClick={() => {
+                setEditing((e) => !e);
+                setFederating(false);
+              }}
+              aria-expanded={editing}
+            >
+              {locked ? "Use your own key" : p.preview ? "Replace key" : "Set key"}
+            </button>
+            {!locked && p.id === "anthropic" && (
               <button
                 type="button"
                 className={small}
@@ -110,27 +112,32 @@ function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null })
                 {p.federation ? "Change connection" : "Connect without a key"}
               </button>
             )}
-            {p.given && keyed(p) && (
+            {keyed(p) && (
               <button type="button" className={small} disabled={pending} onClick={() => run(() => testKey(p.id))}>
                 Test
               </button>
             )}
-            {!p.given && keyed(p) && (
-              <>
-                <button type="button" className={small} disabled={pending} onClick={() => run(() => testKey(p.id))}>
-                  Test
+            {!p.given &&
+              keyed(p) &&
+              (confirming ? (
+                <button type="button" className={`${small} text-danger`} disabled={pending} onClick={() => run(() => removeKey(p.id))}>
+                  {p.kind === "builtin" ? <>Remove {p.label}&rsquo;s key?</> : <>Remove {p.label}?</>}
                 </button>
-                {confirming ? (
-                  <button type="button" className={`${small} text-danger`} disabled={pending} onClick={() => run(() => removeKey(p.id))}>
-                    {p.kind === "builtin" ? <>Remove {p.label}&rsquo;s key?</> : <>Remove {p.label}?</>}
-                  </button>
-                ) : (
-                  <button type="button" className={small} onClick={() => setConfirming(true)}>
-                    Remove
-                  </button>
-                )}
-              </>
-            )}
+              ) : (
+                <button type="button" className={small} onClick={() => setConfirming(true)}>
+                  Remove
+                </button>
+              ))}
+            {p.own &&
+              (confirming ? (
+                <button type="button" className={small} disabled={pending} onClick={() => run(() => backToHost(p.id))}>
+                  Use your host&rsquo;s key?
+                </button>
+              ) : (
+                <button type="button" className={small} onClick={() => setConfirming(true)}>
+                  Use your host&rsquo;s key
+                </button>
+              ))}
           </div>
         )}
       </div>

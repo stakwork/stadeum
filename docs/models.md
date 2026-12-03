@@ -247,17 +247,34 @@ STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","key":"sk-…","url":"https://
   ```
 
   `workspace_id` only when the rule is in more than one workspace.
-- **Shown, not changed.** The Models page marks each one "Given by this
-  box's host", with its address, and offers Test alone. Setting or
-  removing its key is refused. The admin still picks which of its models
-  people may use, and each person's limit.
+- **Shown, and the admin's own key may take its place.** The Models page
+  marks each one "Given by your host", with its address, and offers Test
+  and "Use your own key". Removing its key is refused. The admin still
+  picks which of its models people may use, and each person's limit.
+- **The admin's own key.** "Use your own key" (or, for Anthropic, its
+  federation, once the key is theirs) writes the admin's key over the
+  host's at the provider's own address: a host's address may be an
+  upstream gateway that holds the real keys, which would refuse the
+  admin's. The Org row's `ownKeys` lists the provider first, so upkeep
+  and the federation recheck leave it alone (`asOwn` in
+  `ui/src/lib/models/providers.ts`); if the gateway refuses the write,
+  the host's key goes back. The row then reads "Your own key, in place
+  of your host's", with Replace key, Test and "Use your host's key",
+  which writes the host's address and key back at once
+  (`restoreGivenKey`) and hands the provider to upkeep again. The
+  admin's key, like any pasted one, is only in the gateway: a gateway
+  that loses it is not given the host's, so the admin pastes theirs again
+  or takes the host's back. A provider the host stops giving keeps its
+  place in `ownKeys`, so given again, it stays the admin's.
 - **Where the key lives.** In `.env` (so in every backup) and the
   gateway. stadeum-ui alone gets the setting; strut's container never
   does.
-- **Taking one back.** Removing an entry leaves its key and its address
-  in the gateway. To hand a provider back to the admin, give it once more
-  without a `url` (its own address comes back), then remove the entry:
-  the admin can then replace or remove its key.
+- **The host taking one back.** Removing an entry leaves its key and its
+  address in the gateway. To hand a provider back to the admin, give it
+  once more without a `url` (its own address comes back), then remove the
+  entry: the admin can then replace or remove its key. An admin who only
+  wants their own key in its place needs none of this ("The admin's own
+  key", above).
 
 ## Anthropic without a key
 
