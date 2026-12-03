@@ -831,7 +831,10 @@ checked".
   stadeum `strut:ready` once the app is on screen, `strut:location` as the
   person moves in it (stadeum's `?input=` follows), and `strut:open` when
   the app opens another as the page: stadeum goes to that app's page with
-  its `input` (`/` for Jamie), if it is one of the person's.
+  its `input` (`/` for Jamie), if it is one of the person's. Strut's
+  session is shorter than stadeum's (12 hours), so a page left open
+  outlives it: the framed page then posts `strut:signed-out`, and stadeum
+  opens the frame again with a new ticket, where the person was.
 - **Packages** (admins; `ui/src/app/(app)/packages/`, strut `specs/API.md`
   §16). Installed: each package, its version, apps, workflows, steps and
   Concepts (an item edited here is marked), and the secrets it requires

@@ -38,6 +38,11 @@ import { appPage, openApp } from "./open";
  * shows a page it already has again (Back, a page a redirect rendered)
  * without rendering it, and the ticket in it would be spent.
  *
+ * Strut's session for the person lasts hours and stadeum's weeks, so a
+ * page left open overnight outlives it. Strut then posts `{type:
+ * "strut:signed-out"}` (once a page, and only for a session that worked),
+ * and the frame opens again with a new ticket, where the person was.
+ *
  * The frame stays hidden until the app is on screen, then fades in: strut
  * posts `{type: "strut:ready"}` once the app's page has started (strut
  * `specs/API.md` §14.3). The frame's own load is only strut's page, whose
@@ -138,6 +143,8 @@ export function StrutFrame({
       if (e.origin !== origin || e.source !== ref.current?.contentWindow) return;
       const data = e.data as { type?: string; params?: Record<string, string>; app?: unknown; input?: unknown } | null;
       if (data?.type === "strut:ready") setLoaded(true);
+      // Strut's session ended: a new ticket, shown or not, at the same place.
+      if (data?.type === "strut:signed-out") setOpening((n) => n + 1);
       if (data?.type === "strut:location") {
         where.current = data.params?.input;
         if (shown) follow(where.current);

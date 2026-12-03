@@ -2393,7 +2393,8 @@ function html(res: ServerResponse, body: string, status = 200) {
 
 /** Strut's UI showing one app alone (`?app=<name>&solo=1`), as the frame opens it. It tells
  *  the host that asked (`embed_origin`) when it is on screen, as strut's does (API.md §14.3),
- *  and an app but Jamie has a button that opens a chat in Jamie as the page (`strut:open`). */
+ *  and an app but Jamie has a button that opens a chat in Jamie as the page (`strut:open`).
+ *  Every app has a button that ends its session as strut's page says it (`strut:signed-out`). */
 function embedPage(who: { actor: string; role: string } | undefined, q: URLSearchParams, apps: FakeApp[] = [], readyAfter = 0): string {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const name = (q.get("app") ?? "").replace(/@v\d+$/, "");
@@ -2413,7 +2414,8 @@ function embedPage(who: { actor: string; role: string } | undefined, q: URLSearc
       : `<h1 style="font-weight:600;font-size:18px">${esc(app.title)}</h1>
 <p>App: <code>${esc(app.name)}</code>${q.get("solo") === "1" ? " alone" : ""}, input <code>${esc(q.get("input") ?? "(none)")}</code>, theme <code>${esc(q.get("theme") ?? "dark")}</code></p>
 <p>Signed in as actor: <code>${esc(who.actor)}</code>, role <code>${esc(who.role)}</code></p>
-<p>This page stands in for strut's app host. It was opened with a one-use sign-in ticket, not the shared token.</p>${
+<p>This page stands in for strut's app host. It was opened with a one-use sign-in ticket, not the shared token.</p>
+<p>Opened at <code>${Date.now()}</code>. <button onclick="parent.postMessage({type:'strut:signed-out'},new URLSearchParams(location.search).get('embed_origin'))">End this session</button></p>${
           app.name === "strut/jamie"
             ? ""
             : `\n<p><button onclick="parent.postMessage({type:'strut:open',app:'strut/jamie',input:'session=fake-chat'},new URLSearchParams(location.search).get('embed_origin'))">Open a chat in Jamie</button></p>`
