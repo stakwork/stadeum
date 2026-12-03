@@ -6,6 +6,7 @@ import { describeDelegation } from "@/components/delegation";
 import { PageHeader, SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { ThemeCards } from "@/components/theme-switch";
+import { isAssistant, listApps } from "@/lib/apps";
 import { db } from "@/lib/db";
 import { absoluteTime, longDate, relativeTime } from "@/lib/format";
 import { ensureDelegation } from "@/lib/mothership/delegation";
@@ -14,7 +15,9 @@ import { requireUser } from "@/lib/session";
 import { grantsOf, hostOf } from "@/lib/stadeums";
 import { signOutAction } from "../actions";
 import { removeAllowed, removeStadeum } from "./actions";
+import { strutOrigin } from "../apps/app-frame";
 import { ConnectForm } from "./forms";
+import { PeelFrame } from "./peel-frame";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -37,6 +40,7 @@ export default async function MePage() {
   const access = describeDelegation(m);
   const admin = isAdmin(user.role);
   const now = new Date();
+  const assistant = ((await listApps()) ?? []).find((a) => isAssistant(a.name));
 
   return (
     <>
@@ -101,6 +105,13 @@ export default async function MePage() {
           </dl>
         </div>
       </section>
+
+      {assistant && (
+        <section aria-labelledby="peel" className="flex max-w-3xl flex-col gap-3">
+          <SectionLabel id="peel">Peel</SectionLabel>
+          <PeelFrame app={assistant.name} origin={strutOrigin()} />
+        </section>
+      )}
 
       <section aria-labelledby="stadeums" className="flex max-w-3xl flex-col gap-3">
         <SectionLabel id="stadeums">Other Stadeums</SectionLabel>
