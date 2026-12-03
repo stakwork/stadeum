@@ -340,7 +340,9 @@ if docker info >/dev/null 2>&1; then
   # strut's, under the name it was asked for; a name nothing lists gets no
   # certificate; and the box's own names are served as before.
   net="stadeum-install-test-net-$$"
-  trap 'docker rm -f "stadeum-install-test-domains-$$" "stadeum-install-test-strut-$$" >/dev/null 2>&1; docker network rm "$net" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+  # `|| true`: under `set -e` a command that fails in the trap ends the script with its status,
+  # and after a pass the containers and the network are gone already.
+  trap 'docker rm -f "stadeum-install-test-domains-$$" "stadeum-install-test-strut-$$" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
   cat >"$WORK/strut.Caddyfile" <<'STRUT'
 {
 	auto_https off
