@@ -309,15 +309,26 @@ if [ -z "$run" ]; then
   exit 0
 fi
 echo "promoting: https://github.com/$repo/actions/runs/$run"
-# A run just dispatched can answer 404 for a few seconds: wait until it shows.
+# A run just dispatched can answer 404 for a few seconds, and again after it
+# has answered once, so a watch that fails is not a run that failed
+# (2026-12-03: a promote that passed read as failed). The run's own
+# conclusion is the verdict: watch again until GitHub gives one.
+conclusion=""
 for _ in $(seq 30); do
-  gh run view "$run" -R "$repo" --json status > /dev/null 2>&1 && break
+  gh run watch "$run" -R "$repo" --compact 2> /dev/null || true
+  conclusion=$(gh run view "$run" -R "$repo" --json conclusion --jq '.conclusion // empty' 2> /dev/null) || true
+  [ -z "$conclusion" ] || break
   sleep 2
 done
-if ! gh run watch "$run" -R "$repo" --exit-status --compact; then
-  echo "the promote failed: https://github.com/$repo/actions/runs/$run" >&2
-  exit 1
-fi
+case "$conclusion" in
+  success) ;;
+  "")
+    echo "GitHub did not say how the promote ended. See it, then run this again to check the tags: https://github.com/$repo/actions/runs/$run" >&2
+    exit 1 ;;
+  *)
+    echo "the promote failed ($conclusion): https://github.com/$repo/actions/runs/$run" >&2
+    exit 1 ;;
+esac
 
 for i in "${!images[@]}"; do
   now=$(digest "${images[$i]}" stable "$(token "${images[$i]}")")
