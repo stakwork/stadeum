@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 
 import { buttonClass } from "@/components/button";
-import { fieldClass, FormNote, Labelled, Submit } from "@/components/form";
+import { fieldClass, FormNote, Select, Labelled, Submit } from "@/components/form";
 import { saveSchedule, type FormState } from "./actions";
 
 export function ScheduleForm({
@@ -33,13 +33,13 @@ export function ScheduleForm({
         </Labelled>
         <div className="col-span-2 sm:col-span-1">
           <Labelled id="window-zone" label="Time zone">
-            <select id="window-zone" name="timeZone" defaultValue={timeZone} className={`${fieldClass} px-3`}>
+            <Select id="window-zone" name="timeZone" defaultValue={timeZone}>
               {zones.map((z) => (
                 <option key={z} value={z}>
                   {z.replaceAll("_", " ")}
                 </option>
               ))}
-            </select>
+            </Select>
           </Labelled>
         </div>
       </div>

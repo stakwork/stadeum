@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 
 import { buttonClass } from "@/components/button";
-import { fieldClass, FormNote, Labelled, Submit } from "@/components/form";
+import { fieldClass, FormNote, Select, Labelled, Submit } from "@/components/form";
 import { DESTINATIONS, KINDS, type Kind } from "@/lib/ops/destination";
 import { saveBackups, type FormState } from "./actions";
 
@@ -26,13 +26,13 @@ export function DestinationForm({
   return (
     <form action={action} className="flex flex-col gap-5 rounded-[14px] border border-rule bg-surface p-5 md:p-6">
       <Labelled id="backup-kind" label="Where" hint={spec.hint}>
-        <select id="backup-kind" name="kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} className={`${fieldClass} max-w-md px-3`}>
+        <Select id="backup-kind" name="kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} className="max-w-md">
           {KINDS.map((k) => (
             <option key={k} value={k}>
               {DESTINATIONS[k].label}
             </option>
           ))}
-        </select>
+        </Select>
       </Labelled>
 
       <div key={kind} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
