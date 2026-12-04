@@ -77,14 +77,14 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
   const envDir = opts.envDir ?? ENV_DIR;
 
   // Warm-up, stack running. A failure here costs only speed. Its snapshot is
-  // kept as the real one's parent (what makes the second pass quick) and
-  // forgotten after it.
-  let warmId: string | undefined;
+  // the real one's parent (same host and paths: what makes the second pass
+  // quick), and `restic.forget()` drops it, by its tag, with the old
+  // snapshots after a good backup.
   const paths = [opts.volumes ?? VOLUMES, envDir];
   try {
     await d.phase("backing-up", "warming the repository (the stack keeps running)");
     mkdirSync(envDir, { recursive: true, mode: 0o700 });
-    warmId = (await restic.backup(paths, opts.host, WARMUP_TAG)).id;
+    await restic.backup(paths, opts.host, WARMUP_TAG);
   } catch (err) {
     d.log(`warm-up pass failed (${resticError(err)}); the snapshot will take longer`);
   } finally {
@@ -114,7 +114,6 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
       failure = `${failure ? `${failure}. ` : ""}Starting ${stopping.join(", ")} again failed: ${errorText(err)}`;
     }
   }
-  if (warmId) await restic.forgetSnapshot(warmId).catch((err) => d.log(`could not forget the warm-up snapshot: ${resticError(err)}`));
   const down = took(d.now().getTime() - downAt);
   if (failure || !snapshot) return event("failed", failure ?? "The snapshot failed.");
 

@@ -391,9 +391,6 @@ export class FakeRestic implements ResticApi {
     if (!warm) this.snaps.unshift(s);
     return s;
   }
-  async forgetSnapshot(id: string) {
-    this.calls.push(`forget-snapshot ${id}`);
-  }
   async forget() {
     this.calls.push("forget");
   }

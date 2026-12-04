@@ -35,7 +35,7 @@ describe("a backup", () => {
     // No drain: strut refuses nothing; Caddy holds requests while it is stopped.
     expect(strut.calls).toEqual([]);
     expect(stack.calls).toEqual(["stop neo4j redis bifrost strut stadeum-ui", "up --no-recreate neo4j redis bifrost strut stadeum-ui"]);
-    expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget-snapshot snap1aaaaaaaa", "forget"]);
+    expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
     expect(envSeen).toBe("NEO4J_PASSWORD=secret\n");
     // The copy of the secrets does not outlive the snapshot.
     expect(existsSync(b.envDir)).toBe(false);
@@ -50,7 +50,7 @@ describe("a backup", () => {
     const event = await backup(d, restic, { host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
     expect(event.outcome).toBe("ok");
     expect(log.some((l) => /warm-up pass failed/.test(l))).toBe(true);
-    expect(restic.calls).not.toContain("forget-snapshot snap1aaaaaaaa");
+    expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
     expect(stack.calls[0]).toMatch(/^stop /);
   });
 

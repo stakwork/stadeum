@@ -164,7 +164,7 @@ describe("the loop", () => {
     stack.publish("strut", "sha256:strut-2");
     stadeum.current = settings({ backups: destination });
     await ops.tick();
-    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup warmup stadeum /), expect.stringMatching(/^backup stadeum \/volumes \/.+\/env$/), expect.stringMatching(/^forget-snapshot /), "forget"]);
+    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup warmup stadeum /), expect.stringMatching(/^backup stadeum \/volumes \/.+\/env$/), "forget"]);
     expect(stadeum.events.map((e) => [e.kind, e.outcome])).toEqual([
       ["backup", "ok"],
       ["update", "ok"],

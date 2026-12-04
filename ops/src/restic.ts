@@ -12,7 +12,7 @@ import { CommandError, must, type Exec } from "./exec.js";
  */
 
 export const TAG = "stadeum";
-/** The warm-up pass's tag: a copy taken with the stack running, never a restore point, forgotten once the real snapshot is made. */
+/** The warm-up pass's tag: a copy taken with the stack running, never a restore point, forgotten (all of them, by this tag) with the old snapshots after a good backup. */
 export const WARMUP_TAG = "stadeum-warmup";
 export const RETENTION = ["--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"];
 
@@ -63,7 +63,7 @@ export function resticError(err: unknown): string {
 }
 
 /** What backups, restores and checks use; tests pass a fake. */
-export type ResticApi = Pick<Restic, "ensureRepo" | "backup" | "forget" | "forgetSnapshot" | "snapshots" | "list" | "restore" | "dump" | "check">;
+export type ResticApi = Pick<Restic, "ensureRepo" | "backup" | "forget" | "snapshots" | "list" | "restore" | "dump" | "check">;
 
 export class Restic {
   private readonly env: NodeJS.ProcessEnv;
@@ -104,12 +104,15 @@ export class Restic {
     return { id: summary.snapshot_id, time: new Date().toISOString(), ...(summary.data_added !== undefined ? { added: summary.data_added } : {}) };
   }
 
-  /** Drop one snapshot by id (the warm-up's), and prune what only it held. */
-  async forgetSnapshot(id: string): Promise<void> {
-    await this.run(["forget", "--prune", id]);
-  }
-
+  /**
+   * Forget every warm-up snapshot (never a restore point: backup.ts), then
+   * the `stadeum` snapshots past the retention, and prune once for both.
+   * By the warm-up tag, not one id: a warm-up a failed night left behind
+   * goes at the next good one, and nothing outside the tag is touched.
+   */
   async forget(): Promise<void> {
+    const warm = (JSON.parse(await this.run(["snapshots", "--no-lock", "--json", "--tag", WARMUP_TAG])) ?? []) as Array<{ id: string }>;
+    if (warm.length) await this.run(["forget", ...warm.map((s) => s.id)]);
     await this.run(["forget", "--tag", TAG, "--prune", ...RETENTION]);
   }
 
