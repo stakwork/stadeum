@@ -162,7 +162,6 @@ export default async function UpdatesPage() {
           start={row.windowStart}
           end={row.windowEnd}
           timeZone={row.timeZone}
-          drainMinutes={row.drainMinutes}
           enabled={row.updatesEnabled}
           zones={timeZones(row.timeZone)}
         />

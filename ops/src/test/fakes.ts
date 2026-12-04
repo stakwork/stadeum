@@ -8,7 +8,7 @@ import type { ImageRef, OpsEvent, OpsSettings, OpsStatus, Phase, Snapshot } from
 import type { Deps } from "../deps.js";
 import type { ResticApi } from "../restic.js";
 import type { StadeumApi } from "../stadeum.js";
-import type { DrainView, StrutApi, StrutHealth } from "../strut.js";
+import type { StrutApi, StrutHealth } from "../strut.js";
 import type { ImageInfo, RegistryApi } from "../registry.js";
 import { writeFiles, type Files } from "../files.js";
 import { Ops } from "../ops.js";
@@ -298,35 +298,15 @@ export class FakeRegistry implements RegistryApi {
   }
 }
 
-/** strut's drain: idle after `busyPolls` reads of it. */
+/** strut's health check. */
 export class FakeStrut implements StrutApi {
-  calls: string[] = [];
-  busyPolls = 0;
   down = false;
   healthy = true;
-  private polls = 0;
 
-  private view(): DrainView {
-    const idle = this.polls >= this.busyPolls;
-    return { draining: true, idle, active: { runs: idle ? 0 : 2, chats: 0 }, runs: [] };
-  }
   async health(): Promise<StrutHealth> {
     if (this.down) throw new Error("connect ECONNREFUSED");
     // Unhealthy: the keyless answer, as from a strut that does not hold the key.
     return this.healthy ? { ok: true, workspace: { backend: "neo4j" } } : { ok: true };
-  }
-  async drain(reason: string, minutes: number) {
-    if (this.down) throw new Error("connect ECONNREFUSED");
-    this.calls.push(`drain ${minutes} ${reason}`);
-    this.polls = 0;
-    return this.view();
-  }
-  async drainView() {
-    this.polls++;
-    return this.view();
-  }
-  async lift() {
-    this.calls.push("lift");
   }
 }
 
@@ -352,7 +332,6 @@ export class FakeStadeum implements StadeumApi {
 export function settings(patch: Partial<OpsSettings> = {}): OpsSettings {
   return {
     window: { start: "03:00", end: "05:00", timeZone: "UTC" },
-    drainMinutes: 30,
     updates: { enabled: true },
     backups: null,
     requests: [],

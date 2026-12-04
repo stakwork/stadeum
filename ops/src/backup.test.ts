@@ -32,8 +32,6 @@ describe("a backup", () => {
 
     expect(event.outcome).toBe("ok");
     expect(event.detail).toMatch(/^Snapshot snap2aaa, 2\.5 MB added\. Down \d+ s/);
-    // No drain: strut refuses nothing; Caddy holds requests while it is stopped.
-    expect(strut.calls).toEqual([]);
     expect(stack.calls).toEqual(["stop neo4j redis bifrost strut stadeum-ui", "up --no-recreate neo4j redis bifrost strut stadeum-ui"]);
     expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
     expect(envSeen).toBe("NEO4J_PASSWORD=secret\n");
@@ -76,7 +74,6 @@ describe("a backup", () => {
     expect(event.outcome).toBe("failed");
     expect(event.detail).toMatch(/Could not open the backup repository: wrong password/);
     expect(stack.calls).toEqual([]);
-    expect(strut.calls).toEqual([]);
   });
 
   it("makes the repository on first use", async () => {

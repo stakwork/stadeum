@@ -34,7 +34,7 @@ function handedOver(stack: FakeStack, files: Files) {
 }
 
 const apply = (stack: FakeStack, strut: FakeStrut, next: Files, confirmed: string[] = [], previous = "sha256:ops-1") =>
-  applyRelease(deps(stack, strut).d, { next, previous, confirmed: new Set(confirmed), drainMinutes: 30 });
+  applyRelease(deps(stack, strut).d, { next, previous, confirmed: new Set(confirmed) });
 
 describe("planning a release", () => {
   it("says which stack files and image pins change, touching nothing", async () => {
@@ -69,7 +69,7 @@ describe("planning a release", () => {
 });
 
 describe("applying a release", () => {
-  it("drains strut, writes the files, recreates what they change, and leaves .env and local.yml alone", async () => {
+  it("writes the files, recreates what they change, and leaves .env and local.yml alone", async () => {
     const stack = FakeStack.onFiles();
     const strut = new FakeStrut();
     const local = stack.read("local.yml");
@@ -84,8 +84,6 @@ describe("applying a release", () => {
     expect(stack.read("local.yml")).toBe(local);
     // caddy for the Caddyfile it mounts, stadeum-ui for its image and config, ops for its image. Not bootstrap: a one-shot.
     expect(stack.calls).toEqual(["up --recreate caddy stadeum-ui ops"]);
-    expect(strut.calls[0]).toMatch(/^drain 60 updating release ops-1 → ops-2/);
-    expect(strut.calls.at(-1)).toBe("lift");
     expect(stack.containers.get("ops")).toBe("sha256:ops-2");
     expect(stack.containers.get("stadeum-ui")).toBe("sha256:ui-2");
     expect(event?.changes?.map((c) => [c.service, c.from?.id, c.to.id])).toEqual([
@@ -94,7 +92,7 @@ describe("applying a release", () => {
     ]);
   });
 
-  it("does not drain when only stadeum-ui and ops move", async () => {
+  it("recreates only stadeum-ui and ops when nothing else changes", async () => {
     const stack = FakeStack.onFiles();
     const strut = new FakeStrut();
     const same = stack.releases.get("sha256:ops-1")!;
@@ -102,7 +100,6 @@ describe("applying a release", () => {
     const event = await apply(stack, strut, same);
     expect(event?.outcome).toBe("ok");
     expect(stack.calls).toEqual(["up --recreate stadeum-ui ops"]);
-    expect(strut.calls).toEqual([]);
   });
 
   it("pulls an image the files pin and the box lacks: every pin but Neo4j's moves with a release", async () => {
@@ -135,7 +132,6 @@ describe("applying a release", () => {
     expect(stack.containers.get("ops")).toBe("sha256:ops-1");
     expect(stack.containers.get("stadeum-ui")).toBe("sha256:stadeum-ui-1");
     expect(stack.calls.filter((c) => c.startsWith("up"))).toEqual(["up --recreate caddy stadeum-ui ops", "up --recreate caddy stadeum-ui ops"]);
-    expect(strut.calls.at(-1)).toBe("lift");
     // The images it tried are what the history holds back next time.
     expect(event?.changes?.map((c) => c.to.id)).toEqual(["sha256:ui-2", "sha256:ops-2"]);
   });

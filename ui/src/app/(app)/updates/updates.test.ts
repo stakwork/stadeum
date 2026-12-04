@@ -81,10 +81,8 @@ describe("Update now", () => {
     expect(asked?.kind).toBe("update");
     await opsSays({ phase: "checking" });
     expect(await shown("update")).toMatchObject({ state: "working", step: { phase: "checking" } });
-    await opsSays({ phase: "draining", detail: "updating strut 5c3fb86 → d306035: waiting on 1 run and 0 chats" });
-    expect(await shown("update")).toMatchObject({ state: "working", step: { phase: "draining", detail: "updating strut 5c3fb86 → d306035: waiting on 1 run and 0 chats" } });
     await opsSays({ phase: "updating", detail: "strut 5c3fb86 → d306035" });
-    expect(await shown("update")).toMatchObject({ state: "working", step: { phase: "updating" } });
+    expect(await shown("update")).toMatchObject({ state: "working", step: { phase: "updating", detail: "strut 5c3fb86 → d306035" } });
 
     // It records what it did, then says it is done.
     await opsRecords("ok", "Updated strut 5c3fb86 → d306035 in 1 min.");

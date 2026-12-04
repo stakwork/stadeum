@@ -204,7 +204,7 @@ checked".
   platforms; `scripts/promote.sh mothership [version]` runs it for the
   newest release, or the one named, and checks the tag moved. Every model
   call strut makes goes through the gateway, so ops moves it in strut's
-  group (`stadeum.ops.update: strut`): one drain, one health check, one
+  group (`stadeum.ops.update: strut`): one restart, one health check, one
   rollback. A release's tag in `MOTHERSHIP_TAG` (`v0.5.0`) pins a box's;
   the old `BIFROST_TAG` is no longer read. A release of its that moves
   Bifrost can migrate `config.db` and `logs.db` one way (next): ops's
@@ -386,7 +386,7 @@ checked".
   digest, and refuses one without both platforms; `scripts/promote.sh voice
   [version]` runs it for the newest release, or the one named, and checks
   the tag moved. The service speaks strut's turn and call contracts, so ops
-  moves it in strut's group (`stadeum.ops.update: strut`): one drain, one
+  moves it in strut's group (`stadeum.ops.update: strut`): one restart, one
   health check, one rollback for the three. A release's tag in `VOICE_TAG`
   (`0.43`) pins a box's.
 - **A call** (strut `plans/private-voice.md` §4.1). The person's browser
@@ -1115,7 +1115,7 @@ checked".
   (`ops/Dockerfile.dockerignore`).
 - **No port.** It starts every connection itself: stadeum-ui
   (`STADEUM_UI_URL`) for its settings and to post back, strut (`STRUT_URL`)
-  for the drain and the health check, both with `SHARED_API_TOKEN` as
+  for the health check, both with `SHARED_API_TOKEN` as
   Bearer. Healthcheck: a heartbeat file its loop writes every 15 s.
 - **The Docker socket**, mounted here and nowhere else. ops drives the
   containers with `docker compose`, run against the files and env file the
@@ -1141,17 +1141,17 @@ checked".
 
 **Its settings** live in stadeum-ui's database (`OpsSettings`), set on the
 admin pages Updates and Backups: the daily window (start, end, IANA time
-zone; default 03:00–05:00 UTC), how long to wait for strut to go idle
-(default 30 min), whether updates and backups run on their own, and the
-backup destination. The destination's credentials and restic's password are
-encrypted under `STADEUM_ENCRYPTION_KEY`, as the org key is.
+zone; default 03:00–05:00 UTC), whether updates and backups run on their
+own, and the backup destination. The destination's credentials and
+restic's password are encrypted under `STADEUM_ENCRYPTION_KEY`, as the org
+key is.
 
 **The contract** (`ops/src/contract.ts`, copied in
 `ui/src/lib/ops/contract.ts`), every call by ops, with the deployment key:
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/ops/settings` | The window, the wait, updates on or off, the destination (decrypted), the admin's open requests (check, update, back up now, and `confirm` with the image references an admin agreed to), the window last run, and the images that failed their health check |
+| GET | `/api/ops/settings` | The window, updates on or off, the destination (decrypted), the admin's open requests (check, update, back up now, and `confirm` with the image references an admin agreed to), the window last run, and the images that failed their health check |
 | PUT | `/api/ops/status` | What ops is doing, every service's running image (with the digests it was pulled as) and, for one on a channel, what its registry said the tag names (`latest`: when, the digest, whether it runs, a newer one's commit and build time, or why the check failed), the release that runs and what the channel's would change (files, pins, what holds it), the newest snapshots, and the requests it answered |
 | POST | `/api/ops/history` | What it did: an update (with each image's from and to), a rollback, a backup (its snapshot), a restore |
 
@@ -1209,17 +1209,17 @@ across stadeum-ui's own restart.
    15 s and 30 s later: a registry slow to answer once (ghcr's "timeout
    awaiting response headers") would otherwise cost the night's update.
    A release's images are pulled the same way.
-2. If any differ: a group with strut in it turns on strut's drain
-   (`PUT /drain {reason, minutes}`, strut `specs/API.md` §8.1) and polls
-   `GET /drain` until `idle`, at most the wait. Runs still going then resume
-   after the restart (strut auto-resumes). `minutes` is the wait plus 30, so
-   a drain whose ops died lifts by itself.
-3. `compose up -d --no-deps --wait`: recreate what changed and wait for the
-   containers' healthchecks; then strut's `GET /health` with the key.
-4. Unhealthy: tag the images it replaced back onto the reference and
+2. If any differ: `compose up -d --no-deps --wait`: recreate what changed
+   and wait for the containers' healthchecks; then strut's `GET /health`
+   with the key. Strut is not drained first: waiting for its runs to end
+   could take as long as the longest agent at work. The restart cuts the
+   runs it has going, and strut resumes them when it starts, an agent's
+   turn from its last finished step (strut `docs/agent-step.md`, "A turn a
+   restart cut off"). Caddy holds requests while it is down.
+3. Unhealthy: tag the images it replaced back onto the reference and
    `compose up` again. The bad image is held back (not tried again) until
    the channel moves on or an admin presses Update now.
-5. Record what changed, and lift the drain if a restart did not.
+4. Record what changed.
 
 **A release** is stadeum's channel: stadeum-ops's image, stadeum-ui's, and
 the stack files ops's image carries (`ops/src/release.ts`). The files pin
@@ -1254,8 +1254,8 @@ too.
    what compose will recreate: a service whose config hash (`compose config
    --hash`, the `com.docker.compose.config-hash` it was made with) or image
    differs, a new one, or one that bind-mounts a file that changes (a new
-   Caddyfile needs a new Caddy). It drains strut unless only stadeum-ui and
-   ops move, writes the files that change (each renamed over the old) and
+   Caddyfile needs a new Caddy). It writes the files that change (each
+   renamed over the old) and
    removes those the release dropped, then `compose up -d --no-deps
    --force-recreate --remove-orphans --wait` those services, ops among
    them, and checks strut's health with the key if strut moved.

@@ -4,10 +4,10 @@ import { join } from "node:path";
 
 import type { Container, ServiceDef, Stack } from "./compose.js";
 import type { OpsEvent } from "./contract.js";
-import { drainStrut, errorText, liftDrain, took, type Deps } from "./deps.js";
+import { errorText, took, type Deps } from "./deps.js";
 import { differs, pick, writeFiles, type Files } from "./files.js";
 import { describePruned, type Images } from "./images.js";
-import { describeChanges, healthy, releaseGroup, short } from "./update.js";
+import { describeChanges, healthy, short } from "./update.js";
 
 /**
  * A stadeum release: stadeum-ops's image, the stack files it carries
@@ -26,8 +26,8 @@ import { describeChanges, healthy, releaseGroup, short } from "./update.js";
  *   3. Pull what the files name and the box lacks. Compare each service's
  *      config hash and image with its container's, and see which mount a
  *      file that changes: those are what compose recreates.
- *   4. Drain strut (unless only stadeum-ui and ops move), write the
- *      files, `compose up` what changes, and check health.
+ *   4. Write the files, `compose up` what changes, and check health.
+ *      Strut is not drained: a restart cuts its runs and it resumes them.
  *   5. Unhealthy: put the previous release's files back (its ops image
  *      carries them), tag the images that ran back on, and `compose up`
  *      again.
@@ -113,7 +113,6 @@ export interface ApplyOptions {
   previous?: string;
   /** Image references an admin confirmed: a held service may move to these. */
   confirmed: ReadonlySet<string>;
-  drainMinutes: number;
   /** Old images: what moved is kept as `ops-previous`, and what nothing keeps goes at the end. */
   images?: Images;
 }
@@ -209,9 +208,6 @@ export async function applyRelease(d: Deps, o: ApplyOptions): Promise<OpsEvent |
   ]
     .filter(Boolean)
     .join("; ");
-  const ours = new Set(releaseGroup(current, stack.self).map((s) => s.name));
-  const drain = gone.length > 0 || affected.some((n) => !ours.has(n));
-  const drained = drain && (await drainStrut(d, `updating ${what}`, o.drainMinutes));
   const images = changes.length ? ` (${describeChanges(changes)})` : "";
   /** Remove what nothing keeps now, and say so in the history line. */
   const prune = async (e: OpsEvent): Promise<OpsEvent> => {
@@ -252,7 +248,5 @@ export async function applyRelease(d: Deps, o: ApplyOptions): Promise<OpsEvent |
     } catch (err2) {
       return event("failed", `Release ${release} did not come up healthy, and putting the previous one back failed too: ${errorText(err2)}. First: ${why}`, changes);
     }
-  } finally {
-    if (drained) await liftDrain(d);
   }
 }

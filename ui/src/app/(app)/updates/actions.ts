@@ -13,7 +13,6 @@ export async function saveSchedule(_prev: FormState, form: FormData): Promise<Fo
     start: String(form.get("start") ?? ""),
     end: String(form.get("end") ?? ""),
     timeZone: String(form.get("timeZone") ?? ""),
-    drainMinutes: Number(form.get("drainMinutes")),
     enabled: form.get("enabled") === "on",
   });
   if (!saved.ok) return { error: saved.error };

@@ -24,7 +24,7 @@ import { resticError, WARMUP_TAG, type ResticApi } from "./restic.js";
  * instead, and Caddy holds each request for up to two minutes and sends
  * it on when the service is back (stack/caddy/Caddyfile, `hold_while_down`).
  * Runs strut had going are resumed by strut when it starts (as after an
- * update that cannot wait for them).
+ * update).
  *
  * The snapshot, its layout and the restore are as they always were.
  *

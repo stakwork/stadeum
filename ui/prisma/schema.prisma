@@ -119,8 +119,6 @@ model OpsSettings {
   windowStart    String   @default("03:00")
   windowEnd      String   @default("05:00")
   timeZone       String   @default("UTC")
-  /// How long to wait for strut to go idle before a restart.
-  drainMinutes   Int      @default(30)
   updatesEnabled Boolean  @default(true)
   backupsEnabled Boolean  @default(true)
   /// s3 | azure | gcs | b2 | local (lib/ops/destination.ts); null until the admin picks one.

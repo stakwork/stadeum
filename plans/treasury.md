@@ -36,7 +36,7 @@ first boot, with nothing to set up, as a swarm can.
 | One account, one container | **agreed.** A second daemon on the same seed knocks the first off the broker. A restore onto a new box while the old one still runs does exactly that, so the restore says so, in `scripts/install.sh` and on the Backups page's restore kit. |
 | The tokens | **agreed.** `scripts/init-env.sh` generates `DAEMON_ADMIN_TOKEN`, `DAEMON_RECEIVE_TOKEN` and `DAEMON_PAY_TOKEN`, three different values (the daemon and strut each refuse two equal ones). The admin token goes to the treasury alone; no service holds it. Since 2026-11-16 a fourth, `DAEMON_MESSAGE_TOKEN`, opens the daemon's DM routes only, for Support (strut `plans/support-chat.md` §8); it is optional, and strut gets it only along with the wallet. Since 2026-11-18 a fifth, `STRUT_HOST_KEY`, goes the other way: strut's `sphinx` host key, with which the treasury hands strut each DM (strut `plans/people-and-hosts.md` §5). |
 | The channel | **agreed.** `sphinx-daemon:${TREASURY_TAG:-stable}`. `stable` is moved by stakwork/sphinx's `promote-daemon.yml`, run with `scripts/promote.sh daemon`, never `latest` (rule 7). |
-| Its update group | **built.** `stadeum.ops.update: strut`, as voice: strut's payer and the daemon's wallet routes are one contract, so they move in one drain, one health check, one rollback. A recreate keeps the volume. |
+| Its update group | **built.** `stadeum.ops.update: strut`, as voice: strut's payer and the daemon's wallet routes are one contract, so they move in one restart, one health check, one rollback. A recreate keeps the volume. |
 | Stadeum's pages | **agreed (2026-11-12).** None in this work. Later, Earnings among the org's admin pages, as a framed strut app (§6, since built). |
 | Existing boxes | **agreed (2026-11-12).** There is one box; its admin runs the installer (`scripts/install.sh`) again once after the release, which runs the release's `init-env.sh`. Ops does not write `.env`. |
 | The alias | **Replaced (2026-11-16)** by strut's `plans/support-chat.md`, ruling 2: plain **"Support"** on every box, the contact workers DM from Peel. **Then (2026-11-19)** the org's name and "Support" (`STADEUM_ORG_NAME`, e.g. "Stakwork Support"; plain "Support" without one), so a worker in two boxes tells them apart. Was: `treasury` on every box (agreed 2026-11-12). |
@@ -101,11 +101,11 @@ rule 4 and `docs/stack-spec.md` each say this in a line, pointing here.
   tokens, as it carries every other secret. Lose both the volume and every
   snapshot and the sats are gone; nothing else holds them.
 - **Stopped for the snapshot.** `wallet.jsonl` is appended as payments
-  settle; stopping the treasury (it stops cleanly on SIGTERM) for the few
-  minutes strut is already drained keeps the file whole. Strut sells
-  nothing while drained, so the only cost is an invoice made before the
-  drain and paid during the stop: the LSP fails it back and the payer pays
-  again once it is up, within the invoice's expiry.
+  settle; stopping the treasury (it stops cleanly on SIGTERM) with strut
+  for the seconds of the snapshot keeps the file whole. Strut sells
+  nothing while stopped, so the only cost is an invoice made before the
+  stop and paid during it: the LSP fails it back and the payer pays again
+  once it is up, within the invoice's expiry.
 - **The proof.** `scripts/backup-restore-e2e.sh` starts the treasury, lets
   it make its account, backs up, wipes the volume, restores, and checks the
   account's files come back byte for byte and the daemon connects again

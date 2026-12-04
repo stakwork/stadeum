@@ -10,14 +10,12 @@ export function ScheduleForm({
   start,
   end,
   timeZone,
-  drainMinutes,
   enabled,
   zones,
 }: {
   start: string;
   end: string;
   timeZone: string;
-  drainMinutes: number;
   enabled: boolean;
   zones: string[];
 }) {
@@ -42,11 +40,6 @@ export function ScheduleForm({
             </Select>
           </Labelled>
         </div>
-      </div>
-      <div className="max-w-[260px]">
-        <Labelled id="drain-minutes" label="Wait for runs to finish, at most" hint="Minutes. Runs still going resume after the restart.">
-          <input id="drain-minutes" name="drainMinutes" type="number" min={1} max={600} required defaultValue={drainMinutes} className={fieldClass} />
-        </Labelled>
       </div>
       <label className="flex items-start gap-3 text-[14.5px] text-ink">
         <input type="checkbox" name="enabled" defaultChecked={enabled} className="mt-1 size-4 accent-[var(--accent)]" />

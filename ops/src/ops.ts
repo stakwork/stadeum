@@ -354,7 +354,7 @@ export class Ops {
     const { groups, release } = await this.check(force ? new Set() : failed);
     const events: OpsEvent[] = [];
     for (const { group, checks } of groups) {
-      const event = await updateGroup(this.deps, group, checks, { force, failed, drainMinutes: settings.drainMinutes });
+      const event = await updateGroup(this.deps, group, checks, { force, failed });
       if (!event) continue;
       events.push(event);
       // What ran before is `ops-previous` now; a rollback keeps it all as it was.

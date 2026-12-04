@@ -168,13 +168,11 @@ async function main(argv: string[]): Promise<number> {
     case "hand-over": {
       // Let the ops that handed over finish what it was saying; from here it waits for this one.
       await sleep(3_000);
-      const drainMinutes = (await stadeum.settings().catch(() => null))?.drainMinutes ?? 30;
       await ops.refresh();
       const event = await applyRelease(ops.deps, {
         next: readFiles(RELEASE_STACK),
         ...(arg && !arg.startsWith("--") ? { previous: arg } : {}),
         confirmed: new Set((flag("--confirm") ?? "").split(",").filter(Boolean)),
-        drainMinutes,
         images: ops.images,
       }).catch((err) => {
         const at = new Date().toISOString();
