@@ -11,6 +11,8 @@ import { SETTINGS, settingsPage, type SettingsItem } from "./settings-nav";
 
 export interface RailProps {
   orgName: string;
+  /** The org's logo (an image URL), or null for the stadeum mark. */
+  logo: string | null;
   /** The top item, `/`: the assistant's title, or "Home" without one. */
   home: string;
   /** Strut's other apps in the rail, in launcher order: every one but those an admin unpinned (an admin-only one in an admin's rail alone). */
@@ -27,7 +29,7 @@ export interface RailProps {
  * On phones the rail folds behind a menu button and, when opened, sits
  * above the page in the flow: it pushes content down, never covers it.
  */
-export function Rail({ orgName, home, apps, admin, person }: RailProps) {
+export function Rail({ orgName, logo, home, apps, admin, person }: RailProps) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -39,7 +41,7 @@ export function Rail({ orgName, home, apps, admin, person }: RailProps) {
   return (
     <>
       <div className="flex items-center justify-between border-b border-rule px-4 py-3 md:hidden">
-        <Wordmark orgName={orgName} small />
+        <Wordmark orgName={orgName} logo={logo} small />
         {showCall && (
           <span className="mr-2 ml-auto">
             <CallRailCard compact />
@@ -111,7 +113,7 @@ export function Rail({ orgName, home, apps, admin, person }: RailProps) {
         ) : (
           <>
             <div className="hidden px-3 md:block">
-              <Wordmark orgName={orgName} />
+              <Wordmark orgName={orgName} logo={logo} />
             </div>
 
             <div className="flex flex-col gap-0.5">
@@ -170,11 +172,16 @@ function SettingsSection({
   );
 }
 
-function Wordmark({ orgName, small }: { orgName: string; small?: boolean }) {
+function Wordmark({ orgName, logo, small }: { orgName: string; logo: string | null; small?: boolean }) {
   return (
     <Link href="/" className="flex flex-col gap-0.5 text-ink">
       <span className="flex items-center gap-2">
-        <LogoMark size={small ? 22 : 24} />
+        {logo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logo} alt="" className={`${small ? "size-[22px]" : "size-6"} object-contain`} />
+        ) : (
+          <LogoMark size={small ? 22 : 24} />
+        )}
         <span className={`font-serif leading-none tracking-[-0.02em] ${small ? "text-[22px]" : "text-[24px]"}`}>
           stadeum
         </span>

@@ -6,6 +6,7 @@ import { Rail } from "@/components/rail";
 import { adminApps, listApps, railApps } from "@/lib/apps";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { orgLogo } from "@/lib/org-logo";
 import { isAdmin, isRole, roleLabel } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { HomeFrame } from "./apps/home-frame";
@@ -13,10 +14,11 @@ import { strutOrigin } from "./apps/app-frame";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, image } = await requireSession();
-  const [apps, admins, mothership] = await Promise.all([
+  const [apps, admins, mothership, logo] = await Promise.all([
     listApps(),
     adminApps(user.role),
     db.mothershipUser.findUnique({ where: { userId: user.id } }),
+    orgLogo(),
   ]);
   const access = describeDelegation(mothership);
   const home = apps?.find((a) => a.assistant);
@@ -28,6 +30,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex min-h-dvh flex-col md:flex-row">
         <Rail
           orgName={env.orgName()}
+          logo={logo}
           home={home?.title ?? "Home"}
           apps={rail.apps.filter((a) => !a.assistant).map((a) => ({ title: a.title, href: a.href }))}
           admin={isAdmin(user.role)}

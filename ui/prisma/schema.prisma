@@ -81,6 +81,9 @@ model Org {
   /// The apps an admin took out of the rail: a JSON list of strut's app
   /// names. Every other app strut lists is in it, so a new one is (lib/app-pins.ts).
   unpinnedApps        String?
+  /// The org's logo, shown beside the wordmark in the rail: an https URL or a
+  /// small image as a data URL (lib/org-logo.ts). Null: the stadeum mark.
+  logo                String?
   updatedAt           DateTime  @updatedAt
 }
 
