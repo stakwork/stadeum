@@ -14,6 +14,9 @@ export type Theme = "light" | "dark";
 /** A palette's colors, in strut's order (strut `src/brand.ts`). */
 export const PALETTE_FIELDS = ["background", "muted", "card", "text", "textMuted", "border", "success", "warning", "danger"] as const;
 
+/** Semantic status colors within a palette. */
+export const STATUS_FIELDS = ["success", "warning", "danger"] as const;
+
 const HEX = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /** `#rgb`, `#rrggbb`, or either without the `#`, as lowercase `#rrggbb`; null for anything else. */
@@ -376,13 +379,27 @@ export const TEXT_CONTRAST = 4.5;
 /** Each pair of a theme's page that reads under 4.5:1, with its ratio. */
 export function contrastProblems(brand: StrutBrand, theme: Theme): Array<{ what: string; ratio: number }> {
   const t = kitTokens(brand, theme);
+  const bg = t["--k-background"]!;
+  const card = t["--k-card"]!;
   const pairs: Array<[string, string, string]> = [
-    ["Text", t["--k-foreground"]!, t["--k-background"]!],
-    ["Secondary text", t["--k-muted-foreground"]!, t["--k-background"]!],
-    ["Text on a card", t["--k-foreground"]!, t["--k-card"]!],
+    ["Text", t["--k-foreground"]!, bg],
+    ["Secondary text", t["--k-muted-foreground"]!, bg],
+    ["Text on a card", t["--k-foreground"]!, card],
     ["Text on choices", t["--k-foreground"]!, t["--k-muted"]!],
     ["Button text", t["--k-primary-foreground"]!, t["--k-primary"]!],
   ];
+  for (const [label, key] of [
+    ["Success", "--k-success"],
+    ["Warning", "--k-warning"],
+    ["Danger", "--k-danger"],
+  ] as const) {
+    const color = t[key]!;
+    if (!color.startsWith("#")) continue;
+    const onBg = bg.startsWith("#") ? contrast(color, bg) : Infinity;
+    const onCard = card !== bg && card.startsWith("#") ? contrast(color, card) : Infinity;
+    if (onCard < onBg) pairs.push([`${label} on a card`, color, card]);
+    else pairs.push([label, color, bg]);
+  }
   return pairs
     .filter(([, a, b]) => a.startsWith("#") && b.startsWith("#"))
     .map(([what, a, b]) => ({ what, ratio: contrast(a, b) }))
@@ -404,7 +421,7 @@ export const PALETTE_PRESETS: ReadonlyArray<PalettePreset> = [
       color: "#23436b",
       colorDark: "#9db7d9",
       palette: {
-        light: { background: "#f6f4ee", muted: "#ece8de", card: "#ffffff", text: "#1b1a17", textMuted: "#5f5b52", border: "#e4e0d6" },
+        light: { background: "#f6f4ee", muted: "#ece8de", card: "#ffffff", text: "#1b1a17", textMuted: "#5f5b52", border: "#e4e0d6", danger: "#d40015" },
         dark: { background: "#161513", muted: "#2a2824", card: "#1f1e1b", text: "#eeebe4", textMuted: "#a19b8f", border: "#34322d" },
       },
     },
@@ -416,7 +433,17 @@ export const PALETTE_PRESETS: ReadonlyArray<PalettePreset> = [
       color: "#d0ff4f",
       scheme: "dark",
       palette: {
-        dark: { background: "#0d3b29", muted: "#21503c", card: "#1a4a35", text: "#f2f5ee", textMuted: "#a7c2b1", border: "#2a5c46" },
+        dark: {
+          background: "#0d3b29",
+          muted: "#21503c",
+          card: "#1a4a35",
+          text: "#f2f5ee",
+          textMuted: "#a7c2b1",
+          border: "#2a5c46",
+          success: "#6ee7b7",
+          warning: "#f5d87a",
+          danger: "#fca5a5",
+        },
       },
     },
   },

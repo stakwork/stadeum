@@ -25,6 +25,7 @@ import {
   sameBrand,
   samePalette,
   shownTheme,
+  STATUS_FIELDS,
   SWATCHES,
   textOn,
   textOnColor,
@@ -663,7 +664,7 @@ const PALETTE_TOKENS: Record<keyof StrutPalette, string> = {
 /**
  * One theme's page colors, picked from a background and the color: the
  * background derives cards, fills, text and lines in its own hue, and
- * Advanced sets any of them, or the status colors, by hand.
+ * Advanced sets any of them by hand (status colors are under States).
  */
 function CustomPalette({
   brand,
@@ -727,7 +728,7 @@ function CustomPalette({
           Advanced
         </summary>
         <div className="mt-4 grid gap-x-6 gap-y-4 @md:grid-cols-2">
-          {PALETTE_FIELDS.filter((k) => k !== "background").map((k) => (
+          {PALETTE_FIELDS.filter((k) => k !== "background" && !(STATUS_FIELDS as readonly string[]).includes(k)).map((k) => (
             <ColorField
               key={k}
               label={PALETTE_LABELS[k]}
