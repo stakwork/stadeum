@@ -299,7 +299,7 @@ describe("deriving page colors from a background", () => {
     expect(contrastProblems({ palette: { dark: { ...FOREST.palette!.dark, warning: "#6b4f00" } } }, "dark").map((p) => p.what)).toEqual(["Warning on a card"]);
     expect(contrastProblems({ palette: { light: { ...PALETTE_PRESETS[0]!.brand.palette!.light, danger: "#e30117" } } }, "light").map((p) => p.what)).toEqual(["Danger"]);
     // Without tuned status colors on Forest, the kit's default dark danger (#ff6668) falls short on the card.
-    const { danger: _ignored, ...forestNoDanger } = FOREST.palette!.dark!;
+    const forestNoDanger = { ...FOREST.palette!.dark!, danger: undefined };
     expect(contrastProblems({ palette: { dark: forestNoDanger } }, "dark").map((p) => p.what)).toEqual(["Danger on a card"]);
     for (const p of PALETTE_PRESETS) for (const t of ["light", "dark"] as const) if (p.brand.palette?.[t]) expect(contrastProblems(p.brand, t), `${p.name} ${t}`).toEqual([]);
     // Forest's status colors read at >= 4.5:1 on both background and card.

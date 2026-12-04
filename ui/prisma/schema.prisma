@@ -69,6 +69,10 @@ model Org {
   /// provider's): JSON `{ "<provider>/<id>": { input, output } }`, USD per
   /// million tokens. Pushed to the gateway's price table.
   modelPrices         String?
+  /// The providers the box's host gives (lib/models/given.ts) whose key an
+  /// admin set in place of the host's: a JSON list of the gateway's names.
+  /// Upkeep leaves each to the admin until they take the host's back.
+  ownKeys             String?
   /// Each person's spending limit in USD unless they have their own (User.spendLimitUsd).
   /// Null: lib/mothership/constants.ts DEFAULT_CUSTOMER_BUDGET_USD.
   spendLimitUsd       Float?

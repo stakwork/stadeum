@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "@/lib/db";
+import { governanceClient } from "@/lib/mothership/admin-credentials";
 import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
 import { ensureVirtualKey } from "@/lib/mothership/virtual-key";
 import { startFakeStack, type FakeKey, type FakeStack } from "@/test/fake-stack";
 import { allowProviderModels, applyModels, modelsView, STRUT_DEFAULT_MODEL, STRUT_MODELS } from "./apply";
 import { gatewayIssuer, IDENTITY_TOKEN_FILE } from "./federation";
-import { GIVEN_REFUSAL } from "./given";
+import { GIVEN_REFUSAL, ownKeys } from "./given";
 import {
   addOtherProvider,
   applyGivenProviders,
@@ -17,6 +18,7 @@ import {
   providerSays,
   providerStates,
   removeProviderKey,
+  restoreGivenKey,
   setProviderFederation,
   setProviderKey,
 } from "./providers";
@@ -325,8 +327,7 @@ describe("providers given at install", () => {
     expect(states.find((s) => s.id === "gemini")!.given).toBeUndefined();
   });
 
-  it("refuses an admin's change or removal, and still tests the key", async () => {
-    await expect(setProviderKey("openai", "sk-good-mine")).rejects.toThrow(GIVEN_REFUSAL);
+  it("refuses an admin's removal, and still tests the key", async () => {
     await expect(removeProviderKey("openai")).rejects.toThrow(GIVEN_REFUSAL);
     expect(slot("openai").value).toBe("sk-good-given-openai");
     expect(await checkProviderKey("openai")).toMatchObject({ check: { ok: true } });
@@ -350,6 +351,47 @@ describe("providers given at install", () => {
     await applyGivenProviders();
     expect(net("openai").base_url).toBeUndefined();
     expect(net("openai").allow_private_network).toBeUndefined();
+  });
+
+  it("takes an admin's own key in place of the host's, at the provider's own address, and upkeep leaves it", async () => {
+    give([{ provider: "openai", key: "sk-good-given-openai", url: "https://models.example.com/openai" }]);
+    await applyGivenProviders();
+    const state = await setProviderKey("openai", "sk-good-mine-openai");
+    expect(state).toMatchObject({ given: true, own: true, preview: "sk-****enai", check: { ok: true } });
+    expect(fake.state.providerKeys.get("openai")).toHaveLength(1);
+    expect(slot("openai").value).toBe("sk-good-mine-openai");
+    expect(net("openai").base_url).toBeUndefined();
+    expect([...(await ownKeys())]).toEqual(["openai"]);
+    // Upkeep leaves it, and the page shows it as the admin's, without the host's address.
+    expect(await applyGivenProviders()).toBe(0);
+    expect(slot("openai").value).toBe("sk-good-mine-openai");
+    expect(net("openai").base_url).toBeUndefined();
+    const shown = (await providerStates()).find((s) => s.id === "openai")!;
+    expect(shown).toMatchObject({ given: true, own: true });
+    expect(shown.baseUrl).toBeUndefined();
+    // Replaced again, it stays the admin's; removing it is still refused.
+    expect(await setProviderKey("openai", "sk-wrong-mine")).toMatchObject({ own: true, check: { ok: false } });
+    await expect(removeProviderKey("openai")).rejects.toThrow(GIVEN_REFUSAL);
+  });
+
+  it("takes the host's key back: its address and key, at once, and upkeep's again", async () => {
+    const state = await restoreGivenKey("openai");
+    expect(state).toMatchObject({ given: true, baseUrl: "https://models.example.com/openai", check: { ok: true } });
+    expect(state.own).toBeUndefined();
+    expect(slot("openai").value).toBe("sk-good-given-openai");
+    expect(net("openai").base_url).toBe("https://models.example.com/openai");
+    expect((await ownKeys()).size).toBe(0);
+    expect(await applyGivenProviders()).toBe(1);
+    await expect(restoreGivenKey("gemini")).rejects.toThrow("Your host gives no key");
+  });
+
+  it("puts the host's key back when the gateway refuses the admin's", async () => {
+    const c = await governanceClient();
+    vi.spyOn(c, "updateProviderKey").mockRejectedValueOnce(new Error("refused"));
+    await expect(setProviderKey("openai", "sk-good-mine-openai", c)).rejects.toThrow("refused");
+    expect(slot("openai").value).toBe("sk-good-given-openai");
+    expect(net("openai").base_url).toBe("https://models.example.com/openai");
+    expect((await ownKeys()).size).toBe(0);
   });
 });
 
@@ -417,7 +459,7 @@ describe("Anthropic without a key", () => {
     expect(fake.state.providerKeys.get("anthropic")).toHaveLength(0);
   });
 
-  it("is given at install, as a host's federation: written by upkeep, shown as given, not changed here", async () => {
+  it("is given at install, as a host's federation: written by upkeep, shown as given; an admin's own key takes its place until the host's is back", async () => {
     process.env.STADEUM_MODEL_PROVIDERS = JSON.stringify([
       { provider: "anthropic", federation: { organization_id: ORG, federation_rule_id: "fdrl_good2", service_account_id: "svac_box2" } },
     ]);
@@ -425,8 +467,18 @@ describe("Anthropic without a key", () => {
     expect(slot("anthropic")).toMatchObject({ value: "", anthropic_key_config: { workload_identity: { federation_rule_id: "fdrl_good2" } } });
     const anthropic = (await providerStates()).find((p) => p.id === "anthropic")!;
     expect(anthropic).toMatchObject({ given: true, federation: { ruleId: "fdrl_good2", serviceAccountId: "svac_box2" }, check: { ok: true } });
-    await expect(setProviderFederation("anthropic", good)).rejects.toThrow(GIVEN_REFUSAL);
-    await expect(setProviderKey("anthropic", "sk-good-mine")).rejects.toThrow(GIVEN_REFUSAL);
+    await expect(removeProviderKey("anthropic")).rejects.toThrow(GIVEN_REFUSAL);
+    // The admin's own key: upkeep and the recheck leave it alone.
+    expect(await setProviderKey("anthropic", "sk-good-mine-1234")).toMatchObject({ own: true, preview: "sk-****1234", check: { ok: true } });
+    expect(await applyGivenProviders()).toBe(0);
+    expect(await recheckGivenFederation()).toBe(true);
+    expect((await providerStates()).find((p) => p.id === "anthropic")).toMatchObject({ given: true, own: true, preview: "sk-****1234" });
+    // Their own federation in its place, the same way.
+    expect(await setProviderFederation("anthropic", good)).toMatchObject({ own: true, federation: { ruleId: "fdrl_good1" } });
+    expect(await applyGivenProviders()).toBe(0);
+    // The host's back.
+    expect(await restoreGivenKey("anthropic")).toMatchObject({ given: true, federation: { ruleId: "fdrl_good2" }, check: { ok: true } });
+    expect((await ownKeys()).size).toBe(0);
     delete process.env.STADEUM_MODEL_PROVIDERS;
   });
 

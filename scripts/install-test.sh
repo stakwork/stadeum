@@ -282,11 +282,14 @@ echo "ok - a move replaces the name and the bounce, and adds the old name"
 # it as they are; and without one, the old name gets none of that.
 if docker info >/dev/null 2>&1; then
   caddy_image=$(grep -m1 -oE 'caddy:[0-9.]+-alpine' "$ROOT/stack/stadeum.yml")
-  # caddy_env OLD: the caddy service's environment as compose makes it, with HOST and OLD_HOST.
+  # caddy_env OLD NAME [box]: the caddy service's environment as compose makes it, with HOST and
+  # OLD_HOST. `box`: without stack/dev.yml, so https as on a box.
   caddy_env() {
+    local files=(-f "$ROOT/stack/stadeum.yml")
+    [ "${3:-}" = box ] || files+=(-f "$ROOT/stack/dev.yml")
     "$ROOT/scripts/init-env.sh" "$WORK/caddy.env" >/dev/null
     { grep -vE '^(HOST|OLD_HOST)=' "$WORK/caddy.env"; echo HOST=new.localhost; [ -z "$1" ] || echo "OLD_HOST=$1"; } >"$WORK/caddy-$2.env"
-    docker compose --env-file "$WORK/caddy-$2.env" -f "$ROOT/stack/stadeum.yml" -f "$ROOT/stack/dev.yml" config --format json 2>"$WORK/compose.err" |
+    docker compose --env-file "$WORK/caddy-$2.env" "${files[@]}" config --format json 2>"$WORK/compose.err" |
       python3 -c 'import json,sys; [print(f"{k}={v}") for k,v in json.load(sys.stdin)["services"]["caddy"]["environment"].items()]' ||
       fail "compose did not make caddy's environment: $(cat "$WORK/compose.err")"
   }
@@ -329,6 +332,59 @@ if docker info >/dev/null 2>&1; then
   done
   docker rm -f "stadeum-install-test-plain-$$" >/dev/null
   echo "ok - Caddy serves the old name's three names after a move, and nothing without one"
+
+  # 15. An app's own domain, over https as on a box. The Caddyfile as it is
+  # but for one line (`local_certs`: Caddy's own CA signs, since no ACME
+  # server can reach a test), and a stand-in strut that lists app.localhost
+  # alone: the listed name gets its certificate at the first request and is
+  # strut's, under the name it was asked for; a name nothing lists gets no
+  # certificate; and the box's own names are served as before.
+  net="stadeum-install-test-net-$$"
+  # `|| true`: under `set -e` a command that fails in the trap ends the script with its status,
+  # and after a pass the containers and the network are gone already.
+  trap 'docker rm -f "stadeum-install-test-domains-$$" "stadeum-install-test-strut-$$" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+  cat >"$WORK/strut.Caddyfile" <<'STRUT'
+{
+	auto_https off
+	admin off
+}
+:3000 {
+	@listed query domain=app.localhost
+	handle /public/domain {
+		respond @listed 200
+		respond 404
+	}
+	handle {
+		respond "strut for {http.request.header.X-Forwarded-Host}" 200
+	}
+}
+STRUT
+  awk '!done && /^\{$/ { print; print "\tlocal_certs"; done = 1; next } { print }' "$ROOT/stack/caddy/Caddyfile" >"$WORK/Caddyfile.local"
+  grep -q '^	local_certs$' "$WORK/Caddyfile.local" || fail "the test did not find the Caddyfile's global options"
+  caddy_env "" domains box >"$WORK/caddy-domains.vars"
+  grep -q '^SCHEME=https$' "$WORK/caddy-domains.vars" || fail "the stack file alone does not serve https"
+  docker network create "$net" >/dev/null || fail "no network for the app-domain test"
+  docker run -d --rm --name "stadeum-install-test-strut-$$" --network "$net" --network-alias strut \
+    -v "$WORK/strut.Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" >/dev/null || fail "the stand-in strut did not start"
+  docker run -d --rm --name "stadeum-install-test-domains-$$" --network "$net" --env-file "$WORK/caddy-domains.vars" \
+    -p 127.0.0.1::443 -p 127.0.0.1::80 -v "$WORK/Caddyfile.local:/etc/caddy/Caddyfile:ro" "$caddy_image" >/dev/null || fail "caddy did not start (domains)"
+  tls_port=$(docker port "stadeum-install-test-domains-$$" 443/tcp | head -1 | sed 's/.*://')
+  CADDY=$(docker port "stadeum-install-test-domains-$$" 80/tcp | head -1)
+  # secure HOSTNAME PATH: the body and the status over https, the name sent as a browser sends it.
+  secure() { curl -sk --max-time 20 -w ' %{http_code}' --resolve "$1:$tls_port:127.0.0.1" "https://$1:$tls_port$2" || true; }
+  for _ in $(seq 1 30); do
+    case "$(secure strut.new.localhost /)" in *" 200") break ;; esac
+    sleep 1
+  done
+  expect_secure() { [ "$(secure "$1" "$2")" = "$3" ] || fail "https://$1$2 answered '$(secure "$1" "$2")', not '$3' ($4): $(docker logs "stadeum-install-test-domains-$$" 2>&1 | tail -3)"; }
+  expect_secure strut.new.localhost /health "strut for strut.new.localhost:$tls_port 200" "strut's own name is served"
+  expect_secure app.localhost / "strut for app.localhost:$tls_port 200" "a listed name is strut's, under the name asked for"
+  expect_secure other.localhost / ' 000' "a name nothing lists gets no certificate"
+  expect_secure new.localhost /api/ops/settings ' 404' "HOST still refuses a box-only route"
+  expect app.localhost '/a?b=1' '308 https://app.localhost/a?b=1' "plain http goes on to https"
+  docker rm -f "stadeum-install-test-domains-$$" "stadeum-install-test-strut-$$" >/dev/null
+  docker network rm "$net" >/dev/null
+  echo "ok - Caddy fetches a certificate for a name a public app lists, and for no other"
 elif [ -n "${CI:-}" ]; then
   fail "docker is not here to run Caddy with"
 else

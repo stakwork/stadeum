@@ -1,3 +1,4 @@
+import { db } from "@/lib/db";
 import { PROVIDERS } from "@/lib/mothership/constants";
 import { federationOfFields, federationProblem, type Federation } from "./federation";
 
@@ -18,9 +19,10 @@ import { federationOfFields, federationProblem, type Federation } from "./federa
  *   STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","federation":{"organization_id":"…","federation_rule_id":"fdrl_…","service_account_id":"svac_…","workspace_id":"wrkspc_…"}}]'
  *
  * Upkeep writes each into the gateway (models/providers.ts,
- * applyGivenProviders), and the Models page shows it as given and never
- * changes it. An entry that cannot be read is left out, with a line in the
- * log.
+ * applyGivenProviders), and the Models page shows it as given. An admin may
+ * set their own key in its place (ownKeys below): upkeep then leaves it
+ * alone until they take the host's back. An entry that cannot be read is
+ * left out, with a line in the log.
  */
 export type GivenProvider = {
   /** The gateway's name for the provider. */
@@ -82,5 +84,29 @@ export function givenProviders(raw = process.env.STADEUM_MODEL_PROVIDERS): Given
 /** The gateway's names of the given providers. */
 export const givenIds = (): Set<string> => new Set(givenProviders().map((g) => g.id));
 
-/** What an admin reads when they try to change a given provider. */
-export const GIVEN_REFUSAL = "Your host sets this key. It can’t be changed here.";
+/** What an admin reads when they try to remove a given provider's key: they take the host's back instead. */
+export const GIVEN_REFUSAL = "Your host gives this key, so it can’t be removed.";
+
+/**
+ * The given providers whose key an admin set in place of the host's (the
+ * Org row's `ownKeys`). One the host no longer gives stays listed: given
+ * again, it is still the admin's.
+ */
+export async function ownKeys(): Promise<Set<string>> {
+  const org = await db.org.findUnique({ where: { id: "org" }, select: { ownKeys: true } });
+  try {
+    const v = JSON.parse(org?.ownKeys ?? "[]") as unknown;
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Mark the provider's key as the admin's own (true) or the host's again (false). */
+export async function setOwnKey(id: string, own: boolean): Promise<void> {
+  const ids = await ownKeys();
+  if (own) ids.add(id);
+  else ids.delete(id);
+  const data = { ownKeys: ids.size ? JSON.stringify([...ids].sort()) : null };
+  await db.org.upsert({ where: { id: "org" }, create: { id: "org", ...data }, update: data });
+}
