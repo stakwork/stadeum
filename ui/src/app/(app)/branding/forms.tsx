@@ -108,6 +108,17 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
 
   const ownDark = !!brand.colorDark;
   const darkShown = brand.colorDark ?? brand.color;
+  const previewTokens = {
+    ...kitTokens(brand, shown),
+    "--k-radius-sm": "calc(var(--k-radius) * 0.6)",
+    "--k-radius-md": "calc(var(--k-radius) * 0.8)",
+    "--k-radius-xl": "calc(var(--k-radius) * 1.4)",
+    fontFamily: "var(--k-font)",
+    colorScheme: shown,
+  } as React.CSSProperties;
+  const shownPalette = brand.palette?.[shown] ?? {};
+  const setShownPalette = (patch: Partial<StrutPalette>) =>
+    set({ palette: { ...brand.palette, [shown]: { ...shownPalette, ...patch } } });
 
   return (
     <>
@@ -201,9 +212,18 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
             </p>
           </Group>
 
-          <Group id="brand-color" title="Color" hint="Primary buttons, switches, the selected item and focus rings.">
+          <Group id="brand-color" title="Primary button" hint="Main action buttons, active switches, selected choices and focus rings.">
+            <div style={previewTokens} className="flex flex-wrap items-center gap-3 rounded-[12px] border border-(--k-border) bg-(--k-background) p-3.5 text-[13.5px]">
+              <span className="inline-flex h-10 items-center justify-center rounded-(--k-radius-md) bg-(--k-primary) px-4 font-semibold text-(--k-primary-foreground) shadow-xs">
+                Submit answer
+              </span>
+              <span className="inline-flex h-10 items-center justify-center rounded-(--k-radius-md) bg-(--k-primary) px-4 font-medium text-(--k-primary-foreground) opacity-50">
+                Disabled
+              </span>
+              <span className="text-[12.5px] text-(--k-muted-foreground)">Shown in the {shown} theme</span>
+            </div>
             <ColorPicker
-              label="Color"
+              label="Primary button color"
               options={LIGHT}
               value={brand.color}
               background={brand.palette?.[brand.scheme ?? "light"]?.background}
@@ -274,6 +294,152 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
               )}
             </Group>
           )}
+
+          <Group
+            id="brand-secondary"
+            title="Secondary buttons"
+            hint="Cancel, Skip, outline actions and subtle fills — drawn from the page’s fill, border and text colors."
+          >
+            <div style={previewTokens} className="flex flex-wrap items-center gap-3 rounded-[12px] border border-(--k-border) bg-(--k-background) p-3.5 text-[13.5px] text-(--k-foreground)">
+              <span className="inline-flex h-10 items-center justify-center rounded-(--k-radius-md) bg-(--k-muted) px-4 font-medium">
+                Skip
+              </span>
+              <span className="inline-flex h-10 items-center justify-center rounded-(--k-radius-md) border border-(--k-border) bg-(--k-background) px-4 font-medium shadow-xs">
+                Cancel
+              </span>
+              <span className="inline-flex h-10 items-center justify-center rounded-(--k-radius-md) px-3 font-medium text-(--k-muted-foreground)">
+                Quiet action
+              </span>
+            </div>
+            <div className="grid gap-x-6 gap-y-4 @md:grid-cols-2">
+              <ColorField
+                label="Secondary fill"
+                value={shownPalette.muted}
+                fallback={kitTokens(brand, shown)["--k-muted"]}
+                clearable
+                onChange={(muted) => setShownPalette({ muted })}
+              />
+              <ColorField
+                label="Outline border"
+                value={shownPalette.border}
+                fallback={kitTokens(brand, shown)["--k-border"]}
+                clearable
+                onChange={(border) => setShownPalette({ border })}
+              />
+              <ColorField
+                label="Quiet text"
+                value={shownPalette.textMuted}
+                fallback={kitTokens(brand, shown)["--k-muted-foreground"]}
+                clearable
+                onChange={(textMuted) => setShownPalette({ textMuted })}
+              />
+            </div>
+          </Group>
+
+          <Group
+            id="brand-states"
+            title="States"
+            hint="Consistent status colors across every app. Use amber for fixable errors and items needing attention; reserve red strictly for uncaught errors."
+          >
+            <div
+              style={previewTokens}
+              className="grid gap-3 rounded-[12px] border border-(--k-border) bg-(--k-background) p-4 text-[13px] text-(--k-foreground) @md:grid-cols-2"
+            >
+              <div className="flex flex-col gap-1.5 rounded-(--k-radius-md) border border-(--k-border) bg-(--k-card) p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">Complete</span>
+                  <span
+                    className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      color: "var(--k-success)",
+                      borderColor: "color-mix(in oklab, var(--k-success) 35%, transparent)",
+                      backgroundColor: "color-mix(in oklab, var(--k-success) 10%, transparent)",
+                    }}
+                  >
+                    Approved
+                  </span>
+                </div>
+                <span className="text-[12px] text-(--k-muted-foreground)">Completed, approved, or paid work.</span>
+              </div>
+
+              <div className="flex flex-col gap-1.5 rounded-(--k-radius-md) border border-(--k-border) bg-(--k-card) p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">In progress</span>
+                  <span
+                    className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      borderColor: "color-mix(in oklab, var(--k-primary) 40%, transparent)",
+                      backgroundColor: "color-mix(in oklab, var(--k-primary) 12%, transparent)",
+                    }}
+                  >
+                    In progress
+                  </span>
+                </div>
+                <span className="text-[12px] text-(--k-muted-foreground)">Active task, current step, or selected item.</span>
+              </div>
+
+              <div className="flex flex-col gap-1.5 rounded-(--k-radius-md) border border-(--k-border) bg-(--k-card) p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">Needs attention</span>
+                  <span
+                    className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      color: "var(--k-warning)",
+                      borderColor: "color-mix(in oklab, var(--k-warning) 35%, transparent)",
+                      backgroundColor: "color-mix(in oklab, var(--k-warning) 10%, transparent)",
+                    }}
+                  >
+                    Sent back
+                  </span>
+                </div>
+                <span className="text-[12px]" style={{ color: "var(--k-warning)" }}>
+                  To fix: retake photo with the whole page visible
+                </span>
+                <span className="text-[12px] text-(--k-muted-foreground)">Amber for fixable errors, retakes, and warnings a person can act on.</span>
+              </div>
+
+              <div className="flex flex-col gap-1.5 rounded-(--k-radius-md) border border-(--k-border) bg-(--k-card) p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">Uncaught error</span>
+                  <span
+                    className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      color: "var(--k-danger)",
+                      borderColor: "color-mix(in oklab, var(--k-danger) 35%, transparent)",
+                      backgroundColor: "color-mix(in oklab, var(--k-danger) 10%, transparent)",
+                    }}
+                  >
+                    Error
+                  </span>
+                </div>
+                <span className="text-[12px] text-(--k-muted-foreground)">Red is reserved strictly for uncaught exceptions and system failures.</span>
+              </div>
+            </div>
+
+            <div className="grid gap-x-6 gap-y-4 @md:grid-cols-2">
+              <ColorField
+                label="Complete (green)"
+                value={shownPalette.success}
+                fallback={kitTokens(brand, shown)["--k-success"]}
+                clearable
+                onChange={(success) => setShownPalette({ success })}
+              />
+              <ColorField
+                label="Needs attention (amber)"
+                value={shownPalette.warning}
+                fallback={kitTokens(brand, shown)["--k-warning"]}
+                clearable
+                onChange={(warning) => setShownPalette({ warning })}
+              />
+              <ColorField
+                label="Uncaught error (red)"
+                value={shownPalette.danger}
+                fallback={kitTokens(brand, shown)["--k-danger"]}
+                clearable
+                onChange={(danger) => setShownPalette({ danger })}
+              />
+            </div>
+          </Group>
 
           <Group id="brand-corners" title="Corners" hint="Buttons, fields, cards and the selected item.">
             <div role="radiogroup" aria-labelledby="brand-corners" className="grid grid-cols-2 gap-1 self-start rounded-[12px] bg-raised p-1 @md:inline-flex">
@@ -476,9 +642,9 @@ const PALETTE_LABELS: Record<keyof StrutPalette, string> = {
   text: "Text",
   textMuted: "Secondary text",
   border: "Lines",
-  success: "Success",
-  warning: "Warning",
-  danger: "Danger",
+  success: "Complete (green)",
+  warning: "Needs attention (amber)",
+  danger: "Uncaught error (red)",
 };
 
 /** The kit token each palette color takes the place of, for what a color left unset shows. */
