@@ -149,12 +149,14 @@ with no port. An admin sets it up on two pages in stadeum-ui.
   after each update: ops keeps what
   runs and the one before it (`…:ops-previous`), and says in the history
   what it removed and the space it freed.
-- **Backups.** In the same window, before the updates: drain strut, stop the
-  services whose files would tear (Neo4j community has no online dump), and
-  snapshot every volume (but strut's downloaded models, fetched again on a
+- **Backups.** In the same window, before the updates: a warm-up pass copies
+  the volumes with everything running (nothing refused, nothing stopped),
+  then a short quiet window (strut drained for about a minute at most, the
+  services whose files would tear stopped: Neo4j community has no online
+  dump) takes the real snapshot of only what changed since. Snapshot every volume (but strut's downloaded models, fetched again on a
   restored box) and `.env` with restic, to S3 or S3-compatible
-  storage (R2, MinIO), Azure Blob, GCS, B2, or a local folder for testing. A
-  few minutes of downtime. Kept: 7 daily, 4 weekly, 12 monthly. restic's
+  storage (R2, MinIO), Azure Blob, GCS, B2, or a local folder for testing.
+  Seconds to about a minute of downtime, not the drain-and-cold-copy half hour. Kept: 7 daily, 4 weekly, 12 monthly. restic's
   password is shown once, with a restore kit, to keep off the box.
 - **Restore**, on a new box with the kit saved as `/root/restore.env`: the
   install restores the latest snapshot before it starts, with the old box's

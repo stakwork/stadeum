@@ -1330,11 +1330,18 @@ it names and nothing else.
 **A backup**, in the window, or when an admin presses Back up now:
 
 1. Open the restic repository, making it on first use.
-2. Drain strut and wait, as above.
-3. `compose stop` the services labelled `stadeum.ops.backup: stop` (Neo4j
-   community has no online dump; SQLite and redis tear mid-write), copy the
-   env file to `/env/.env`, `restic backup /volumes /env`, and start them
-   again whatever happened. A few minutes of downtime.
+2. Warm-up: `restic backup --tag stadeum-warmup /volumes /env` with the
+   stack running. It may tear files, so it is never a restore point (the
+   tag keeps it out of listings, verification and restores). Nothing is
+   drained or stopped. A failure only costs speed.
+3. Quiet window: drain strut and wait at most one minute (the rest resume
+   after the restart), `compose stop` the services labelled
+   `stadeum.ops.backup: stop` (Neo4j community has no online dump; SQLite
+   and redis tear mid-write), copy the env file to `/env/.env`,
+   `restic backup /volumes /env`, and start them again whatever happened.
+   restic uses the warm-up as its parent and skips files unchanged since,
+   so only the delta is read: seconds of downtime. Then the warm-up
+   snapshot is forgotten.
 4. `restic forget --prune`: 7 daily, 4 weekly, 12 monthly.
 
 Destinations are restic's: S3 and S3-compatible (R2, MinIO), Azure Blob,

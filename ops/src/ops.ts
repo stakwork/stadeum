@@ -438,7 +438,6 @@ export class Ops {
     if (!settings.backups) return null;
     const restic = this.o.restic(settings.backups);
     const event = await backup(this.deps, restic, {
-      drainMinutes: settings.drainMinutes,
       host: this.o.host,
       envFile: this.o.stack.envFiles[0],
       ...this.o.paths,

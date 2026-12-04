@@ -3,14 +3,25 @@ import { join } from "node:path";
 
 import type { OpsEvent, Snapshot } from "./contract.js";
 import { drainStrut, errorText, took, type Deps } from "./deps.js";
-import { resticError, type ResticApi } from "./restic.js";
+import { resticError, WARMUP_TAG, type ResticApi } from "./restic.js";
 
 /**
  * Backups. Neo4j community has no online dump, and SQLite (stadeum-ui,
- * bifrost) and redis tear mid-write, so a snapshot is taken with them
- * stopped: drain strut and wait, stop every service labelled
- * `stadeum.ops.backup: stop`, snapshot, start them again. A few minutes
- * of downtime in the window.
+ * bifrost) and redis tear mid-write, so the snapshot that counts is taken
+ * with them stopped. What is kept short is the time they are stopped:
+ *
+ *  1. A warm-up pass: restic copies the volumes with the stack RUNNING.
+ *     It may tear files, so it is tagged `stadeum-warmup`, is never a
+ *     restore point and is forgotten afterwards. Nothing is drained or
+ *     stopped, so this takes as long as it likes.
+ *  2. Then a short quiet window: drain strut, wait at most `quiesceMinutes`
+ *     for its runs (the rest resume after the restart), stop every service
+ *     labelled `stadeum.ops.backup: stop`, snapshot, start them again.
+ *     restic skips files unchanged since the warm-up (same size and
+ *     mtime) and deduplicates the rest, so the stopped pass only reads
+ *     what changed: seconds, not the minutes of a cold full copy.
+ *
+ * The snapshot, its layout and the restore are as they always were.
  *
  * What is in it: every volume mounted in ops at /volumes/<name>
  * (stack/stadeum.yml), which is every volume but strut-models, whose
@@ -24,9 +35,14 @@ export const VOLUMES = "/volumes";
 /** Where the env file is copied for the snapshot, and found in it. */
 export const ENV_DIR = "/env";
 export const ENV_IN_SNAPSHOT = `${ENV_DIR}/.env`;
+/** How long the quiet window waits for strut's runs to finish before stopping anyway. */
+export const QUIESCE_MINUTES = 1;
 
 export interface BackupOptions {
-  drainMinutes: number;
+  /** Kept for callers; the backup no longer drains for this long (see `quiesceMinutes`). */
+  drainMinutes?: number;
+  /** The longest the quiet window waits for strut's runs; default QUIESCE_MINUTES. */
+  quiesceMinutes?: number;
   /** restic's `--host`: the compose project, the same on the box that restores it. */
   host: string;
   /** The env file to keep (compose's), readable here. */
@@ -61,7 +77,22 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
   const stopping = defs.filter((s) => s.stopForBackup && s.name !== d.stack.self).map((s) => s.name);
   const envDir = opts.envDir ?? ENV_DIR;
 
-  await drainStrut(d, "nightly backup", opts.drainMinutes);
+  // Warm-up, stack running. A failure here costs only speed. Its snapshot is
+  // kept as the real one's parent (what makes the second pass quick) and
+  // forgotten after it.
+  let warmId: string | undefined;
+  const paths = [opts.volumes ?? VOLUMES, envDir];
+  try {
+    await d.phase("backing-up", "warming the repository (the stack keeps running)");
+    mkdirSync(envDir, { recursive: true, mode: 0o700 });
+    warmId = (await restic.backup(paths, opts.host, WARMUP_TAG)).id;
+  } catch (err) {
+    d.log(`warm-up pass failed (${resticError(err)}); the snapshot will take longer`);
+  } finally {
+    rmSync(envDir, { recursive: true, force: true });
+  }
+
+  await drainStrut(d, "nightly backup", opts.quiesceMinutes ?? QUIESCE_MINUTES);
   let snapshot: Snapshot | undefined;
   let failure: string | undefined;
   const downAt = d.now().getTime();
@@ -73,7 +104,7 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
     if (opts.envFile && existsSync(opts.envFile)) copyFileSync(opts.envFile, join(envDir, ".env"));
     else d.log("no env file to keep: the snapshot has the volumes only");
     await d.phase("backing-up", "taking the snapshot");
-    snapshot = await restic.backup([opts.volumes ?? VOLUMES, envDir], opts.host);
+    snapshot = await restic.backup(paths, opts.host);
   } catch (err) {
     failure = `The snapshot failed: ${resticError(err)}`;
   } finally {
@@ -85,6 +116,7 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
       failure = `${failure ? `${failure}. ` : ""}Starting ${stopping.join(", ")} again failed: ${errorText(err)}`;
     }
   }
+  if (warmId) await restic.forgetSnapshot(warmId).catch((err) => d.log(`could not forget the warm-up snapshot: ${resticError(err)}`));
   const down = took(d.now().getTime() - downAt);
   if (failure || !snapshot) return event("failed", failure ?? "The snapshot failed.");
 

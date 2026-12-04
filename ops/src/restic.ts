@@ -12,6 +12,8 @@ import { CommandError, must, type Exec } from "./exec.js";
  */
 
 export const TAG = "stadeum";
+/** The warm-up pass's tag: a copy taken with the stack running, never a restore point, forgotten once the real snapshot is made. */
+export const WARMUP_TAG = "stadeum-warmup";
 export const RETENTION = ["--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"];
 
 /** restic's exit code for "the repository does not exist" (0.17+). */
@@ -61,7 +63,7 @@ export function resticError(err: unknown): string {
 }
 
 /** What backups, restores and checks use; tests pass a fake. */
-export type ResticApi = Pick<Restic, "ensureRepo" | "backup" | "forget" | "snapshots" | "list" | "restore" | "dump" | "check">;
+export type ResticApi = Pick<Restic, "ensureRepo" | "backup" | "forget" | "forgetSnapshot" | "snapshots" | "list" | "restore" | "dump" | "check">;
 
 export class Restic {
   private readonly env: NodeJS.ProcessEnv;
@@ -86,8 +88,8 @@ export class Restic {
     return true;
   }
 
-  async backup(paths: string[], host: string): Promise<Snapshot> {
-    const out = await this.run(["backup", "--json", "--host", host, "--tag", TAG, ...paths]);
+  async backup(paths: string[], host: string, tag: string = TAG): Promise<Snapshot> {
+    const out = await this.run(["backup", "--json", "--host", host, "--tag", tag, ...paths]);
     const summary = out
       .split("\n")
       .map((l) => {
@@ -100,6 +102,11 @@ export class Restic {
       .find((m) => m.message_type === "summary");
     if (!summary?.snapshot_id) throw new Error("restic backup reported no snapshot");
     return { id: summary.snapshot_id, time: new Date().toISOString(), ...(summary.data_added !== undefined ? { added: summary.data_added } : {}) };
+  }
+
+  /** Drop one snapshot by id (the warm-up's), and prune what only it held. */
+  async forgetSnapshot(id: string): Promise<void> {
+    await this.run(["forget", "--prune", id]);
   }
 
   async forget(): Promise<void> {

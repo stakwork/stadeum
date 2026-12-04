@@ -380,12 +380,19 @@ export class FakeRestic implements ResticApi {
     this.repoExists = true;
     return true;
   }
-  async backup(paths: string[], host: string) {
-    this.calls.push(`backup ${host} ${paths.join(" ")}`);
-    if (this.failBackup) throw new Error("bucket not found");
-    const s = { id: `snap${this.snaps.length + 1}aaaaaaaa`, time: new Date().toISOString(), added: 2_500_000 };
-    this.snaps.unshift(s);
+  /** Fail only the warm-up pass (tagged), not the real snapshot. */
+  failWarmup = false;
+  private made = 0;
+  async backup(paths: string[], host: string, tag = "stadeum") {
+    const warm = tag !== "stadeum";
+    this.calls.push(`backup ${warm ? "warmup " : ""}${host} ${paths.join(" ")}`);
+    if (warm ? this.failWarmup : this.failBackup) throw new Error("bucket not found");
+    const s = { id: `snap${++this.made}aaaaaaaa`, time: new Date().toISOString(), added: 2_500_000 };
+    if (!warm) this.snaps.unshift(s);
     return s;
+  }
+  async forgetSnapshot(id: string) {
+    this.calls.push(`forget-snapshot ${id}`);
   }
   async forget() {
     this.calls.push("forget");
