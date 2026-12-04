@@ -35,9 +35,11 @@
 # every half second for up to two minutes, then sends the request through
 # the moment the service answers. Only dial failures are retried, so a
 # request a service received is never sent twice. Past two minutes the
-# visitor gets Caddy's 502, as before. docs/stack-spec.md, "ops".
+# visitor gets Caddy's 502, as before. HOLD_WHILE_DOWN (a Go duration, `0s`
+# for none) overrides the two minutes: scripts/install-test.sh sets it, since
+# it proxies to services that are not there and wants the 502 at once. docs/stack-spec.md, "ops".
 (hold_while_down) {
-	lb_try_duration 2m
+	lb_try_duration {$HOLD_WHILE_DOWN:2m}
 	lb_try_interval 500ms
 }
 

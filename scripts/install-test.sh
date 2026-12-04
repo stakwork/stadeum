@@ -298,6 +298,7 @@ if docker info >/dev/null 2>&1; then
   # serve NAME OLD: Caddy on a free port, as compose sets it up with OLD_HOST=OLD (none when empty).
   serve() {
     caddy_env "$2" "$1" >"$WORK/caddy-$1.vars"
+    echo HOLD_WHILE_DOWN=0s >>"$WORK/caddy-$1.vars" # absent upstreams: no holding, so a 502 comes at once
     docker run -d --rm --name "stadeum-install-test-$1-$$" --env-file "$WORK/caddy-$1.vars" -p 127.0.0.1::80 \
       -v "$ROOT/stack/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" >/dev/null || fail "caddy did not start ($1)"
     trap 'docker rm -f "stadeum-install-test-moved-$$" "stadeum-install-test-plain-$$" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
