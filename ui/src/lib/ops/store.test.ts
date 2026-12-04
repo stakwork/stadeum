@@ -56,7 +56,6 @@ describe("the ops routes", () => {
   it("give ops working defaults before anyone saves anything", async () => {
     expect(await settings()).toEqual({
       window: { start: "03:00", end: "05:00", timeZone: "UTC" },
-      drainMinutes: 30,
       updates: { enabled: true },
       backups: null,
       requests: [],
@@ -103,11 +102,10 @@ describe("the ops routes", () => {
   });
 
   it("refuse a window that is not one", async () => {
-    expect(await saveUpdates({ start: "3:00", end: "05:00", timeZone: "UTC", drainMinutes: 30, enabled: true })).toMatchObject({ ok: false });
-    expect(await saveUpdates({ start: "03:00", end: "05:00", timeZone: "Mars/Olympus", drainMinutes: 30, enabled: true })).toMatchObject({ ok: false });
-    expect(await saveUpdates({ start: "03:00", end: "05:00", timeZone: "UTC", drainMinutes: 0, enabled: true })).toMatchObject({ ok: false });
-    expect(await saveUpdates({ start: "22:30", end: "01:00", timeZone: "Europe/Berlin", drainMinutes: 45, enabled: false })).toEqual({ ok: true });
-    expect(await settings()).toMatchObject({ window: { start: "22:30", end: "01:00", timeZone: "Europe/Berlin" }, drainMinutes: 45, updates: { enabled: false } });
+    expect(await saveUpdates({ start: "3:00", end: "05:00", timeZone: "UTC", enabled: true })).toMatchObject({ ok: false });
+    expect(await saveUpdates({ start: "03:00", end: "05:00", timeZone: "Mars/Olympus", enabled: true })).toMatchObject({ ok: false });
+    expect(await saveUpdates({ start: "22:30", end: "01:00", timeZone: "Europe/Berlin", enabled: false })).toEqual({ ok: true });
+    expect(await settings()).toMatchObject({ window: { start: "22:30", end: "01:00", timeZone: "Europe/Berlin" }, updates: { enabled: false } });
   });
 
   it("list an admin's request until ops says it is done, once per kind", async () => {

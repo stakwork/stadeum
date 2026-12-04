@@ -36,8 +36,8 @@
 # Re-running it is safe: it writes back the stack files of the release that
 # runs, and starts the stack again with the same .env. It never changes a
 # value .env has, unless STADEUM_REPLACE names it (below), and never re-pulls
-# an image the box has: ops moves those in its nightly window, with a drain
-# and a rollback. A Neo4j version change waits for a yes on the terminal.
+# an image the box has: ops moves those in its nightly window, with a health
+# check and a rollback. A Neo4j version change waits for a yes on the terminal.
 #
 # Restore onto a new box: save the Backups page's restore kit on it, then
 #

@@ -36,7 +36,7 @@ describe("an Update now, as the Updates page says it", () => {
   });
 
   it("is worked on while ops reports a phase of it, with ops's words and when it said them", () => {
-    for (const phase of ["checking", "draining", "updating", "rolling-back"] as const) {
+    for (const phase of ["checking", "updating", "rolling-back"] as const) {
       expect(viewRequest(update(), report({ phase, detail: "strut 5c3fb86 → d306035" }, "12:04:10"), [], now)).toMatchObject({
         state: "working",
         step: { phase, detail: "strut 5c3fb86 → d306035", at: "2026-11-10T12:04:10.000Z" },
@@ -100,7 +100,7 @@ describe("an Update now, as the Updates page says it", () => {
       state: "working",
       step: { phase: "updating", detail: "Handing release 1a2b3c4 → 5d6e7f8 to the ops it brings" },
     });
-    expect(viewRequest(done, report({ phase: "draining", detail: "updating release …: waiting on 1 run and 0 chats" }), [strutDone], now)).toMatchObject({ state: "working" });
+    expect(viewRequest(done, report({ phase: "updating", detail: "pulling caddy:2.12.0-alpine" }), [strutDone], now)).toMatchObject({ state: "working" });
     // The release's outcome is in: it has ended, whatever the status says a moment longer.
     const releaseDone = event("ok", "Updated release 1a2b3c4 → 5d6e7f8; stadeum.yml changed; recreated stadeum-ui, ops, in 40 s.", "12:04:45");
     expect(viewRequest(done, report({ phase: "updating" }), [strutDone, releaseDone], now)).toMatchObject({
@@ -201,16 +201,16 @@ describe("the page's live part", () => {
   });
 
   it("keeps each step once, with when it began", () => {
-    const a = { phase: "draining" as const, detail: "waiting on 2 runs", at: "12:03:40" };
+    const a = { phase: "updating" as const, detail: "pulling caddy:2.12.0-alpine", at: "12:03:40" };
     let steps = withStep([], { phase: "checking", at: "12:03:20" });
     steps = withStep(steps, a);
     expect(withStep(steps, { ...a, at: "12:03:45" })).toBe(steps);
-    steps = withStep(steps, { ...a, detail: "waiting on 1 run", at: "12:03:50" });
-    steps = withStep(steps, { phase: "updating", detail: "strut 5c3fb86 → d306035", at: "12:04:10" });
+    steps = withStep(steps, { ...a, detail: "release 1a2b3c4 → 5d6e7f8", at: "12:03:50" });
+    steps = withStep(steps, { phase: "rolling-back", detail: "release 1a2b3c4 → 5d6e7f8", at: "12:04:10" });
     expect(steps).toEqual([
       { phase: "checking", at: "12:03:20" },
-      { phase: "draining", detail: "waiting on 1 run", at: "12:03:40" },
-      { phase: "updating", detail: "strut 5c3fb86 → d306035", at: "12:04:10" },
+      { phase: "updating", detail: "release 1a2b3c4 → 5d6e7f8", at: "12:03:40" },
+      { phase: "rolling-back", detail: "release 1a2b3c4 → 5d6e7f8", at: "12:04:10" },
     ]);
   });
 });

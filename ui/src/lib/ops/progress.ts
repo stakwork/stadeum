@@ -27,7 +27,6 @@ export const SHOW_MS = 15 * 60_000;
 export const PHASE: Record<Phase, string> = {
   idle: "Idle",
   checking: "Checking the channels",
-  draining: "Waiting for strut to finish its runs",
   "backing-up": "Backing up",
   updating: "Updating",
   "rolling-back": "Putting the previous images and stack files back",
@@ -38,7 +37,6 @@ export const PHASE: Record<Phase, string> = {
 const BUSY: Record<Phase, string> = {
   idle: "idle",
   checking: "checking the channels",
-  draining: "waiting for strut's runs",
   "backing-up": "backing up",
   updating: "updating",
   "rolling-back": "rolling back",
@@ -50,8 +48,8 @@ export type Asked = Extract<RequestKind, "check" | "update">;
 export const ASKED: readonly Asked[] = ["update", "check"];
 
 /** The phases of an update, and those of a release still going in after its request is done. */
-const UPDATING = new Set<Phase>(["checking", "draining", "updating", "rolling-back"]);
-const RELEASING = new Set<Phase>(["draining", "updating", "rolling-back"]);
+const UPDATING = new Set<Phase>(["checking", "updating", "rolling-back"]);
+const RELEASING = new Set<Phase>(["updating", "rolling-back"]);
 
 export interface AskedRow {
   id: string;
@@ -174,8 +172,8 @@ export function viewRequest(r: AskedRow, report: Report, allEvents: EventRow[], 
 
 /**
  * The steps a page saw, as ops reported them: a new phase is a new step;
- * the same phase again (strut's drain counting down) changes its detail
- * and keeps when it began.
+ * the same phase again (a release pulling, then recreating) changes its
+ * detail and keeps when it began.
  */
 export function withStep(steps: Heard[], step: Heard): Heard[] {
   const last = steps.at(-1);

@@ -50,7 +50,6 @@ export async function settingsForOps(): Promise<OpsSettings> {
       : null;
   return {
     window: { start: row.windowStart, end: row.windowEnd, timeZone: row.timeZone },
-    drainMinutes: row.drainMinutes,
     updates: { enabled: row.updatesEnabled },
     backups,
     requests: requests.map((r) => ({ id: r.id, kind: r.kind as RequestKind, at: r.createdAt.toISOString(), ...(r.target ? { target: r.target } : {}) })),
@@ -73,17 +72,13 @@ export function isTimeZone(tz: string): boolean {
 
 export type Saved = { ok: true } | { ok: false; error: string };
 
-export async function saveUpdates(input: { start: string; end: string; timeZone: string; drainMinutes: number; enabled: boolean }): Promise<Saved> {
+export async function saveUpdates(input: { start: string; end: string; timeZone: string; enabled: boolean }): Promise<Saved> {
   if (!HHMM.test(input.start) || !HHMM.test(input.end)) return { ok: false, error: "Times are HH:MM, like 03:00." };
   if (!isTimeZone(input.timeZone)) return { ok: false, error: `${input.timeZone} is not a time zone.` };
-  if (!Number.isInteger(input.drainMinutes) || input.drainMinutes < 1 || input.drainMinutes > 600) {
-    return { ok: false, error: "The wait is a whole number of minutes, from 1 to 600." };
-  }
   const data = {
     windowStart: input.start,
     windowEnd: input.end,
     timeZone: input.timeZone,
-    drainMinutes: input.drainMinutes,
     updatesEnabled: input.enabled,
   };
   await db.opsSettings.upsert({ where: { id: ID }, create: { id: ID, ...data }, update: data });
@@ -244,7 +239,7 @@ const ref = z.string().max(300);
 const snapshot = z.object({ id: z.string().max(100), time: z.string().max(60), added: z.number().optional() });
 
 export const statusSchema = z.object({
-  phase: z.enum(["idle", "checking", "draining", "backing-up", "updating", "rolling-back", "restoring"]),
+  phase: z.enum(["idle", "checking", "backing-up", "updating", "rolling-back", "restoring"]),
   detail: z.string().max(2000).optional(),
   version: z.string().max(100),
   services: z

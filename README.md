@@ -136,10 +136,9 @@ with no port. An admin sets it up on two pages in stadeum-ui.
   versions must match) on strut's `stable` channel, the gateway, the voice
   service and the treasury on theirs, and stadeum's release on
   its own: stadeum-ui and ops, and the stack files ops's image carries. If
-  one moved, it drains strut and waits for its runs to finish (at most 30
-  minutes; what still runs resumes after the restart), recreates what
-  changed, checks its health, and puts the previous images and files back
-  if it fails. A release is applied by the ops it brings. It moves every pin
+  one moved, it recreates what changed, checks its health, and puts the
+  previous images and files back if it fails. It does not wait for strut's
+  runs: they are cut by the restart and strut resumes them when it starts. A release is applied by the ops it brings. It moves every pin
   in its files (Caddy, Redis), except Neo4j's: a release that
   upgrades Neo4j waits, whole, until the admin presses **Upgrade Neo4j** on
   the Updates page, and ops backs up first. Every 10 minutes ops asks the

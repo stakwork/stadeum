@@ -194,9 +194,9 @@ order of the work, each step its own PR:
    Neo4j becomes the stock image strut needs, pinned, with no plugins.
    (Done.)
 3. Updates: `ops` follows `strut:stable` (and stadeum's own `stable`) in a
-   daily window the admin sets. It turns on strut's drain (`PUT /drain`),
-   waits for `idle`, pulls, restarts, checks health, and rolls back on
-   failure. (Done.) A stadeum release carries its stack files in ops's
+   daily window the admin sets. It pulls, restarts, checks health, and
+   rolls back on failure. It does not wait for strut's runs: strut resumes
+   them after the restart. (Done.) A stadeum release carries its stack files in ops's
    image, and the ops it brings applies them; a release that changes Neo4j
    waits for an admin's Upgrade Neo4j, after a backup. A box needs no git
    checkout. (Done.)

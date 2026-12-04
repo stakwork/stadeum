@@ -145,7 +145,7 @@ function handedOver(stack: FakeStack, n: number, files: Files) {
 }
 
 const apply = (stack: FakeStack, images: Images, next: Files, previous: string) =>
-  applyRelease(deps(stack, new FakeStrut()).d, { next, previous, confirmed: new Set(), drainMinutes: 30, images });
+  applyRelease(deps(stack, new FakeStrut()).d, { next, previous, confirmed: new Set(), images });
 
 describe("old images after a release", () => {
   it("keeps the release before, removes the one before that, and an old pin goes in its turn", async () => {

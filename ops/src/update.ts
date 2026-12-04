@@ -1,6 +1,6 @@
 import type { ServiceDef, Stack } from "./compose.js";
 import type { ImageRef, Latest, OpsEvent } from "./contract.js";
-import { drainStrut, errorText, liftDrain, took, type Deps } from "./deps.js";
+import { errorText, took, type Deps } from "./deps.js";
 import { parseReference, type RegistryApi } from "./registry.js";
 
 /**
@@ -15,10 +15,11 @@ import { parseReference, type RegistryApi } from "./registry.js";
  *      what the Updates page says, with nothing pulled.
  *   1. Pull the group, and compare the image ID each reference now names
  *      with the one its container runs.
- *   2. If any differ, drain strut (a group with strut in it) and wait.
- *   3. `compose up --wait`: recreate what changed and wait for health.
- *   4. Unhealthy: tag the images it replaced back and recreate again.
- *   5. Record what changed.
+ *   2. If any differ, `compose up --wait`: recreate what changed and wait
+ *      for health. Strut is not drained first: the runs it has going are
+ *      cut, and it resumes them when it starts.
+ *   3. Unhealthy: tag the images it replaced back and recreate again.
+ *   4. Record what changed.
  */
 
 export interface Group {
@@ -36,7 +37,7 @@ export interface Check {
   before?: string;
 }
 
-/** Strut's service name: a group with it in is drained first. */
+/** Strut's service name: a group with it in checks strut's API after the restart. */
 export const STRUT = "strut";
 
 /** The update groups, by name: those of services made on this box (dev) and the release's are left out. */
@@ -50,7 +51,7 @@ export function updateGroups(defs: ServiceDef[], self: string): Group[] {
   return [...groups].map(([name, services]) => ({ name, services })).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** strut's group first: it is the one that drains. */
+/** strut's group first. */
 const rank = (g: Group) => (g.services.some((s) => s.name === STRUT) ? 0 : 1);
 
 export const isNewer = (c: Check) => !!c.available && c.available !== c.running;
@@ -99,7 +100,6 @@ export interface UpdateOptions {
   force: boolean;
   /** Image IDs that failed their health check before. */
   failed: ReadonlySet<string>;
-  drainMinutes: number;
 }
 
 export const short = (r: ImageRef | undefined) => (r ? (r.revision ?? r.id.replace(/^sha256:/, "")).slice(0, 7) : "none");
@@ -142,7 +142,6 @@ export async function updateGroup(d: Deps, group: Group, checks: Check[], opts: 
     changes,
   });
 
-  const drained = names.includes(STRUT) && (await drainStrut(d, `updating ${what}`, opts.drainMinutes));
   try {
     await d.phase("updating", what);
     d.log(`updating ${what}`);
@@ -161,8 +160,6 @@ export async function updateGroup(d: Deps, group: Group, checks: Check[], opts: 
     } catch (err2) {
       return event("failed", `${what} did not come up healthy, and putting the old images back failed too: ${errorText(err2)}. First: ${why}`);
     }
-  } finally {
-    if (drained) await liftDrain(d);
   }
 }
 

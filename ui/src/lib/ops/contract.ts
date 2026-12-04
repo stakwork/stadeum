@@ -39,8 +39,6 @@ export type RequestKind = "check" | "update" | "backup" | "confirm";
 
 export interface OpsSettings {
   window: UpkeepWindow;
-  /** How long to wait for strut to go idle before a restart; what still runs then resumes after it. */
-  drainMinutes: number;
   updates: { enabled: boolean };
   /** null until the admin picks a destination. */
   backups: ({ enabled: boolean } & Destination) | null;
@@ -52,7 +50,7 @@ export interface OpsSettings {
   failedImages: string[];
 }
 
-export type Phase = "idle" | "checking" | "draining" | "backing-up" | "updating" | "rolling-back" | "restoring";
+export type Phase = "idle" | "checking" | "backing-up" | "updating" | "rolling-back" | "restoring";
 
 /** One service's image: what runs and, for a service ops moves, what its channel has. */
 export interface ServiceImage {
