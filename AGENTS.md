@@ -203,8 +203,8 @@ order of the work, each step its own PR:
 4. Backups: `ops` runs restic to the destination the admin picks. It covers
    every volume (Neo4j's store, strut's data, `stadeum.db`, the `org`
    volume, the gateway's; not strut's downloaded models) and `.env`, with
-   what would tear stopped for a short quiet window after a warm-up pass
-   taken while running: Neo4j community has no online dump. Restores are tested (`scripts/backup-restore-e2e.sh`).
+   what would tear stopped briefly (no drain; Caddy holds requests meanwhile) after a
+   warm-up pass taken while running: Neo4j community has no online dump. Restores are tested (`scripts/backup-restore-e2e.sh`).
    (Done.)
 5. Apps from strut's `GET /apps`, with the assistant (Jamie) the first:
    Jamie is the home. (Done.)

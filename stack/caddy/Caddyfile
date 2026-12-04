@@ -29,6 +29,18 @@
 	}
 }
 
+# Holds a request while its service is down, instead of failing it: when the
+# upstream cannot be reached (stopped for the nightly snapshot, restarting
+# for an update, a crash loop) Caddy keeps the connection and tries again
+# every half second for up to two minutes, then sends the request through
+# the moment the service answers. Only dial failures are retried, so a
+# request a service received is never sent twice. Past two minutes the
+# visitor gets Caddy's 502, as before. docs/stack-spec.md, "ops".
+(hold_while_down) {
+	lb_try_duration 2m
+	lb_try_interval 500ms
+}
+
 # JSON access log on stdout, so Docker's json-file driver and the
 # fluent-bit/CloudWatch shipper carry it (the line arrives wrapped as
 # {"log":"<caddy json line>",...}). It exists so the client IP is recorded:
@@ -75,7 +87,9 @@
 	respond /api/ops/* 404
 	respond /api/mothership/* 404
 	respond /api/connect/*/refresh 404
-	reverse_proxy stadeum-ui:3000
+	reverse_proxy stadeum-ui:3000 {
+		import hold_while_down
+	}
 }
 
 # strut: its API and the UI stadeum-ui frames. A subdomain of HOST, so the
@@ -87,6 +101,7 @@
 {$SCHEME}://strut.{$HOST}{$OLD_STRUT} {
 	import access_log
 	reverse_proxy strut:3000 {
+		import hold_while_down
 		# Run tails and the chat are SSE: pass every chunk on at once.
 		# WebSocket upgrades (/rooms, /channels, /audio/stream) pass as is.
 		flush_interval -1
@@ -114,13 +129,16 @@
 	@provider path /openai/* /anthropic/* /genai/*
 	handle @provider {
 		reverse_proxy bifrost:8181 {
+			import hold_while_down
 			# Streamed completions: pass every chunk on at once.
 			flush_interval -1
 		}
 	}
 	@issuer path /.well-known/openid-configuration /.well-known/mothership-jwks.json
 	handle @issuer {
-		reverse_proxy bifrost:8181
+		reverse_proxy bifrost:8181 {
+			import hold_while_down
+		}
 	}
 	respond 404
 }
@@ -138,6 +156,7 @@
 			on_demand
 		}
 		reverse_proxy strut:3000 {
+			import hold_while_down
 			flush_interval -1
 		}
 	}

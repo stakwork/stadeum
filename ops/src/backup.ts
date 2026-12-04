@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, w
 import { join } from "node:path";
 
 import type { OpsEvent, Snapshot } from "./contract.js";
-import { drainStrut, errorText, took, type Deps } from "./deps.js";
+import { errorText, took, type Deps } from "./deps.js";
 import { resticError, WARMUP_TAG, type ResticApi } from "./restic.js";
 
 /**
@@ -12,14 +12,19 @@ import { resticError, WARMUP_TAG, type ResticApi } from "./restic.js";
  *
  *  1. A warm-up pass: restic copies the volumes with the stack RUNNING.
  *     It may tear files, so it is tagged `stadeum-warmup`, is never a
- *     restore point and is forgotten afterwards. Nothing is drained or
- *     stopped, so this takes as long as it likes.
- *  2. Then a short quiet window: drain strut, wait at most `quiesceMinutes`
- *     for its runs (the rest resume after the restart), stop every service
- *     labelled `stadeum.ops.backup: stop`, snapshot, start them again.
- *     restic skips files unchanged since the warm-up (same size and
- *     mtime) and deduplicates the rest, so the stopped pass only reads
- *     what changed: seconds, not the minutes of a cold full copy.
+ *     restore point and is forgotten afterwards. Nothing is stopped, so
+ *     this takes as long as it likes.
+ *  2. Then a short stopped pass: stop every service labelled
+ *     `stadeum.ops.backup: stop`, snapshot, start them again. restic skips
+ *     files unchanged since the warm-up (same size and mtime) and
+ *     deduplicates the rest, so it only reads what changed: seconds.
+ *
+ * Strut is not drained: a drain refuses launches with a 503, which a
+ * client sees as an error. Stopped, the services refuse the connection
+ * instead, and Caddy holds each request for up to two minutes and sends
+ * it on when the service is back (stack/caddy/Caddyfile, `hold_while_down`).
+ * Runs strut had going are resumed by strut when it starts (as after an
+ * update that cannot wait for them).
  *
  * The snapshot, its layout and the restore are as they always were.
  *
@@ -35,14 +40,8 @@ export const VOLUMES = "/volumes";
 /** Where the env file is copied for the snapshot, and found in it. */
 export const ENV_DIR = "/env";
 export const ENV_IN_SNAPSHOT = `${ENV_DIR}/.env`;
-/** How long the quiet window waits for strut's runs to finish before stopping anyway. */
-export const QUIESCE_MINUTES = 1;
 
 export interface BackupOptions {
-  /** Kept for callers; the backup no longer drains for this long (see `quiesceMinutes`). */
-  drainMinutes?: number;
-  /** The longest the quiet window waits for strut's runs; default QUIESCE_MINUTES. */
-  quiesceMinutes?: number;
   /** restic's `--host`: the compose project, the same on the box that restores it. */
   host: string;
   /** The env file to keep (compose's), readable here. */
@@ -92,7 +91,6 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
     rmSync(envDir, { recursive: true, force: true });
   }
 
-  await drainStrut(d, "nightly backup", opts.quiesceMinutes ?? QUIESCE_MINUTES);
   let snapshot: Snapshot | undefined;
   let failure: string | undefined;
   const downAt = d.now().getTime();

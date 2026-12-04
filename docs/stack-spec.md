@@ -1330,18 +1330,24 @@ it names and nothing else.
 **A backup**, in the window, or when an admin presses Back up now:
 
 1. Open the restic repository, making it on first use.
-2. Warm-up: `restic backup --tag stadeum-warmup /volumes /env` with the
+2. Warm-up (strut is not drained for a backup): `restic backup --tag stadeum-warmup /volumes /env` with the
    stack running. It may tear files, so it is never a restore point (the
    tag keeps it out of listings, verification and restores). Nothing is
    drained or stopped. A failure only costs speed.
-3. Quiet window: drain strut and wait at most one minute (the rest resume
-   after the restart), `compose stop` the services labelled
+3. Stopped pass: `compose stop` the services labelled
    `stadeum.ops.backup: stop` (Neo4j community has no online dump; SQLite
    and redis tear mid-write), copy the env file to `/env/.env`,
    `restic backup /volumes /env`, and start them again whatever happened.
    restic uses the warm-up as its parent and skips files unchanged since,
    so only the delta is read: seconds of downtime. Then the warm-up
-   snapshot is forgotten.
+   snapshot is forgotten. Strut's runs in flight are resumed by strut when
+   it starts. While services are stopped, Caddy's `hold_while_down`
+   (`stack/caddy/Caddyfile`) keeps each request for up to two minutes
+   (`lb_try_duration`, retried every 500 ms) and forwards it when the
+   service answers; only dial failures are retried, so nothing is sent
+   twice. Past two minutes the caller gets Caddy's 502. Requests already
+   being served when a service stops (an open stream) are cut, and
+   callers retry those.
 4. `restic forget --prune`: 7 daily, 4 weekly, 12 monthly.
 
 Destinations are restic's: S3 and S3-compatible (R2, MinIO), Azure Blob,

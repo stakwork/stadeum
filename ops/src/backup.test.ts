@@ -16,7 +16,7 @@ function box() {
 }
 
 describe("a backup", () => {
-  it("drains strut, stops what tears, snapshots the volumes and the env file, starts them again, then forgets old snapshots", async () => {
+  it("stops what tears, snapshots the volumes and the env file, starts them again, then forgets old snapshots", async () => {
     const stack = FakeStack.standard();
     const strut = new FakeStrut();
     const restic = new FakeRestic();
@@ -32,7 +32,8 @@ describe("a backup", () => {
 
     expect(event.outcome).toBe("ok");
     expect(event.detail).toMatch(/^Snapshot snap2aaa, 2\.5 MB added\. Down \d+ s/);
-    expect(strut.calls).toEqual(["drain 31 nightly backup"]);
+    // No drain: strut refuses nothing; Caddy holds requests while it is stopped.
+    expect(strut.calls).toEqual([]);
     expect(stack.calls).toEqual(["stop neo4j redis bifrost strut stadeum-ui", "up --no-recreate neo4j redis bifrost strut stadeum-ui"]);
     expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget-snapshot snap1aaaaaaaa", "forget"]);
     expect(envSeen).toBe("NEO4J_PASSWORD=secret\n");
