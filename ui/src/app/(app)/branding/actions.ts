@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { dataUrl, MAX_LOGO_BYTES, parseLogo, setOrgLogo } from "@/lib/org-logo";
 import { requireAdmin } from "@/lib/session";
 import { BrandUnsupportedError, putBrand, StrutHttpError, type StrutBrand } from "@/lib/strut/client";
 
@@ -31,4 +32,29 @@ export async function saveBrand(brand: StrutBrand): Promise<SaveResult> {
     if (err instanceof StrutHttpError) return { error: err.detail ?? `Strut answered ${err.status}. Nothing changed.` };
     return { error: "Strut isn’t answering. Nothing changed." };
   }
+}
+
+export type LogoResult = { ok?: string; error?: string; logo?: string | null };
+
+/**
+ * Keep the org's logo: an uploaded image, else a URL, else (with `clear`) none.
+ * Stadeum's own, not strut's brand: it is the rail's, which only stadeum draws.
+ */
+export async function saveLogo(_prev: LogoResult, form: FormData): Promise<LogoResult> {
+  await requireAdmin();
+  const file = form.get("file");
+  let logo: string | null;
+  if (form.get("clear")) logo = null;
+  else if (file instanceof File && file.size > 0) {
+    logo = dataUrl(file.type, new Uint8Array(await file.arrayBuffer()));
+    if (!logo) return { error: `Use a PNG, JPEG, WebP, GIF or SVG image up to ${MAX_LOGO_BYTES / 1024} KB.` };
+  } else {
+    const parsed = parseLogo(String(form.get("url") ?? ""));
+    if (parsed === null) return { error: "Use an https image URL." };
+    if (parsed === "") return { error: "Choose an image or enter a URL." };
+    logo = parsed;
+  }
+  await setOrgLogo(logo);
+  revalidatePath("/", "layout");
+  return { ok: logo ? "Saved." : "Logo removed.", logo };
 }

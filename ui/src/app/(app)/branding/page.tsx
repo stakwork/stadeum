@@ -4,6 +4,8 @@ import { PageHeader } from "@/components/page-header";
 import { isAssistant, launcherOrder } from "@/lib/apps";
 import { requireAdmin } from "@/lib/session";
 import { BrandUnsupportedError, getBrand, listApps, type StrutBrand } from "@/lib/strut/client";
+import { orgLogo } from "@/lib/org-logo";
+import { LogoForm } from "./logo-form";
 import { BrandForm, type BrandApp } from "./forms";
 
 export const metadata: Metadata = { title: "Branding" };
@@ -41,6 +43,7 @@ export default async function BrandingPage() {
   return (
     <>
       <PageHeader title="Branding" />
+      <LogoForm logo={await orgLogo()} />
       {"problem" in read ? (
         <p className="rounded-xl border border-dashed border-dash px-5 py-8 text-[14px] text-ink-2">{read.problem}</p>
       ) : (
