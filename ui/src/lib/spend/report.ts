@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { governanceClient, pluginClient } from "@/lib/mothership/admin-credentials";
+import { BIFROST_SPEND_TIMEOUT_MS } from "@/lib/mothership/constants";
 import type {
   BifrostCustomer,
   CostPoint,
@@ -195,7 +196,7 @@ async function allCustomers(): Promise<BifrostCustomer[]> {
 
 /** Everything the page shows. Throws when the gateway does not answer. */
 export async function spendView(window: SpendWindow, now = Date.now()): Promise<SpendView> {
-  const plugin = pluginClient();
+  const plugin = pluginClient({ timeoutMs: BIFROST_SPEND_TIMEOUT_MS });
   const [byUser, byModel, cost, tokens, customers, people] = await Promise.all([
     plugin.spendByUser(window),
     plugin.spendByModel(window),
