@@ -127,7 +127,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "backup":
-      return say(await backup(d, new Restic(await destination(), run), { drainMinutes: 30, host: project.name, envFile: stack.envFiles[0] }));
+      return say(await backup(d, new Restic(await destination(), run), { host: project.name, envFile: stack.envFiles[0] }));
     case "snapshots": {
       for (const s of await new Restic(await destination(), run).snapshots()) console.log(`${s.id.slice(0, 8)}  ${s.time}`);
       return 0;

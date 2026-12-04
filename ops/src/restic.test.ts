@@ -66,9 +66,26 @@ describe("the restic client", () => {
   });
 
   it("keeps 7 daily, 4 weekly and 12 monthly", async () => {
-    const { exec, calls } = fakeExec([{}]);
+    const { exec, calls } = fakeExec([{ stdout: "[]" }, {}]);
     await new Restic(dest, exec).forget();
-    expect(calls[0]!.args).toEqual(["forget", "--tag", "stadeum", "--prune", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"]);
+    expect(calls.map((c) => c.args)).toEqual([
+      ["snapshots", "--no-lock", "--json", "--tag", "stadeum-warmup"],
+      ["forget", "--tag", "stadeum", "--prune", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"],
+    ]);
+  });
+
+  it("forgets every warm-up by its tag, a failed night's too, and prunes once, with the retention", async () => {
+    const { exec, calls } = fakeExec([{ stdout: JSON.stringify([{ id: "w1" }, { id: "w2" }]) }, {}, {}]);
+    await new Restic(dest, exec).forget();
+    expect(calls.map((c) => c.args)).toEqual([
+      ["snapshots", "--no-lock", "--json", "--tag", "stadeum-warmup"],
+      ["forget", "w1", "w2"],
+      ["forget", "--tag", "stadeum", "--prune", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"],
+    ]);
+    // A `null` listing is no warm-ups: nothing to forget but the retention.
+    const none = fakeExec([{ stdout: "null" }, {}]);
+    await new Restic(dest, none.exec).forget();
+    expect(none.calls).toHaveLength(2);
   });
 
   it("lists snapshots newest first, and what is directly under a directory", async () => {

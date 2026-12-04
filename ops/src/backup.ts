@@ -2,15 +2,31 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, w
 import { join } from "node:path";
 
 import type { OpsEvent, Snapshot } from "./contract.js";
-import { drainStrut, errorText, took, type Deps } from "./deps.js";
-import { resticError, type ResticApi } from "./restic.js";
+import { errorText, took, type Deps } from "./deps.js";
+import { resticError, WARMUP_TAG, type ResticApi } from "./restic.js";
 
 /**
  * Backups. Neo4j community has no online dump, and SQLite (stadeum-ui,
- * bifrost) and redis tear mid-write, so a snapshot is taken with them
- * stopped: drain strut and wait, stop every service labelled
- * `stadeum.ops.backup: stop`, snapshot, start them again. A few minutes
- * of downtime in the window.
+ * bifrost) and redis tear mid-write, so the snapshot that counts is taken
+ * with them stopped. What is kept short is the time they are stopped:
+ *
+ *  1. A warm-up pass: restic copies the volumes with the stack RUNNING.
+ *     It may tear files, so it is tagged `stadeum-warmup`, is never a
+ *     restore point and is forgotten afterwards. Nothing is stopped, so
+ *     this takes as long as it likes.
+ *  2. Then a short stopped pass: stop every service labelled
+ *     `stadeum.ops.backup: stop`, snapshot, start them again. restic skips
+ *     files unchanged since the warm-up (same size and mtime) and
+ *     deduplicates the rest, so it only reads what changed: seconds.
+ *
+ * Strut is not drained: a drain refuses launches with a 503, which a
+ * client sees as an error. Stopped, the services refuse the connection
+ * instead, and Caddy holds each request for up to two minutes and sends
+ * it on when the service is back (stack/caddy/Caddyfile, `hold_while_down`).
+ * Runs strut had going are resumed by strut when it starts (as after an
+ * update that cannot wait for them).
+ *
+ * The snapshot, its layout and the restore are as they always were.
  *
  * What is in it: every volume mounted in ops at /volumes/<name>
  * (stack/stadeum.yml), which is every volume but strut-models, whose
@@ -26,7 +42,6 @@ export const ENV_DIR = "/env";
 export const ENV_IN_SNAPSHOT = `${ENV_DIR}/.env`;
 
 export interface BackupOptions {
-  drainMinutes: number;
   /** restic's `--host`: the compose project, the same on the box that restores it. */
   host: string;
   /** The env file to keep (compose's), readable here. */
@@ -61,7 +76,21 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
   const stopping = defs.filter((s) => s.stopForBackup && s.name !== d.stack.self).map((s) => s.name);
   const envDir = opts.envDir ?? ENV_DIR;
 
-  await drainStrut(d, "nightly backup", opts.drainMinutes);
+  // Warm-up, stack running. A failure here costs only speed. Its snapshot is
+  // the real one's parent (same host and paths: what makes the second pass
+  // quick), and `restic.forget()` drops it, by its tag, with the old
+  // snapshots after a good backup.
+  const paths = [opts.volumes ?? VOLUMES, envDir];
+  try {
+    await d.phase("backing-up", "warming the repository (the stack keeps running)");
+    mkdirSync(envDir, { recursive: true, mode: 0o700 });
+    await restic.backup(paths, opts.host, WARMUP_TAG);
+  } catch (err) {
+    d.log(`warm-up pass failed (${resticError(err)}); the snapshot will take longer`);
+  } finally {
+    rmSync(envDir, { recursive: true, force: true });
+  }
+
   let snapshot: Snapshot | undefined;
   let failure: string | undefined;
   const downAt = d.now().getTime();
@@ -73,7 +102,7 @@ export async function backup(d: Deps, restic: ResticApi, opts: BackupOptions): P
     if (opts.envFile && existsSync(opts.envFile)) copyFileSync(opts.envFile, join(envDir, ".env"));
     else d.log("no env file to keep: the snapshot has the volumes only");
     await d.phase("backing-up", "taking the snapshot");
-    snapshot = await restic.backup([opts.volumes ?? VOLUMES, envDir], opts.host);
+    snapshot = await restic.backup(paths, opts.host);
   } catch (err) {
     failure = `The snapshot failed: ${resticError(err)}`;
   } finally {

@@ -271,7 +271,7 @@ describe("the loop and a release", () => {
     stack.release("sha256:ops-2", neo4jRelease(), "sha256:ui-2");
     stadeum.current = settings({ backups: { ...destination, enabled: false }, requests: [{ id: "n1", kind: "confirm", target: "neo4j:5.26.40", at: "2026-11-05T11:59:00Z" }] });
     await ops.tick();
-    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup stadeum/), "forget"]);
+    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup warmup stadeum/), expect.stringMatching(/^backup stadeum/), "forget"]);
     expect(stadeum.events.map((e) => [e.kind, e.outcome])).toEqual([["backup", "ok"]]);
     expect(stack.calls.at(-1)).toBe("spawn hand-over sha256:ops-1 --confirm neo4j:5.26.40");
     expect(stack.tags.get("ghcr.io/stakwork/stadeum-ops:stable")).toBe("sha256:ops-2");

@@ -164,14 +164,14 @@ describe("the loop", () => {
     stack.publish("strut", "sha256:strut-2");
     stadeum.current = settings({ backups: destination });
     await ops.tick();
-    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup stadeum \/volumes \/.+\/env$/), "forget"]);
+    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup warmup stadeum /), expect.stringMatching(/^backup stadeum \/volumes \/.+\/env$/), "forget"]);
     expect(stadeum.events.map((e) => [e.kind, e.outcome])).toEqual([
       ["backup", "ok"],
       ["update", "ok"],
     ]);
     const last = stadeum.statuses.at(-1)!;
     expect(last.lastCycle).toBe("2026-11-05");
-    expect(last.snapshots?.[0]?.id).toBe("snap1aaaaaaaa");
+    expect(last.snapshots?.[0]?.id).toBe("snap2aaaaaaaa");
 
     // Later in the same window: nothing again.
     restic.calls = [];

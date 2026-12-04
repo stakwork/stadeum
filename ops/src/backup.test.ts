@@ -16,28 +16,42 @@ function box() {
 }
 
 describe("a backup", () => {
-  it("drains strut, stops what tears, snapshots the volumes and the env file, starts them again, then forgets old snapshots", async () => {
+  it("stops what tears, snapshots the volumes and the env file, starts them again, then forgets old snapshots", async () => {
     const stack = FakeStack.standard();
     const strut = new FakeStrut();
     const restic = new FakeRestic();
     const b = box();
     let envSeen = "";
     const snap = restic.backup.bind(restic);
-    restic.backup = async (paths, host) => {
-      envSeen = readFileSync(join(b.envDir, ".env"), "utf8");
-      return snap(paths, host);
+    restic.backup = async (paths, host, tag) => {
+      if (!tag || tag === "stadeum") envSeen = readFileSync(join(b.envDir, ".env"), "utf8");
+      return snap(paths, host, tag);
     };
 
-    const event = await backup(deps(stack, strut).d, restic, { drainMinutes: 30, host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
+    const event = await backup(deps(stack, strut).d, restic, { host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
 
     expect(event.outcome).toBe("ok");
-    expect(event.detail).toMatch(/^Snapshot snap1aaa, 2\.5 MB added\. Down \d+ s/);
-    expect(strut.calls).toEqual(["drain 60 nightly backup"]);
+    expect(event.detail).toMatch(/^Snapshot snap2aaa, 2\.5 MB added\. Down \d+ s/);
+    // No drain: strut refuses nothing; Caddy holds requests while it is stopped.
+    expect(strut.calls).toEqual([]);
     expect(stack.calls).toEqual(["stop neo4j redis bifrost strut stadeum-ui", "up --no-recreate neo4j redis bifrost strut stadeum-ui"]);
-    expect(restic.calls).toEqual(["open", `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
+    expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
     expect(envSeen).toBe("NEO4J_PASSWORD=secret\n");
     // The copy of the secrets does not outlive the snapshot.
     expect(existsSync(b.envDir)).toBe(false);
+  });
+
+  it("still takes the snapshot when the warm-up pass fails, and never stops anything for the warm-up", async () => {
+    const stack = FakeStack.standard();
+    const restic = new FakeRestic();
+    restic.failWarmup = true;
+    const b = box();
+    const { d, log } = deps(stack, new FakeStrut());
+    const event = await backup(d, restic, { host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
+    expect(event.outcome).toBe("ok");
+    expect(log.some((l) => /warm-up pass failed/.test(l))).toBe(true);
+    expect(restic.calls).toEqual(["open", `backup warmup stadeum ${b.volumes} ${b.envDir}`, `backup stadeum ${b.volumes} ${b.envDir}`, "forget"]);
+    expect(stack.calls[0]).toMatch(/^stop /);
   });
 
   it("starts the stack again when the snapshot fails", async () => {
@@ -45,7 +59,7 @@ describe("a backup", () => {
     const restic = new FakeRestic();
     restic.failBackup = true;
     const b = box();
-    const event = await backup(deps(stack, new FakeStrut()).d, restic, { drainMinutes: 30, host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
+    const event = await backup(deps(stack, new FakeStrut()).d, restic, { host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
     expect(event.outcome).toBe("failed");
     expect(event.detail).toBe("The snapshot failed: bucket not found");
     expect(stack.calls.at(-1)).toMatch(/^up --no-recreate/);
@@ -58,7 +72,7 @@ describe("a backup", () => {
     const strut = new FakeStrut();
     const restic = new FakeRestic();
     restic.failOpen = true;
-    const event = await backup(deps(stack, strut).d, restic, { drainMinutes: 30, host: "stadeum", envFile: undefined });
+    const event = await backup(deps(stack, strut).d, restic, { host: "stadeum", envFile: undefined });
     expect(event.outcome).toBe("failed");
     expect(event.detail).toMatch(/Could not open the backup repository: wrong password/);
     expect(stack.calls).toEqual([]);
@@ -70,7 +84,7 @@ describe("a backup", () => {
     restic.repoExists = false;
     const b = box();
     const { d, log } = deps(FakeStack.standard(), new FakeStrut());
-    const event = await backup(d, restic, { drainMinutes: 30, host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
+    const event = await backup(d, restic, { host: "stadeum", envFile: b.envFile, volumes: b.volumes, envDir: b.envDir });
     expect(event.outcome).toBe("ok");
     expect(log).toContain("made a new restic repository");
   });
