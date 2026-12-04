@@ -190,8 +190,8 @@ function TasksPhone({ tokens, theme, brandName }: { tokens: React.CSSProperties;
             <span className="text-[17px] font-semibold tabular-nums">500 sats</span>
           </span>
           <span className="flex flex-col items-end gap-0.5 text-[12px]">
-            <span className="text-(--k-muted-foreground) tabular-nums">3 of 20 left</span>
             <span className="font-medium text-(--k-success) tabular-nums">12 approved</span>
+            <span className="font-medium text-(--k-warning) tabular-nums">1 sent back</span>
           </span>
         </span>
 
@@ -217,8 +217,13 @@ function TasksPhone({ tokens, theme, brandName }: { tokens: React.CSSProperties;
           })}
         </span>
 
-        <span className="mt-auto flex h-11 w-full items-center justify-center rounded-(--k-radius-md) bg-(--k-primary) font-semibold text-(--k-primary-foreground)">
-          Submit answer
+        <span className="mt-auto flex items-center gap-2">
+          <span className="inline-flex h-11 items-center justify-center rounded-(--k-radius-md) bg-(--k-muted) px-3.5 font-medium text-(--k-foreground)">
+            Skip
+          </span>
+          <span className="flex h-11 flex-1 items-center justify-center rounded-(--k-radius-md) bg-(--k-primary) font-semibold text-(--k-primary-foreground)">
+            Submit answer
+          </span>
         </span>
       </div>
     </div>
