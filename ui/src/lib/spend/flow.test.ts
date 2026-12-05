@@ -114,6 +114,13 @@ describe("spendView", () => {
     await expect(spendView("30d")).rejects.toThrow();
     fake.state.down.bifrost = false;
   });
+
+  it("loads the 30d window with its own rollup timeout", async () => {
+    const view = await spendView("30d");
+    expect(view.window).toBe("30d");
+    expect(view.buckets).toHaveLength(30);
+    expect(view.total).toBeCloseTo(122.5);
+  });
 });
 
 describe("limits", () => {

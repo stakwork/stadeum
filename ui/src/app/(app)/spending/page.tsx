@@ -4,6 +4,7 @@ import Link from "next/link";
 import { PageHeader, SectionLabel } from "@/components/page-header";
 import { absoluteTime, compact, money, relativeTime } from "@/lib/format";
 import { bucketFor, isWindow, NEAR, spendView, WINDOWS, windowLabel, type SpendView } from "@/lib/spend/report";
+import { BifrostHttpError } from "@/lib/mothership/http";
 import { requireAdmin } from "@/lib/session";
 import { readLimitSettings, recentChanges } from "@/lib/spend/limits";
 import type { LimitSettings } from "@/lib/spend/rules";
@@ -32,8 +33,10 @@ export default async function SpendingPage({ searchParams }: Props) {
   const q = await searchParams;
   const window = isWindow(q.window) ? q.window : "30d";
   const by: By = q.by === "model" ? "model" : "person";
+  let timedOut = false;
   const [view, settings, changes] = await Promise.all([
     spendView(window).catch((err: unknown): SpendView | null => {
+      timedOut = err instanceof BifrostHttpError && err.timedOut;
       console.warn(`[spend] page read failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }),
@@ -61,7 +64,11 @@ export default async function SpendingPage({ searchParams }: Props) {
       </PageHeader>
 
       {!view ? (
-        <p className={note}>The gateway isn&rsquo;t answering.</p>
+        <p className={note}>
+          {timedOut
+            ? "The gateway is still loading this window. Refresh in a moment."
+            : "The gateway isn’t answering."}
+        </p>
       ) : (
         <>
           <Totals view={view} />
