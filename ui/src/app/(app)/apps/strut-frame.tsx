@@ -63,12 +63,15 @@ export function StrutFrame({
   origin,
   title,
   shown = true,
+  inline = false,
 }: {
   app: string;
   input?: string;
   origin: string;
   title: string;
   shown?: boolean;
+  /** A frame inside a page (a section of it), not the page: it leaves the address bar and the page's width alone. */
+  inline?: boolean;
 }) {
   preconnect(origin);
   const router = useRouter();
@@ -147,9 +150,9 @@ export function StrutFrame({
       if (data?.type === "strut:signed-out") setOpening((n) => n + 1);
       if (data?.type === "strut:location") {
         where.current = data.params?.input;
-        if (shown) follow(where.current);
+        if (shown && !inline) follow(where.current);
       }
-      if (data?.type === "strut:open" && shown && typeof data.app === "string") {
+      if (data?.type === "strut:open" && shown && !inline && typeof data.app === "string") {
         const input = typeof data.input === "string" ? data.input : undefined;
         appPage(data.app, input).then(
           (page) => {
@@ -164,18 +167,18 @@ export function StrutFrame({
       live = false;
       window.removeEventListener("message", onMessage);
     };
-  }, [origin, shown, router]);
+  }, [origin, shown, inline, router]);
 
   // On screen at a URL without an input (back from another page, the
   // rail's link): the URL takes the app's place.
   useEffect(() => {
-    if (shown && input === undefined && where.current) follow(where.current);
+    if (shown && !inline && input === undefined && where.current) follow(where.current);
   }, [shown, input]);
 
   if (failed) return shown ? <CannotOpen title={title} /> : null;
   return (
     // `data-bleed`: the layout's <main> drops its padding and width cap around it.
-    <div data-bleed={shown || undefined} hidden={!shown} className="relative min-h-[420px] flex-1 overflow-hidden">
+    <div data-bleed={(shown && !inline) || undefined} hidden={!shown} className={inline ? "relative h-[360px] overflow-hidden" : "relative min-h-[420px] flex-1 overflow-hidden"}>
       {!loaded && <p className="opening absolute inset-0 grid place-items-center text-[14.5px] text-ink-3">Opening {title}…</p>}
       {/* Each address gets its own frame: a frame's first load leaves no
           history entry, a second would, and Back is the page's to keep. */}
