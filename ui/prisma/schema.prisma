@@ -155,6 +155,27 @@ model OpsRequest {
   doneAt    DateTime?
 }
 
+/// An image an admin added on the Updates page: a container ops runs
+/// beside strut (lib/ops/added.ts; docs/stack-spec.md, "Added images").
+model AddedImage {
+  /// Its service name, which strut reaches it by.
+  name      String   @id
+  /// A pinned reference: a version tag or a digest.
+  image     String
+  /// Its environment, JSON [{ name, value, strut }], AES-256-GCM (lib/crypto.ts). `strut`: strut gets the value too, as its own setting.
+  envEnc    String
+  /// It runs Chromium: Chromium's seccomp profile and 1 GB of shared memory.
+  chromium  Boolean  @default(false)
+  /// A directory in the container kept in a volume of its own.
+  keep      String?
+  /// The CPUs it may use. Null: half the box's (ops).
+  cpus      Float?
+  /// The memory it may use, in GB. Null: half the box's (ops).
+  memoryGb  Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 /// What ops did: an update, a rollback, a backup, a restore.
 model OpsEvent {
   id         String   @id @default(cuid())

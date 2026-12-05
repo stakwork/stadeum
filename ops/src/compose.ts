@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { ADDED_FILE, ADDED_LABEL } from "./added.js";
 import type { ImageRef } from "./contract.js";
 import { CommandError, must, type Exec } from "./exec.js";
 import { readFiles, RELEASE_STACK, type Files } from "./files.js";
@@ -19,8 +20,9 @@ import { digestsOf } from "./registry.js";
  * `/opt/stadeum/stack/caddy/Caddyfile`), so it must read the files at their
  * host paths. ops mounts the box's directory at /stadeum and, at start,
  * links its host path to it. Which project, files and env file: compose's
- * own labels on ops's container (`com.docker.compose.project…`), and the
- * box's own `stack/local.yml` when there is one.
+ * own labels on ops's container (`com.docker.compose.project…`), then the
+ * images an admin added (`stack/images.yml`, added.ts) and the box's own
+ * `stack/local.yml`, each when it is there.
  */
 
 /** Where the box's directory is mounted (stack/stadeum.yml, the `ops` service): `stack/` and `.env`. On a laptop, the checkout. */
@@ -59,6 +61,8 @@ export interface ServiceDef {
   confirm: boolean;
   /** The host paths bind-mounted into it: a release that changes one of these files recreates it. */
   binds: string[];
+  /** An image an admin added (added.ts): ops runs it from their settings, never moves it. */
+  added?: boolean;
 }
 
 /** What a service's container runs. */
@@ -123,6 +127,12 @@ export interface Stack {
   handingOver(): Promise<boolean>;
   /** The stack files an ops image carries: its release's. Null when it carries none (an image older than releases). */
   releaseOf(image: string): Promise<Files | null>;
+  /** The compose file of the images an admin added (ADDED_FILE); null when there is none. */
+  readAdded(): string | null;
+  /** Write it, or with null remove it. */
+  writeAdded(content: string | null): void;
+  /** Remove a service's containers, when the files no longer have it. */
+  remove(service: string): Promise<void>;
 }
 
 export interface Project {
@@ -204,6 +214,7 @@ export function parseServices(config: ComposeConfig): ServiceDef[] {
     oneShot: !s.restart || s.restart === "no",
     confirm: s.labels?.[UPGRADE_LABEL] === "confirm",
     binds: (s.volumes ?? []).filter((v) => v.type === "bind" && v.source).map((v) => v.source!),
+    ...(s.labels?.[ADDED_LABEL] === "true" ? { added: true } : {}),
   }));
 }
 
@@ -241,17 +252,18 @@ export class ComposeStack implements Stack {
   }
 
   /**
-   * The compose files: those the stack was started with, then the box's
-   * local.yml when it is there. With `release`, each of the box's files the
-   * release also has is read from the release instead.
+   * The compose files: those the stack was started with, then the images
+   * an admin added and the box's local.yml, each when it is there. With
+   * `release`, each of the release's files the box has is read from the
+   * release instead.
    */
   files(release?: string): string[] {
-    const local = join(this.dir, LOCAL_FILE);
-    const files = [...this.project.files.filter((f) => f !== local), ...(existsSync(local) ? [local] : [])];
+    const own = [join(this.dir, ADDED_FILE), join(this.dir, LOCAL_FILE)];
+    const files = [...this.project.files.filter((f) => !own.includes(f)), ...own.filter((f) => existsSync(f))];
     if (!release) return files;
     return files.map((f) => {
       const rel = relative(this.dir, f);
-      return f !== local && !rel.startsWith("..") && existsSync(join(release, rel)) ? join(release, rel) : f;
+      return !own.includes(f) && !rel.startsWith("..") && existsSync(join(release, rel)) ? join(release, rel) : f;
     });
   }
 
@@ -407,6 +419,29 @@ export class ComposeStack implements Stack {
   async handingOver(): Promise<boolean> {
     const out = await must(this.exec, "docker", ["ps", "-q", "--filter", `name=^${this.handover}$`]);
     return out.trim() !== "";
+  }
+
+  readAdded(): string | null {
+    const path = join(this.dir, ADDED_FILE);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
+  writeAdded(content: string | null): void {
+    const path = join(this.dir, ADDED_FILE);
+    if (content === null) return rmSync(path, { force: true });
+    const tmp = `${path}.ops-${process.pid}`;
+    writeFileSync(tmp, content);
+    renameSync(tmp, path);
+  }
+
+  async remove(service: string): Promise<void> {
+    const ids = (
+      await must(this.exec, "docker", ["ps", "-aq", "--filter", `label=com.docker.compose.project=${this.project.name}`, "--filter", `label=com.docker.compose.service=${service}`])
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    if (ids.length) await must(this.exec, "docker", ["rm", "-f", ...ids]);
   }
 
   async releaseOf(image: string): Promise<Files | null> {

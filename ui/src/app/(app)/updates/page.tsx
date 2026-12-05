@@ -8,12 +8,14 @@ import { History, shortImage, tagOf } from "@/components/ops";
 import { PageHeader, SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { absoluteTime, relativeTime } from "@/lib/format";
+import { listImages, type ImageForPage } from "@/lib/ops/added";
 import { channelLine } from "@/lib/ops/channel";
 import type { ReleaseStatus, ServiceImage } from "@/lib/ops/contract";
 import { history, liveUpdates, readStatus, settingsForOps, settingsRow } from "@/lib/ops/store";
 import { requireAdmin } from "@/lib/session";
-import { confirmRelease } from "./actions";
+import { confirmRelease, removeImage } from "./actions";
 import { ScheduleForm } from "./forms";
+import { ImageForm } from "./images";
 import { AskButtons, LiveUpdates, NowPanel } from "./live";
 
 export const metadata: Metadata = { title: "Updates" };
@@ -34,16 +36,17 @@ const upgrade = (held: NonNullable<ReleaseStatus["held"]>) =>
 
 export default async function UpdatesPage() {
   await requireAdmin();
-  const [row, report, live, entries, forOps] = await Promise.all([
+  const [row, report, live, entries, forOps, added] = await Promise.all([
     settingsRow(),
     readStatus(),
     liveUpdates(),
     history(["update"]),
     settingsForOps(),
+    listImages(),
   ]);
   const services = report?.status.services ?? [];
   const followed = services.filter((s) => s.group && !s.built);
-  const pinned = services.filter((s) => !s.group || s.built);
+  const pinned = services.filter((s) => (!s.group || s.built) && !s.added);
   const failed = new Set(forOps.failedImages);
   const checkedAt = report?.status.checkedAt;
   const release = report?.status.release;
@@ -155,6 +158,24 @@ export default async function UpdatesPage() {
         )}
       </section>
 
+      <section aria-labelledby="added" className="flex flex-col gap-3">
+        <SectionLabel id="added">Added images</SectionLabel>
+        <p className="text-[14px] text-ink-2">Run beside strut, which reaches each by its name.</p>
+        {added.length > 0 && (
+          <ul className="flex flex-col divide-y divide-rule-soft rounded-xl border border-rule bg-surface">
+            {added.map((image) => (
+              <AddedRow key={image.name} image={image} running={services.find((s) => s.added && s.service === image.name)} />
+            ))}
+          </ul>
+        )}
+        <details className="group rounded-[14px] border border-rule bg-surface">
+          <summary className="cursor-pointer list-none px-5 py-4 text-[14.5px] font-medium text-ink md:px-6">Add an image</summary>
+          <div className="border-t border-rule-soft p-5 md:p-6">
+            <ImageForm />
+          </div>
+        </details>
+      </section>
+
       <section aria-labelledby="schedule" className="flex max-w-3xl flex-col gap-3">
         <SectionLabel id="schedule">Window</SectionLabel>
         <p className="text-[14px] text-ink-2">The nightly backup runs in the same window, before the updates.</p>
@@ -172,6 +193,42 @@ export default async function UpdatesPage() {
         <History entries={entries} empty="Nothing has been updated yet." />
       </section>
     </LiveUpdates>
+  );
+}
+
+/** An added image: what it runs, and its form to change or remove it. */
+function AddedRow({ image, running }: { image: ImageForPage; running?: ServiceImage }) {
+  const now = running?.image === image.image && running.running;
+  return (
+    <li className="flex flex-col">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3.5">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="font-medium text-ink">{image.name}</span>
+            <code className="font-mono text-[12px] text-ink-3 [overflow-wrap:anywhere]">{image.image}</code>
+          </span>
+          <span className="text-[13px]">
+            {now ? (
+              <Dot tone="ok" label={`Running · ${shortImage(running.running!)}`} />
+            ) : running?.image === image.image ? (
+              <Dot tone="attention" label="Not running" />
+            ) : (
+              <Dot tone="pending" label="Starting" />
+            )}
+          </span>
+          <span className="text-[13px] text-accent group-open:hidden">Change</span>
+        </summary>
+        <div className="flex flex-col gap-5 border-t border-rule-soft px-5 py-5">
+          <ImageForm image={image} />
+          <form action={removeImage} className="border-t border-rule-soft pt-4">
+            <input type="hidden" name="name" value={image.name} />
+            <Submit className={buttonClass.danger} pendingLabel="Removing…">
+              Remove {image.name}
+            </Submit>
+          </form>
+        </div>
+      </details>
+    </li>
   );
 }
 

@@ -66,11 +66,11 @@ describe("the compose project", () => {
 });
 
 describe("driving compose", () => {
-  function stack() {
+  function stack(answer: Exec = async () => ({ code: 0, stdout: "", stderr: "" })) {
     const calls: string[][] = [];
-    const exec: Exec = async (_cmd, args) => {
+    const exec: Exec = async (cmd, args) => {
       calls.push(args);
-      return { code: 0, stdout: "", stderr: "" };
+      return answer(cmd, args);
     };
     return { s: new ComposeStack(parseProject(labels), exec), calls };
   }
@@ -147,6 +147,31 @@ describe("driving compose", () => {
     writeFileSync(join(dir, "local.yml"), "services: {}\n");
     expect(s.files()).toEqual([`${dir}/stadeum.yml`, `${dir}/dev.yml`, `${dir}/local.yml`]);
     expect(s.files(release)).toEqual([`${release}/stadeum.yml`, `${dir}/dev.yml`, `${dir}/local.yml`]);
+  });
+
+  it("applies the added images' file after the stack's and before local.yml, the box's, never a release's", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-compose-"));
+    const release = mkdtempSync(join(tmpdir(), "ops-release-"));
+    writeFileSync(join(release, "stadeum.yml"), "services: {}\n");
+    writeFileSync(join(release, "images.yml"), "services: {}\n");
+    const s = new ComposeStack(parseProject({ ...labels, "com.docker.compose.project.config_files": `${dir}/stadeum.yml,${dir}/local.yml` }), async () => ({ code: 0, stdout: "", stderr: "" }));
+    writeFileSync(join(dir, "local.yml"), "services: {}\n");
+    s.writeAdded("services: {}\n");
+    expect(s.readAdded()).toBe("services: {}\n");
+    expect(s.files()).toEqual([`${dir}/stadeum.yml`, `${dir}/images.yml`, `${dir}/local.yml`]);
+    expect(s.files(release)).toEqual([`${release}/stadeum.yml`, `${dir}/images.yml`, `${dir}/local.yml`]);
+    s.writeAdded(null);
+    expect(s.readAdded()).toBeNull();
+    expect(s.files()).toEqual([`${dir}/stadeum.yml`, `${dir}/local.yml`]);
+  });
+
+  it("removes a service's containers by compose's labels, once the files no longer name it", async () => {
+    const { s, calls } = stack(async (_cmd, args) => ({ code: 0, stdout: args[0] === "ps" ? "c1\nc2\n" : "", stderr: "" }));
+    await s.remove("unblockable-browser");
+    expect(calls).toEqual([
+      ["ps", "-aq", "--filter", "label=com.docker.compose.project=stadeum", "--filter", "label=com.docker.compose.service=unblockable-browser"],
+      ["rm", "-f", "c1", "c2"],
+    ]);
   });
 
   it("says which step failed and compose's last line, not the command", async () => {

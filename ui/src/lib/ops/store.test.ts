@@ -57,6 +57,7 @@ describe("the ops routes", () => {
     expect(await settings()).toEqual({
       window: { start: "03:00", end: "05:00", timeZone: "UTC" },
       updates: { enabled: true },
+      images: [],
       backups: null,
       requests: [],
       lastCycle: null,
