@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseServices, type Container, type ServiceDef, type Stack } from "../compose.js";
+import { ADDED_FILE } from "../added.js";
+import { parseServices, type ComposeConfig, type Container, type ServiceDef, type Stack } from "../compose.js";
 import type { ImageRef, OpsEvent, OpsSettings, OpsStatus, Phase, Snapshot } from "../contract.js";
 import type { Deps } from "../deps.js";
 import type { ResticApi } from "../restic.js";
@@ -85,6 +86,8 @@ export class FakeStack implements Stack {
   brokenWhen: (service: string, dir: string) => boolean = () => false;
   handover = false;
   calls: string[] = [];
+  /** images.yml, when the box has no stack directory. */
+  addedFile: string | null = null;
 
   constructor(public defs: ServiceDef[]) {}
 
@@ -126,9 +129,33 @@ export class FakeStack implements Stack {
     return new Map(Object.entries(this.config(dir)).map(([name, svc]) => [name, hashOf(svc)]));
   }
 
-  /** The box's services now. */
+  /** The box's services now: the stack's, then the images an admin added. */
   current(): ServiceDef[] {
-    return this.dir && existsSync(join(this.dir, "stadeum.yml")) ? this.parse(this.dir) : this.defs;
+    const base = this.dir && existsSync(join(this.dir, "stadeum.yml")) ? this.parse(this.dir) : this.defs;
+    const added = this.readAdded();
+    if (!added) return base;
+    const extra = parseServices(JSON.parse(added.replace(/^#.*\n/gm, "")) as ComposeConfig);
+    return [...base.filter((d) => !extra.some((e) => e.name === d.name)), ...extra];
+  }
+
+  readAdded(): string | null {
+    return this.dir ? this.read(ADDED_FILE) : this.addedFile;
+  }
+
+  writeAdded(content: string | null): void {
+    this.calls.push(content === null ? `remove ${ADDED_FILE}` : `write ${ADDED_FILE}`);
+    if (!this.dir) {
+      this.addedFile = content;
+      return;
+    }
+    if (content === null) rmSync(join(this.dir, ADDED_FILE), { force: true });
+    else writeFileSync(join(this.dir, ADDED_FILE), content);
+  }
+
+  async remove(service: string) {
+    this.calls.push(`rm ${service}`);
+    this.containers.delete(service);
+    this.hashesRun.delete(service);
   }
 
   /** Move a channel to a new image. */

@@ -16,8 +16,8 @@ export const RELEASE_STACK = `${RELEASE}/stack`;
 /** Files by their path under the stack directory (`caddy/Caddyfile`). */
 export type Files = Map<string, Buffer>;
 
-/** The box's own files in the stack directory: a release never brings or writes them. */
-const OWN = new Set(["local.yml"]);
+/** The box's own files in the stack directory: a release never brings or writes them. images.yml is ops's (added.ts). */
+const OWN = new Set(["local.yml", "images.yml"]);
 
 /** Every file under `dir`, by its path there. None when it is not there. */
 export function readFiles(dir: string): Files {

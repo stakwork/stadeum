@@ -18,7 +18,7 @@ work on it. Read the rules before adding anything.
 | **voice** (`sphinxlightning/sphinx-voice`) | A person's voice call with the assistant, or an encrypted group call it is asked into: the LiveKit room, the agent in it, each turn run through strut as the person | Has a published port, holds the org key or the Docker socket, or keeps what was said: strut's conversation does |
 | **treasury** (`ghcr.io/stakwork/sphinx-daemon`) | The Lightning wallet strut sells through, the "Support" contact workers DM, and "Jamie" in the tribes people link from Peel: an account of its own, its seed, the payments it took, the messages and each `@jamie`, handed to strut with its host key, and the replies strut posts back | Has a published port, answers anyone but strut, or runs beside another box on the same account |
 | **stadeum-ui** (`ui/`) | Who people are (sign-in, members, roles), the org signing key's use, each person's delegation, the admin pages, the Calls page, the links to other Stadeums and the leave they were given here | Draws an app, or knows what a workflow or document is |
-| **ops** (`ops/`) | The box's upkeep: stadeum's releases (its image carries the stack files), strut's updates, old images, backups, restores | Has an open port, or touches an image it never named |
+| **ops** (`ops/`) | The box's upkeep: stadeum's releases (its image carries the stack files), strut's updates, old images, backups, restores, the images an admin added | Has an open port, or touches an image neither the stack nor an admin named |
 | **caddy** | TLS and routing; the only published ports | Holds any credential but its certificates |
 | **bootstrap** | One shot at first boot: the org signing key | Runs again unasked |
 
@@ -81,6 +81,12 @@ work on it. Read the rules before adding anything.
      With it ops is the box: it reads every volume it backs up and `.env`,
      and gets the backup credentials from stadeum-ui with the deployment
      key, on the box's network only.
+   - An image an admin adds runs on strut's `browser` network alone, with
+     its own settings and nothing from `.env`: no port, no host path, no
+     Docker socket, no capability beyond Docker's defaults, and never a
+     stack service's name (`docs/stack-spec.md`, "Added images"). It runs
+     what the admin chose, as strut's agents run what they choose: it can
+     reach strut and the internet, nothing else in the stack.
    - No deployment key or shared token ever reaches a browser. A person's
      browser holds only that person's short-lived credentials.
    - The gateway's identity signing key (Anthropic without a key,
@@ -143,8 +149,8 @@ work on it. Read the rules before adding anything.
    maintained tool beats code of ours. Stadeum's own code is the glue
    nobody else can write. Its database holds people, invites, roles, the
    hash of a password a person chose and of a link to choose one, the
-   org's settings (the upkeep window, the backup destination and the
-   spending limits among them), each person's gateway records, the status
+   org's settings (the upkeep window, the backup destination, the
+   images an admin added and the spending limits among them), each person's gateway records, the status
    checks, what ops did, who changed a spending limit, and the links to and
    from other Stadeums, nothing more.
 
@@ -155,14 +161,16 @@ work on it. Read the rules before adding anything.
    confirms it on the box, after a backup: it cannot open a store a newer
    version wrote. An update can be rolled back to the images and stack
    files it replaced. A box's own changes live in `.env` and
-   `stack/local.yml`, which no release writes.
+   `stack/local.yml`, which no release writes, and in the images an admin
+   added (pinned too), which ops writes into `stack/images.yml`.
 
 8. **The data is the customer's.** Every volume is in the backup, and so
    are the secrets needed to read it, except the backup's own password,
    which the admin keeps outside the box (and the host, when one gives
-   it at install). The one volume left out is
-   `strut-models`: models strut downloads, which a restored box fetches
-   again. The `treasury` volume is money: its seed is in no other place.
+   it at install). The volumes left out are
+   `strut-models`, models strut downloads, which a restored box fetches
+   again, and an added image's kept folder (`added-<name>`), which the page
+   says is not in the backups. The `treasury` volume is money: its seed is in no other place.
    A run log strut's retention moved to its archive bucket is in that
    bucket, and the key to it in `.env`, so in the backup.
    A backup nobody has restored is not one: restoring is part of
@@ -241,6 +249,7 @@ order of the work, each step its own PR:
 | Path | What |
 | --- | --- |
 | `stack/stadeum.yml` | The deployment (docker compose), on published images (the voice service's on Docker Hub): a release's, which ops writes onto a box. `stack/local.yml` is a box's own override, never in a release. `stack/dev.yml` overlays local mode: plain http on `*.localhost`, stadeum-ui and ops built here |
+| `stack/seccomp/chromium.json` | The seccomp profile an added image that runs Chromium gets: Docker's default plus the namespace calls Chromium's sandbox makes |
 | `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints and its issuer documents alone; after a move, `$OLD_HOST`'s three too; over https, any other name → strut, its certificate fetched on demand once strut says a public app lists it (an app's own domain) |
 | `stack/bootstrap/` | First boot: the org signing key and its registration with the gateway |
 | `ui/` | stadeum-ui: Next.js 15, Auth.js v5, Prisma on SQLite (`/data/stadeum.db`) |
@@ -251,11 +260,11 @@ order of the work, each step its own PR:
 | `ui/src/components/call.tsx`, `ui/src/lib/call*.ts` | A call: held by the `(app)` layout, its key and its checks, its LiveKit room (loaded only on a call), its transcript and artifacts; `ui/src/app/api/calls/` hands it to strut, `ui/src/app/(app)/calls/` draws it |
 | `ui/src/lib/connect.ts`, `ui/src/app/api/connect/`, `ui/src/app/connect/` | The connect seam: the provider table (GitHub's and Google's entries), the signed state, the confirm page whose Continue sends a person to the provider, the callback that trades the code it sends back for tokens written to strut (with the refresh token, for Google's), and the refresh route strut alone calls for a new access token |
 | `ui/src/lib/stadeums.ts`, `ui/src/app/allow/`, `ui/src/app/api/stadeums/`, `ui/src/app/.well-known/stadeum/` | Other Stadeums (`plans/peering.md`), both sides: Connect on the Account page, a person's own link or, ticked by an admin, the box's for everyone, which reads the other box's `/.well-known/stadeum` and sends the browser to its Allow page; the callback that trades its one-use code (PKCE, nothing registered) for a person token put in strut's peer record (the box's, or under the person's actor), renewed hourly by the upkeep loop; and the Allow page, its grants and the token and revoke routes another Stadeum calls |
-| `ui/src/lib/ops/` | ops's settings, status and history, and the routes it calls (`/api/ops/*`); the Updates and Backups pages |
+| `ui/src/lib/ops/` | ops's settings, status and history, and the routes it calls (`/api/ops/*`); the Updates and Backups pages; the images an admin added (`added.ts`), on the Updates page |
 | `ui/src/lib/models/` | The Models page's work: each provider's key in the gateway, the org's model list and default, carried to every person's virtual key and to strut |
 | `ui/src/app/(app)/packages/`, `ui/src/lib/packages.ts` | The Packages page, what the box takes from others: strut's packages installed, searched, installed and uninstalled, their missing secrets set, the Software card (one bundle followed by its ref, `SOFTWARE_REF`), a package from a repository (followed, as the admin's subscription, or installed once) and what the box follows (a bundle as one row with its parts; checked now, stopped), the indexes followed, and the store's Install link (`?install=`) read |
 | `ui/src/app/(app)/publishing/`, `ui/src/lib/publishing.ts` | The Publishing page, what the box publishes: its publisher name, which an admin sets (`/publisher`), and the box listed as a whole under it on each index it follows (`/publisher/listings`), then its sections: Packages, the packages it works on as git repos (added by their repository, committed back, pulled, closed), and last strut's Selling app (`strut/selling`) framed, when strut lists it |
-| `ops/` | stadeum-ops: the update and backup loop, driving `docker compose` and restic, and the release (`src/release.ts`): its image carries `stack/`, built from the repository's root. No runtime dependencies |
+| `ops/` | stadeum-ops: the update and backup loop, driving `docker compose` and restic, the release (`src/release.ts`): its image carries `stack/`, built from the repository's root, and the images an admin added (`src/added.ts`, written into `stack/images.yml`). No runtime dependencies |
 | `.github/workflows/` | Checks, and stadeum's images: published from main, promoted to `stable` |
 | `scripts/` | `install.sh` (a box on a fresh VM, in one command: Docker, the release's stack files from stadeum-ops's image, `.env`, the DNS check, the stack; or a restore), `install-test.sh` (the install's answers on a re-run, kept or replaced), `init-env.sh` (generates `.env`'s secrets), `promote.sh` (moves strut's or stadeum's `stable` to main's newest images, the Sphinx daemon's to stakwork/sphinx master's newest, sphinx-voice's or the gateway's to its newest release, or a strut package's `stable` branch — strut-canvas's, strut-workers' — to a commit of main whose checks passed), the gateway end-to-end check, the backup-and-restore proof, the release proof |
 | `docs/` | `stack-spec.md` (the stack, service by service), `mothership-spec.md` (the gateway contract), `models.md` (who picks a model, where the keys live) |

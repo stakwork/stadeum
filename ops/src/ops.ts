@@ -1,3 +1,4 @@
+import { AddedImages } from "./added.js";
 import type { ServiceDef, Stack } from "./compose.js";
 import type { Destination, ImageRef, Latest, OpsEvent, OpsSettings, OpsStatus, ReleaseStatus, ServiceImage } from "./contract.js";
 import { backup } from "./backup.js";
@@ -18,7 +19,8 @@ import { currentWindow } from "./window.js";
  * updates (held when tonight's backup failed): strut's channel first, then
  * stadeum's release, which the ops it brings applies. While that one-off
  * runs, this ops waits. Every 10 minutes between, it asks the registries
- * what the channels name (look): what the Updates page says.
+ * what the channels name (look): what the Updates page says. The images
+ * an admin added are brought to their settings on every tick (added.ts).
  */
 
 /** How often ops asks the registries what the channels name. */
@@ -79,11 +81,13 @@ export class Ops {
   /** What each followed service's registry said last, by service. */
   private latest = new Map<string, Latest>();
   private lookedAt: number | null = null;
+  private readonly added: AddedImages;
 
   constructor(private readonly o: OpsDeps) {
     this.status = { phase: "idle", version: o.version, services: [] };
     this.outbox = new Outbox(o.stadeum, o.log);
     this.images = new Images(o.stack, o.log);
+    this.added = new AddedImages(o.stack, (e) => this.outbox.record(e), o.log, o.now);
     this.deps = { stack: o.stack, strut: o.strut, log: o.log, now: o.now, sleep: o.sleep, phase: (phase, detail) => this.report({ phase, detail }) };
   }
 
@@ -143,6 +147,8 @@ export class Ops {
       settings = this.settings;
     }
     await this.outbox.flush();
+    const added = await this.added.apply(settings.images).catch((err) => (this.o.log(`added images: ${errorText(err)}`), false));
+    if (added) await this.refresh();
     // What runs now is the release, or the one it rolled back to: say so.
     if (handedOver) await this.look().catch((err) => this.o.log(`registry check failed: ${errorText(err)}`));
     if (!this.status.services.length) await this.refresh();
@@ -470,6 +476,7 @@ export class Ops {
           ...(s.group ? { group: s.group } : {}),
           ...(s.built ? { built: true } : {}),
           ...(release.has(s.name) ? { release: true } : {}),
+          ...(s.added ? { added: true } : {}),
           ...(running ? { running: await this.o.stack.describe(running) } : {}),
           ...(availableId && availableId !== running ? { available: await this.o.stack.describe(availableId) } : {}),
           ...(latest ? { latest } : {}),

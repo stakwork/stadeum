@@ -15,4 +15,6 @@ data/
 stack/*.local.yml
 # The box's own compose override (stack/stadeum.yml).
 stack/local.yml
+# The images an admin added on the Updates page, which ops writes.
+stack/images.yml
 notes/

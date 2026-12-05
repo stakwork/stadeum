@@ -8,7 +8,8 @@ named.
 
 `docker compose -f stack/stadeum.yml [-f stack/dev.yml] up` starts exactly
 these; there are no profiles. The Status page in stadeum-ui lists them all
-but maple (`ui/src/lib/status.ts`, `SERVICES`).
+but maple (`ui/src/lib/status.ts`, `SERVICES`). An admin may add images of
+their own beside them (ops, "Added images").
 
 | Service | Image | Role | Status page check |
 | --- | --- | --- | --- |
@@ -60,7 +61,9 @@ checked".
   `stadeum-ops:dev`), and ops never pulls a service that has a build.
 - A box's own changes go in `stack/local.yml`: a compose override beside
   `stadeum.yml` that ops and `scripts/install.sh` add last when it is there,
-  and that no release writes. `.env` is the box's too.
+  and that no release writes. `.env` is the box's too. The images an admin
+  adds on the Updates page are in `stack/images.yml`, which ops writes from
+  their settings and adds before `local.yml` (ops, "Added images").
 
 ## Services
 
@@ -1121,8 +1124,8 @@ checked".
   containers with `docker compose`, run against the files and env file the
   stack was started with: compose's own labels on ops's container
   (`com.docker.compose.project`, `…config_files`, `…environment_file`,
-  `…working_dir`) say which, and the box's `stack/local.yml` is added last
-  when it is there. The box's directory (`/opt/stadeum`; on a laptop, the
+  `…working_dir`) say which, then the added images' `stack/images.yml` and
+  the box's `stack/local.yml`, each when it is there. The box's directory (`/opt/stadeum`; on a laptop, the
   checkout) is mounted at `/stadeum`, and ops links its host path to it, so
   compose resolves `./caddy/Caddyfile` to the host path the daemon needs. Why compose and not the Docker API: compose
   already knows how to recreate a container with its networks, volumes,
@@ -1265,7 +1268,7 @@ too.
    (not tried again) until the channel moves on or an admin presses Update
    now.
 
-The release never writes `.env` or `stack/local.yml`, and an ops built here
+The release never writes `.env`, `stack/local.yml` or `stack/images.yml`, and an ops built here
 (`stack/dev.yml`) has no releases: the files are the checkout's.
 `scripts/release-e2e.sh` proves it on a box of its own, with a registry
 standing in for ghcr.io: a release that changes a Caddy route, a setting
@@ -1295,6 +1298,49 @@ ops does not own. A release that moves a pin moves the old pin's name to
 Images ops never named are never touched. The update's history line says
 what went and the space it freed (each removed image's own layers, from
 `docker system df -v`).
+
+**Added images** (`ops/src/added.ts`, `ui/src/lib/ops/added.ts`). An admin
+adds an image of their own on the Updates page, such as a browser strut
+drives over MCP: a name, a pinned image (a version tag other than `latest`,
+or a digest), its settings, a folder to keep, and whether it runs Chromium.
+stadeum-ui keeps them (`AddedImage`, the settings encrypted under
+`STADEUM_ENCRYPTION_KEY`) and hands them to ops in its settings
+(`OpsSettings.images`). On every tick ops writes them into
+`stack/images.yml`, its own compose file, which a release never brings or
+writes, and brings the containers to it: pulls an image that is not here,
+`compose up` for what changed (waiting until it runs), and removes the
+containers of one taken away. The history says each change, or why it did
+not work; a change that failed is not tried again until the admin changes
+the images. A stadeum-ui that says nothing of them (`images` absent) leaves
+the box's as they are.
+
+What an added image gets, and nothing more:
+
+- **strut's `browser` network alone.** strut reaches it by its name
+  (`http://<name>:<port>`); nothing else in the stack does, and it reaches
+  only strut and strut-browser. No published port.
+- **Its settings as its environment**, each a literal value: a `$` is a
+  `$`, never compose's interpolation, so `.env` is out of its reach. A
+  setting marked "Strut too" is written to strut's settings as well
+  (`PUT /secrets/:name`), so the two share a token nobody copies: a browser's
+  `BROWSER_MCP_TOKEN`, which strut sends it. A value left
+  blank is made: 32 random bytes.
+- **A folder kept** in a volume of its own, `added-<name>`, apart from every
+  volume of the stack's. It stays when the image is removed, for one added
+  again by that name. It is not in the backup: ops mounts the volumes it
+  snapshots in its own service, fixed in the release.
+- **Runs Chromium:** `stack/seccomp/chromium.json`, Docker's default
+  profile plus the namespace calls Chromium's sandbox makes, so the browser
+  keeps its sandbox (from conceptivehq/unblockable-browser, Apache-2.0), and
+  1 GB of shared memory. compose reads the profile and hands its contents to
+  the daemon.
+- `no-new-privileges` always; no host path, no Docker socket, no capability
+  beyond Docker's defaults. A name one of the stack's services has is
+  refused, by the page and again by ops, since a compose file of the same
+  name would change that service.
+
+An added image is pinned, so nothing moves it but the admin: a new version
+is a new reference typed on the page.
 
 **The box needs no git checkout.** `scripts/install.sh` writes the stack
 files from stadeum-ops's image: on a fresh box the stable channel's, after

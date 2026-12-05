@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { decryptField, encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { imagesForOps } from "./added";
 import type { OpsEvent, OpsSettings, OpsStatus, RequestKind } from "./contract";
 import { build, isKind, restoreKit, validate, type Kind, type Values } from "./destination";
 import { GIVEN_BACKUP_REFUSAL, givenBackup } from "./given";
@@ -34,10 +35,11 @@ function secretsOf(row: SettingsRow): Values {
 /** What ops reads every tick. */
 export async function settingsForOps(): Promise<OpsSettings> {
   const row = await settingsRow();
-  const [requests, status, failed] = await Promise.all([
+  const [requests, status, failed, images] = await Promise.all([
     db.opsRequest.findMany({ where: { doneAt: null }, orderBy: { createdAt: "asc" } }),
     db.opsStatus.findUnique({ where: { id: ID } }),
     db.opsEvent.findMany({ where: { kind: "update", outcome: "rolled-back" }, orderBy: { endedAt: "desc" }, take: 50 }),
+    imagesForOps(),
   ]);
   const kind = row.backupKind;
   const backups =
@@ -51,6 +53,7 @@ export async function settingsForOps(): Promise<OpsSettings> {
   return {
     window: { start: row.windowStart, end: row.windowEnd, timeZone: row.timeZone },
     updates: { enabled: row.updatesEnabled },
+    images,
     backups,
     requests: requests.map((r) => ({ id: r.id, kind: r.kind as RequestKind, at: r.createdAt.toISOString(), ...(r.target ? { target: r.target } : {}) })),
     lastCycle: status?.lastCycle ?? null,
@@ -250,6 +253,7 @@ export const statusSchema = z.object({
         group: z.string().max(100).optional(),
         built: z.boolean().optional(),
         release: z.boolean().optional(),
+        added: z.boolean().optional(),
         running: imageRef.optional(),
         available: imageRef.optional(),
         latest: latest.optional(),

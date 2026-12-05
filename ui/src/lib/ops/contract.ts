@@ -37,8 +37,29 @@ export interface Destination {
  */
 export type RequestKind = "check" | "update" | "backup" | "confirm";
 
+/**
+ * An image an admin added to this box on the Updates page: a container
+ * ops runs beside strut, on strut's browser network, so strut reaches it by
+ * its name and nothing else in the stack does. No port, no host path, no
+ * Docker socket. docs/stack-spec.md, "Added images".
+ */
+export interface AddedImage {
+  /** Its service name, which strut reaches it by: lowercase letters, digits and `-`. */
+  name: string;
+  /** A pinned reference: a tag other than `latest`, or a digest. */
+  image: string;
+  /** Its environment, as given. */
+  env: Record<string, string>;
+  /** It runs Chromium: the release's seccomp profile for Chromium's sandbox, and 1 GB of shared memory. */
+  chromium: boolean;
+  /** A directory in the container kept in a volume of its own, across restarts and new images. Not in the backup. */
+  keep?: string;
+}
+
 export interface OpsSettings {
   window: UpkeepWindow;
+  /** The images an admin added. Absent: a stadeum-ui that keeps none, and ops leaves the box's as they are. */
+  images?: AddedImage[];
   updates: { enabled: boolean };
   /** null until the admin picks a destination. */
   backups: ({ enabled: boolean } & Destination) | null;
@@ -63,6 +84,8 @@ export interface ServiceImage {
   built?: boolean;
   /** One of stadeum's release's own images (stadeum-ui, ops): it moves with the release. */
   release?: boolean;
+  /** An image an admin added (AddedImage): it moves when they change it. */
+  added?: boolean;
   running?: ImageRef;
   /** What the channel had at the last pull, when it is not what runs: here, not yet running. */
   available?: ImageRef;

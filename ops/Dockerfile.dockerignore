@@ -10,6 +10,7 @@ ops/src/**/*.test.ts
 ops/src/test
 !stack
 stack/local.yml
+stack/images.yml
 stack/*.local.yml
 stack/dev.yml
 stack/.gitkeep

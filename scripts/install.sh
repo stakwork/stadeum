@@ -701,9 +701,11 @@ check_old_dns() {
 
 # --- The stack ---
 
-# The compose files: the release's, then the box's own local.yml when it is there.
+# The compose files: the release's, then the images an admin added (ops
+# writes stack/images.yml) and the box's own local.yml, each when it is there.
 compose_files() {
   printf '%s' "-f stack/stadeum.yml"
+  [ ! -f "$BOX/stack/images.yml" ] || printf '%s' " -f stack/images.yml"
   [ ! -f "$BOX/stack/local.yml" ] || printf '%s' " -f stack/local.yml"
 }
 

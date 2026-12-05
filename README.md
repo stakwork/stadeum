@@ -33,7 +33,8 @@ runs. From then on ops keeps the box current, files and all.
 - **The box's own changes** go in `/opt/stadeum/stack/local.yml`, a compose
   override read last when it is there (a port, a memory size, an image
   pinned on this box), and in `.env`. A release never writes either, and
-  overwrites the rest of `stack/`.
+  overwrites the rest of `stack/`. An image of your own, such as a browser
+  for strut, goes in on the Updates page: ops runs it beside strut.
 
 - **DNS**, before it starts: two A records at the VM's public IPv4 address.
   The script checks them and starts nothing until both point at the VM.
