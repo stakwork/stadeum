@@ -168,6 +168,10 @@ model AddedImage {
   chromium  Boolean  @default(false)
   /// A directory in the container kept in a volume of its own.
   keep      String?
+  /// The CPUs it may use. Null: half the box's (ops).
+  cpus      Float?
+  /// The memory it may use, in GB. Null: half the box's (ops).
+  memoryGb  Float?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

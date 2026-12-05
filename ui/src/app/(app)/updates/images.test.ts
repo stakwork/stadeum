@@ -91,6 +91,15 @@ describe("adding an image", () => {
     expect(row.envEnc).not.toContain("en_US");
   });
 
+  it("gives ops the limits the admin set, and none when they are blank, so ops takes half the server's", async () => {
+    await saveImage({}, form({ ...BROWSER, cpus: "2", memoryGb: "1.5" }));
+    expect((await opsReads()).images![0]).toMatchObject({ cpus: 2, memoryGb: 1.5 });
+    await saveImage({}, form({ ...BROWSER, cpus: "", memoryGb: "" }));
+    const [image] = (await opsReads()).images!;
+    expect(image!.cpus).toBeUndefined();
+    expect(image!.memoryGb).toBeUndefined();
+  });
+
   it("keeps a saved value left blank, takes a new one, and drops a setting taken away", async () => {
     await saveImage({}, form(BROWSER, [{ name: "BROWSER_MCP_TOKEN", strut: true }, { name: "LANG", value: "en_US.UTF-8" }]));
     const token = (await opsReads()).images![0]!.env.BROWSER_MCP_TOKEN;
@@ -160,11 +169,17 @@ describe("the page", () => {
 });
 
 describe("the rules", () => {
-  const ok = { name: "search-tools", image: "ghcr.io/acme/search-tools:1.2.0", chromium: false, keep: "", settings: [] };
+  const ok = { name: "search-tools", image: "ghcr.io/acme/search-tools:1.2.0", chromium: false, keep: "", cpus: "", memoryGb: "", settings: [] };
   it("take a digest, a registry with a port, and a plain Docker Hub image", () => {
     expect(problemOf({ ...ok, image: `ghcr.io/acme/x@sha256:${"0".repeat(64)}` })).toBeUndefined();
     expect(problemOf({ ...ok, image: "registry.local:5000/x:1" })).toBeUndefined();
     expect(problemOf({ ...ok, image: "nginx:1.27.3" })).toBeUndefined();
+  });
+  it("take limits as plain numbers of at least 0.1", () => {
+    expect(problemOf({ ...ok, cpus: "0.5", memoryGb: "4" })).toBeUndefined();
+    expect(problemOf({ ...ok, cpus: "2 cores" })).toBe("CPUs is a number like 2 or 0.5.");
+    expect(problemOf({ ...ok, cpus: "0" })).toBe("CPUs is a number like 2 or 0.5.");
+    expect(problemOf({ ...ok, memoryGb: "4g" })).toBe("Memory is a number of GB like 4 or 0.5.");
   });
   it("refuse a setting named twice", () => {
     expect(problemOf({ ...ok, settings: [{ name: "A", value: "", strut: false }, { name: "A", value: "", strut: false }] })).toBe("A is there twice.");

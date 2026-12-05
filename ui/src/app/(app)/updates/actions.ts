@@ -71,6 +71,8 @@ export async function saveImage(_prev: FormState, form: FormData): Promise<FormS
       image: String(form.get("image") ?? ""),
       chromium: form.get("chromium") === "on",
       keep: String(form.get("keep") ?? ""),
+      cpus: String(form.get("cpus") ?? ""),
+      memoryGb: String(form.get("memoryGb") ?? ""),
       settings: settingsFrom(form),
     },
     taken,

@@ -5,6 +5,8 @@ CREATE TABLE "AddedImage" (
     "envEnc" TEXT NOT NULL,
     "chromium" BOOLEAN NOT NULL DEFAULT false,
     "keep" TEXT,
+    "cpus" REAL,
+    "memoryGb" REAL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL
 );

@@ -83,8 +83,10 @@ work on it. Read the rules before adding anything.
      key, on the box's network only.
    - An image an admin adds runs on strut's `browser` network alone, with
      its own settings and nothing from `.env`: no port, no host path, no
-     Docker socket, no capability beyond Docker's defaults, and never a
-     stack service's name (`docs/stack-spec.md`, "Added images"). It runs
+     Docker socket, no capability beyond Docker's defaults, never a stack
+     service's name, and at most the CPUs and memory the admin gave it,
+     half the box's when they gave none (`docs/stack-spec.md`, "Added
+     images"). It runs
      what the admin chose, as strut's agents run what they choose: it can
      reach strut and the internet, nothing else in the stack.
    - No deployment key or shared token ever reaches a browser. A person's

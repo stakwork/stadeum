@@ -29,6 +29,8 @@ export interface ImageForPage {
   image: string;
   chromium: boolean;
   keep: string | null;
+  cpus: number | null;
+  memoryGb: number | null;
   settings: Array<{ name: string; strut: boolean }>;
 }
 
@@ -37,6 +39,9 @@ export interface ImageInput {
   image: string;
   chromium: boolean;
   keep: string;
+  /** The CPUs and the memory in GB it may use, as typed; blank: half the box's (ops). */
+  cpus: string;
+  memoryGb: string;
   /** A blank value keeps the one saved under that name, or for a new name is made: 32 random bytes. */
   settings: Setting[];
 }
@@ -51,6 +56,14 @@ const REF = new RegExp(
 );
 const ENV = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const KEEP = /^\/[A-Za-z0-9._/-]{0,255}$/;
+
+/** A limit as typed: undefined when blank, NaN when it is not a number of at least 0.1. */
+function limit(typed: string, most: number): number | undefined {
+  const t = typed.trim();
+  if (!t) return undefined;
+  const n = /^\d+(\.\d+)?$/.test(t) ? Number(t) : Number.NaN;
+  return n >= 0.1 && n <= most ? n : Number.NaN;
+}
 
 /** What is wrong with it, for the admin; undefined when ops will run it. `taken`: the stack's own services. */
 export function problemOf(input: ImageInput, taken: ReadonlySet<string> = new Set()): string | undefined {
@@ -68,6 +81,8 @@ export function problemOf(input: ImageInput, taken: ReadonlySet<string> = new Se
   }
   const keep = input.keep.trim();
   if (keep && (!KEEP.test(keep) || keep === "/" || keep.split("/").includes(".."))) return "Kept files are in a folder like /data.";
+  if (Number.isNaN(limit(input.cpus, 1024))) return "CPUs is a number like 2 or 0.5.";
+  if (Number.isNaN(limit(input.memoryGb, 65536))) return "Memory is a number of GB like 4 or 0.5.";
   return undefined;
 }
 
@@ -80,6 +95,8 @@ export async function listImages(): Promise<ImageForPage[]> {
     image: r.image,
     chromium: r.chromium,
     keep: r.keep,
+    cpus: r.cpus,
+    memoryGb: r.memoryGb,
     settings: settingsOf(r).map((s) => ({ name: s.name, strut: s.strut })),
   }));
 }
@@ -93,6 +110,8 @@ export async function imagesForOps(): Promise<AddedImage[]> {
     env: Object.fromEntries(settingsOf(r).map((s) => [s.name, s.value])),
     chromium: r.chromium,
     ...(r.keep ? { keep: r.keep } : {}),
+    ...(r.cpus !== null ? { cpus: r.cpus } : {}),
+    ...(r.memoryGb !== null ? { memoryGb: r.memoryGb } : {}),
   }));
 }
 
@@ -113,6 +132,8 @@ export async function saveImage(input: ImageInput, taken: ReadonlySet<string> = 
     envEnc: encryptField("addedImageEnv", JSON.stringify(settings)),
     chromium: trimmed.chromium,
     keep: trimmed.keep || null,
+    cpus: limit(trimmed.cpus, 1024) ?? null,
+    memoryGb: limit(trimmed.memoryGb, 65536) ?? null,
   };
   await db.addedImage.upsert({ where: { name: trimmed.name }, create: { name: trimmed.name, ...data }, update: data });
   const refused: string[] = [];

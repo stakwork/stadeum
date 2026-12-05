@@ -1,3 +1,5 @@
+import { availableParallelism, totalmem } from "node:os";
+
 import type { ServiceDef, Stack } from "./compose.js";
 import type { AddedImage, OpsEvent } from "./contract.js";
 import { errorText } from "./deps.js";
@@ -13,7 +15,10 @@ import { errorText } from "./deps.js";
  * name and nothing else in the stack does: no published port, no host path,
  * no Docker socket, no capability, and nothing from `.env` (a `$` in a
  * value is a `$`, never compose's interpolation). Its volume is named
- * `added-<name>`, apart from every volume of the stack's.
+ * `added-<name>`, apart from every volume of the stack's. It may use the
+ * CPUs and memory the admin gave it, and half the box's of each when they
+ * gave none: an image that spins (one took 3.8 of a box's 4 cores) slows
+ * strut down, never stops it.
  */
 
 /** ops's own compose file for them, beside stadeum.yml. */
@@ -31,6 +36,24 @@ const REF = new RegExp(
 const ENV = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const KEEP = /^\/[A-Za-z0-9._/-]{0,255}$/;
 
+/** The machine ops runs on: its CPUs, and its memory in bytes. */
+export interface Machine {
+  cpus: number;
+  memory: number;
+}
+
+/** This one: what the Docker daemon beside ops has (a container sees the host's CPUs and memory). */
+export const thisMachine = (): Machine => ({ cpus: availableParallelism(), memory: totalmem() });
+
+const MB = 2 ** 20;
+
+/** What it may use on `box`: what the admin gave, else half the box's, and never more than the box has. */
+export function limits(i: AddedImage, box: Machine): { cpus: number; mem_limit: string } {
+  const cpus = Math.min(i.cpus ?? box.cpus / 2, box.cpus);
+  const mb = Math.min(i.memoryGb !== undefined ? i.memoryGb * 1024 : box.memory / 2 / MB, box.memory / MB);
+  return { cpus: Math.max(0.01, Math.round(cpus * 100) / 100), mem_limit: `${Math.max(64, Math.floor(mb))}m` };
+}
+
 /** Why ops will not run it, or undefined. The same rules stadeum-ui says to the admin (ui/src/lib/ops/added.ts). */
 export function problem(i: AddedImage): string | undefined {
   if (!NAME.test(i.name)) return `${i.name} is not a name: lowercase letters, digits and -`;
@@ -42,6 +65,8 @@ export function problem(i: AddedImage): string | undefined {
     if (v.includes("\0")) return `${k}'s value holds a NUL`;
   }
   if (i.keep !== undefined && (!KEEP.test(i.keep) || i.keep === "/" || i.keep.split("/").includes(".."))) return `${i.keep} is not a directory in the container`;
+  if (i.cpus !== undefined && !(Number.isFinite(i.cpus) && i.cpus >= 0.1 && i.cpus <= 1024)) return `${i.cpus} CPUs is not a limit: 0.1 or more`;
+  if (i.memoryGb !== undefined && !(Number.isFinite(i.memoryGb) && i.memoryGb >= 0.1 && i.memoryGb <= 65536)) return `${i.memoryGb} GB is not a limit: 0.1 or more`;
   return undefined;
 }
 
@@ -51,9 +76,10 @@ const literal = (v: string) => v.replaceAll("$", () => "$$");
 /**
  * The compose file for `images`: YAML, as JSON. `dir` is the stack
  * directory at the path compose reads it by (the box's host path), where
- * the release's seccomp profile is.
+ * the release's seccomp profile is; `box`, the machine their limits are
+ * cut from.
  */
-export function composeFile(images: AddedImage[], dir: string): string {
+export function composeFile(images: AddedImage[], dir: string, box: Machine): string {
   const services: Record<string, unknown> = {};
   const volumes: Record<string, object> = {};
   for (const i of [...images].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -69,6 +95,7 @@ export function composeFile(images: AddedImage[], dir: string): string {
       networks: ["browser"],
       environment: Object.fromEntries(Object.entries(i.env).map(([k, v]) => [k, literal(v)])),
       security_opt: ["no-new-privileges:true", ...(i.chromium ? [`seccomp=${dir}/${CHROMIUM_SECCOMP}`] : [])],
+      ...limits(i, box),
       ...(i.chromium ? { shm_size: "1gb" } : {}),
       ...(i.keep ? { volumes: [{ type: "volume", source: `added-${i.name}`, target: i.keep }] } : {}),
     };
@@ -113,6 +140,7 @@ export class AddedImages {
     private readonly record: (e: OpsEvent) => Promise<void>,
     private readonly log: (msg: string) => void,
     private readonly now: () => Date,
+    private readonly box: Machine = thisMachine(),
   ) {}
 
   /** Bring the box to `images`. True when it changed anything (the page's list of images is then stale). */
@@ -135,7 +163,7 @@ export class AddedImages {
       }
     }
 
-    const next = ok.length ? composeFile(ok, this.stack.dir) : null;
+    const next = ok.length ? composeFile(ok, this.stack.dir, this.box) : null;
     const now = this.stack.readAdded();
     const missing = await this.missing(ok.map((i) => i.name), defs);
     if (next === now && !missing.length) {

@@ -54,6 +54,10 @@ export interface AddedImage {
   chromium: boolean;
   /** A directory in the container kept in a volume of its own, across restarts and new images. Not in the backup. */
   keep?: string;
+  /** The CPUs it may use, like 2 or 0.5. Absent: half the box's, so it can never starve strut. */
+  cpus?: number;
+  /** The memory it may use, in GB. Absent: half the box's. */
+  memoryGb?: number;
 }
 
 export interface OpsSettings {

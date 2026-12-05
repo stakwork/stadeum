@@ -462,6 +462,7 @@ export function loop(now = "2026-11-05T12:00:00Z") {
     version: "abc1234",
     host: "stadeum",
     paths: { volumes: "/volumes", envDir: join(mkdtempSync(join(tmpdir(), "ops-loop-")), "env") },
+    machine: { cpus: 4, memory: 8 * 2 ** 30 },
   });
   return { ops, stack, strut, stadeum, restic, registry, log, at: (iso: string) => (t = new Date(iso).getTime()) };
 }

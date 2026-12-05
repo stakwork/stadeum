@@ -1,4 +1,4 @@
-import { AddedImages } from "./added.js";
+import { AddedImages, type Machine } from "./added.js";
 import type { ServiceDef, Stack } from "./compose.js";
 import type { Destination, ImageRef, Latest, OpsEvent, OpsSettings, OpsStatus, ReleaseStatus, ServiceImage } from "./contract.js";
 import { backup } from "./backup.js";
@@ -41,6 +41,8 @@ export interface OpsDeps {
   host: string;
   /** Where the volumes are mounted and the env file is copied (backup.ts); tests pass their own. */
   paths?: { volumes: string; envDir: string };
+  /** The machine the added images' limits are cut from (added.ts); this one unless a test gives one. */
+  machine?: Machine;
 }
 
 /** The release on stadeum's channel, as a check found it. */
@@ -87,7 +89,7 @@ export class Ops {
     this.status = { phase: "idle", version: o.version, services: [] };
     this.outbox = new Outbox(o.stadeum, o.log);
     this.images = new Images(o.stack, o.log);
-    this.added = new AddedImages(o.stack, (e) => this.outbox.record(e), o.log, o.now);
+    this.added = new AddedImages(o.stack, (e) => this.outbox.record(e), o.log, o.now, o.machine);
     this.deps = { stack: o.stack, strut: o.strut, log: o.log, now: o.now, sleep: o.sleep, phase: (phase, detail) => this.report({ phase, detail }) };
   }
 

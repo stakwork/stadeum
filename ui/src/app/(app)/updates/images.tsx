@@ -97,6 +97,16 @@ export function ImageForm({ image }: { image?: ImageForPage }) {
         </div>
       </fieldset>
 
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-[repeat(2,minmax(0,140px))_minmax(0,1fr)]">
+        <Labelled id={`${id}-cpus`} label="CPUs">
+          <input id={`${id}-cpus`} name="cpus" inputMode="decimal" defaultValue={image?.cpus ?? ""} placeholder="Half" className={fieldClass} />
+        </Labelled>
+        <Labelled id={`${id}-memory`} label="Memory (GB)">
+          <input id={`${id}-memory`} name="memoryGb" inputMode="decimal" defaultValue={image?.memoryGb ?? ""} placeholder="Half" className={fieldClass} />
+        </Labelled>
+        <p className="col-span-2 self-end pb-3 text-[13px] text-ink-3 sm:col-span-1">The most it may use. Blank: half of this server&rsquo;s.</p>
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Labelled id={`${id}-keep`} label="Keep files in" hint="Kept across restarts and new versions. Not in the backups.">
           <input id={`${id}-keep`} name="keep" defaultValue={image?.keep ?? ""} placeholder="/data" className={`${fieldClass} font-mono text-[14px]`} />

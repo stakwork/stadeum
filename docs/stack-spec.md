@@ -1302,7 +1302,8 @@ what went and the space it freed (each removed image's own layers, from
 **Added images** (`ops/src/added.ts`, `ui/src/lib/ops/added.ts`). An admin
 adds an image of their own on the Updates page, such as a browser strut
 drives over MCP: a name, a pinned image (a version tag other than `latest`,
-or a digest), its settings, a folder to keep, and whether it runs Chromium.
+or a digest), its settings, the CPUs and memory it may use, a folder to
+keep, and whether it runs Chromium.
 stadeum-ui keeps them (`AddedImage`, the settings encrypted under
 `STADEUM_ENCRYPTION_KEY`) and hands them to ops in its settings
 (`OpsSettings.images`). On every tick ops writes them into
@@ -1325,6 +1326,11 @@ What an added image gets, and nothing more:
   (`PUT /secrets/:name`), so the two share a token nobody copies: a browser's
   `BROWSER_MCP_TOKEN`, which strut sends it. A value left
   blank is made: 32 random bytes.
+- **The CPUs and memory the admin gave it** (`cpus`, `mem_limit`), and
+  half the box's of each when they gave none, never more than the box has:
+  an image that spins (one took 3.8 of a box's 4 cores, by hand, before
+  this) slows strut down, never stops it. ops reads the box's CPUs and
+  memory where it runs, which are the daemon's.
 - **A folder kept** in a volume of its own, `added-<name>`, apart from every
   volume of the stack's. It stays when the image is removed, for one added
   again by that name. It is not in the backup: ops mounts the volumes it
