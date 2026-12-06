@@ -175,7 +175,7 @@ export function StrutFrame({
   if (failed) return shown ? <CannotOpen title={title} /> : null;
   return (
     // `data-bleed`: the layout's <main> drops its padding and width cap around it.
-    <div data-bleed={shown || undefined} hidden={!shown} className="relative min-h-[420px] flex-1 overflow-hidden">
+    <div data-bleed={shown || undefined} hidden={!shown} className="relative min-h-0 flex-1 overflow-hidden">
       {!loaded && <p className="opening absolute inset-0 grid place-items-center text-[14.5px] text-ink-3">Opening {title}…</p>}
       {/* Each address gets its own frame: a frame's first load leaves no
           history entry, a second would, and Back is the page's to keep. */}

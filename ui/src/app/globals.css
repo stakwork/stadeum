@@ -124,6 +124,39 @@ body {
   line-height: 1.6;
 }
 
+/*
+ * A framed app ([data-bleed] on screen) is the whole page. The shell is
+ * held to the visible viewport (--vv-height and --vv-top, set by
+ * VisibleViewport; 100dvh without them), so the page itself never scrolls:
+ * the header stays put, and on a phone the frame ends above the keyboard
+ * rather than behind it. Only the app inside scrolls. A page taller than
+ * the shell (a menu opened on a short screen) scrolls within it.
+ */
+html:has(.app-shell [data-bleed]),
+html:has(.app-shell [data-bleed]) body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app-shell:has([data-bleed]) {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--vv-top, 0px);
+  height: var(--vv-height, 100dvh);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+}
+
+/* iOS zooms into a field whose text is under 16px when it takes focus. Unlayered, so it wins over a utility's size. */
+@media (max-width: 767.98px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 ::selection {
   background: color-mix(in oklab, var(--accent) 22%, transparent);
 }

@@ -34,6 +34,8 @@ const baseMetadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  // Where the browser supports it (Chrome on Android), the on-screen keyboard shrinks the layout, not just what is visible.
+  interactiveWidget: "resizes-content",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f6f4ee" },
     { media: "(prefers-color-scheme: dark)", color: "#161513" },
