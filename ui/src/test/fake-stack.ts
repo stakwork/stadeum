@@ -1773,6 +1773,11 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       const secret = secretOfHost(url);
       return secret ? ((actor ? state.secrets.get(`${actor}/${secret}`) : undefined) ?? state.deploymentSecrets.get(secret)) : undefined;
     };
+    const pushedTo = (o: FakeOpened) => {
+      const refs = state.repos.get(o.url.toLowerCase().replace(/\.git$/, ""))?.refs ?? {};
+      const branch = Object.keys(refs).find((b) => refs[b]!.commit === o.commit);
+      return branch ? { pushedTo: branch } : {};
+    };
     const view = (o: FakeOpened) => ({
       package: o.package,
       url: o.url,
@@ -1784,6 +1789,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       openedAt: o.openedAt,
       ...(o.by ? { by: o.by } : {}),
       workdir: `/data/packages/work/${o.package}`,
+      // On the branch: the commit is the branch's as the working copy has it; else the branch a Commit pushed it to.
+      onBranch: o.commit === o.base,
+      ...(o.commit !== o.base ? pushedTo(o) : {}),
       added: o.added,
       forked: o.forked,
       deleted: o.deleted,
