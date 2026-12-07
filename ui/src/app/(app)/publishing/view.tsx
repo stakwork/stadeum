@@ -8,7 +8,7 @@ import { fieldClass } from "@/components/form";
 import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
-import { parseRepositoryRef, repoConnectFor, repoEdits, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
+import { parseRepositoryRef, repoConnectFor, repoEdits, repoPushedUrl, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
 import { boxName, boxRepos, listingState, nameHeld, PUBLISHER_NAME_RE } from "@/lib/publishing";
 import type { ListingLine, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
 import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
@@ -384,6 +384,8 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
   const conflict = r.conflict ?? stopped;
   const waiting = !!conflict || !!r.merge;
   const offer = failed ? repoConnectFor(failed.code, failed.error, connect, r.url) : undefined;
+  const notIn = `Not in ${r.branch} yet`;
+  const pushed = r.onBranch === false ? repoPushedUrl(r) : undefined;
 
   const pull = () =>
     start(async () => {
@@ -418,6 +420,19 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
             <Dot tone="attention" label="Conflict" />
           ) : edits.length ? (
             <Dot tone="pending" label={`${edits.length} change${edits.length === 1 ? "" : "s"}`} />
+          ) : r.onBranch === false ? (
+            <Dot
+              tone="pending"
+              label={
+                pushed ? (
+                  <a href={pushed} target="_blank" rel="noopener noreferrer" className="underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
+                    {notIn}
+                  </a>
+                ) : (
+                  notIn
+                )
+              }
+            />
           ) : (
             <Dot tone="ok" label="No changes" />
           )}

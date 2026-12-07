@@ -1021,7 +1021,11 @@ checked".
   a tag): strut fetches it with the admin's own token for its host,
   installs it through the repo's door, and answers once installed. Each
   row: the repo and branch, the commit installed, and what was added,
-  edited or deleted there since (`added`, `forked`, `deleted`).
+  edited or deleted there since (`added`, `forked`, `deleted`). With
+  nothing changed, a commit the branch doesn't hold yet (`onBranch:
+  false`, as strut last fetched the branch: a Commit to a new branch, its
+  pull request not merged) reads "Not in <branch> yet", on GitHub a link
+  to the compare page of the branch it was pushed to (`pushedTo`).
   **Commit…** asks first: the files strut would push (`GET …/diff`, the
   patch behind a toggle), a message, and **Push straight to <branch>**, on
   by default, which sends the branch strut has on file (the browser never

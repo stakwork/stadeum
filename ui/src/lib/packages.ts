@@ -610,6 +610,14 @@ export function repoConnectFor(code: string | undefined, words: string, provider
 export const repoWhere = (r: Pick<PackageRepo, "url" | "path">) =>
   `${r.url.replace(/^[a-z+]+:\/\//i, "").replace(/\/+$/, "").replace(/\.git$/, "")}${r.path ? `#${r.path}` : ""}`;
 
+/** On GitHub, the page for what a repo's `pushedTo` branch holds that its branch does not (and its pull request). */
+export function repoPushedUrl(r: Pick<PackageRepo, "url" | "branch" | "pushedTo">): string | undefined {
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/*$/i.exec(r.url)?.[1];
+  if (!repo || !r.pushedTo) return undefined;
+  const ref = (b: string) => b.split("/").map(encodeURIComponent).join("/");
+  return `https://github.com/${repo}/compare/${ref(r.branch)}...${ref(r.pushedTo)}`;
+}
+
 /** What was changed here since the commit installed: each item, marked new, edited or deleted. */
 export const repoEdits = (r: Pick<PackageRepo, "added" | "forked" | "deleted">) => [
   ...r.added.map((i) => ({ ...i, mark: "new" as const })),

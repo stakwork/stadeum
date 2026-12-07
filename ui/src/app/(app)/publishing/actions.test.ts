@@ -160,7 +160,8 @@ describe("a package edited here", () => {
     expect(straight.commit.pr).toBeUndefined();
     expect(fake.state.pushes).toEqual([{ package: CANVAS, branch: "main", message: "Sticky notes", actor: adminActor }]);
     expect(main().commit).toBe(straight.commit.commit);
-    expect((await listPackageRepos())[0]).toMatchObject({ commit: straight.commit.commit, added: [], forked: [], deleted: [] });
+    expect((await listPackageRepos())[0]).toMatchObject({ commit: straight.commit.commit, onBranch: true, added: [], forked: [], deleted: [] });
+    expect(await page()).toContain("No changes");
 
     // Nothing changed since: nothing to push.
     const none = await commitRepo(CANVAS, "Again", true);
@@ -173,6 +174,12 @@ describe("a package edited here", () => {
     expect(pr.commit.branch).toMatch(/^strut\/canvas-[0-9a-f]{7}$/);
     expect(pr.commit.pr).toEqual({ url: `${STRUT_CANVAS_REPO}/pull/42`, number: 42 });
     expect(main().commit).toBe(straight.commit.commit);
+
+    // The box runs the new branch's commit: its row says main doesn't have it yet, and links to the branch.
+    expect((await listPackageRepos())[0]).toMatchObject({ commit: pr.commit.commit, onBranch: false, pushedTo: pr.commit.branch });
+    const html = await page();
+    expect(html).toMatch(new RegExp(`<a href="${STRUT_CANVAS_REPO}/compare/main\\.\\.\\.${pr.commit.branch}"[^>]*>Not in main yet</a>`));
+    expect(html).not.toContain("No changes");
   });
 
   it("says what stops a push, offers the account to connect, and takes a pull before a branch that moved", async () => {

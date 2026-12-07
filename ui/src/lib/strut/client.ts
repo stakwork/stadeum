@@ -813,6 +813,10 @@ export interface PackageRepo {
   openedAt?: string;
   /** Strut's copy of the repository, where a conflict is resolved. */
   workdir: string;
+  /** Is `commit` on `branch`, as strut last fetched it? False: pushed to a branch not merged yet. Absent from a strut that doesn't say. */
+  onBranch?: boolean;
+  /** When not: the branch that holds it (a Commit's new branch). */
+  pushedTo?: string;
   added: PackageRepoItem[];
   forked: PackageRepoItem[];
   deleted: PackageRepoItem[];
@@ -866,6 +870,8 @@ function readRepo(r: Record<string, unknown>): PackageRepo {
     commit: String(r.commit ?? ""),
     ...(str(r.openedAt) ? { openedAt: r.openedAt as string } : {}),
     workdir: String(r.workdir ?? ""),
+    ...(typeof r.onBranch === "boolean" ? { onBranch: r.onBranch } : {}),
+    ...(str(r.pushedTo) ? { pushedTo: r.pushedTo as string } : {}),
     added: repoItems(r.added),
     forked: repoItems(r.forked),
     deleted: repoItems(r.deleted),
