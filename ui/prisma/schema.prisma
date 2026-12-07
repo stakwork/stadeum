@@ -176,6 +176,27 @@ model AddedImage {
   updatedAt DateTime @updatedAt
 }
 
+/// The box's own Google app, an admin's (lib/google-app.ts; docs/stack-spec.md,
+/// "The box's own Google app"): one row, or none. It takes the place of the
+/// host's in `.env`, for sign-in, Gmail or both.
+model GoogleApp {
+  id              String    @id @default("org")
+  clientId        String
+  /// AES-256-GCM (lib/crypto.ts).
+  clientSecretEnc String
+  /// Where Google sends people back, when not to this box: an address that
+  /// forwards here, path and query kept. Null: this box.
+  returnUrl       String?
+  /// People sign in with it, once an admin has (`triedAt`).
+  signIn          Boolean   @default(true)
+  /// People connect Gmail with it (the connect seam's Google).
+  gmail           Boolean   @default(true)
+  /// When an admin signed in with it. Until then sign-in keeps the host's
+  /// app; any change to what sign-in uses clears it.
+  triedAt         DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
 /// What ops did: an update, a rollback, a backup, a restore.
 model OpsEvent {
   id         String   @id @default(cuid())

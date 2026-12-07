@@ -13,7 +13,13 @@ export interface SettingsItem {
 export const SETTINGS: { you: SettingsItem[]; organisation: SettingsItem[] } = {
   you: [{ label: "Account", pages: [{ href: "/me", label: "Account" }] }],
   organisation: [
-    { label: "Members", pages: [{ href: "/members", label: "Members" }] },
+    {
+      label: "Members",
+      pages: [
+        { href: "/members", label: "Members" },
+        { href: "/google", label: "Google" },
+      ],
+    },
     {
       label: "Models",
       pages: [

@@ -75,7 +75,9 @@ work on it. Read the rules before adding anything.
    - The connect seam's client secrets (`CONNECT_<PROVIDER>_CLIENT_SECRET`,
      GitHub's and Google's) are in `.env` and stadeum-ui's container alone,
      never strut's or a browser's: with one, a code becomes a token, and a
-     refresh token a new one. Strut asks the seam for a refreshed token
+     refresh token a new one. The box's own Google app, an admin's, is in
+     stadeum-ui's database, its secret encrypted under
+     `STADEUM_ENCRYPTION_KEY`, where no host's answers reach it. Strut asks the seam for a refreshed token
      with `CONNECT_TOKEN`, which the two share, on the box's network alone.
    - The Docker socket is mounted in `ops` alone, which has no open port.
      With it ops is the box: it reads every volume it backs up and `.env`,
@@ -152,7 +154,7 @@ work on it. Read the rules before adding anything.
    nobody else can write. Its database holds people, invites, roles, the
    hash of a password a person chose and of a link to choose one, the
    org's settings (the upkeep window, the backup destination, the
-   images an admin added and the spending limits among them), each person's gateway records, the status
+   images an admin added, the org's own Google app and the spending limits among them), each person's gateway records, the status
    checks, what ops did, who changed a spending limit, and the links to and
    from other Stadeums, nothing more.
 
@@ -255,6 +257,7 @@ order of the work, each step its own PR:
 | `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints and its issuer documents alone; after a move, `$OLD_HOST`'s three too; over https, any other name → strut, its certificate fetched on demand once strut says a public app lists it (an app's own domain) |
 | `stack/bootstrap/` | First boot: the org signing key and its registration with the gateway |
 | `ui/` | stadeum-ui: Next.js 15, Auth.js v5, Prisma on SQLite (`/data/stadeum.db`) |
+| `ui/src/lib/google-app.ts`, `ui/src/app/(app)/google/` | The box's own Google app, on the Google page under Members: an admin's client for sign-in, Gmail or both in place of the host's, sent back to the box or to a redirect address on the org's domain that forwards here, never the bounce; sign-in uses it once an admin has signed in with it |
 | `ui/src/lib/password.ts`, `ui/src/app/password/` | Sign-in with an email and a password, for a person with neither provider: the link an admin makes on the Members page (for an invited email, or a member who already has a password), the page it opens, where the person chooses the password, its hash, and the limit on wrong tries |
 | `ui/src/lib/mothership/` | Each person's virtual key and delegation, minted, pushed to strut, renewed; a grant's key for a machine outside strut (`grant-key.ts`, `ui/src/app/api/mothership/keys/`) |
 | `ui/src/lib/strut/` | The strut client: delegations, the status check, the apps, the brand, the frame's sign-in ticket, a call's room |

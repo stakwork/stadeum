@@ -148,7 +148,7 @@ clicks **Connect Google** in both cases.
 | What the admin does | Nothing | Makes the app in the company's Google Cloud project, once, in about ten minutes |
 | Who can connect | Anyone with a Google account, gmail.com too | The company's Google Workspace accounts |
 | What it needs first | Google's review | Nothing |
-| Who gives the box its two settings | Fleet, as it gives GitHub's | The admin |
+| Who gives the box its two settings | Fleet, as it gives GitHub's | The admin, on the Google page |
 | Whose name Google's consent page shows | Stakwork's app | The company's own |
 
 **The shared app is the goal:** connect and go. What Google's pages say
@@ -172,9 +172,14 @@ only to its own people. The admin:
 
 1. makes a project and turns on the Gmail API;
 2. sets the consent screen's audience to Internal;
-3. makes a web OAuth client with the redirect URL the box shows:
-   `redirectUri("google")`, the bounce's on a box that has one;
-4. gives the box the client id and secret.
+3. makes a web OAuth client with the redirect URI the Google page shows:
+   the box's own, or a redirect address on the company's domain that
+   forwards to the box (never the bounce's);
+4. gives the box the client id and secret on that page
+   (`docs/stack-spec.md`, "The box's own Google app").
+
+An app Google already verified for the company's domain, Internal or not,
+works the same way through a redirect address on that domain.
 
 **Neither is a way for mail to leave the box.** With either app the box
 talks to Google itself and keeps its own people's tokens. Nothing passes

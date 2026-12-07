@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // next-auth's entry imports next/server, which vitest's node env cannot resolve; only the provider list is under test.
 vi.mock("next-auth", () => ({
@@ -11,21 +11,32 @@ vi.mock("next-auth", () => ({
 const checkPassword = vi.fn();
 vi.mock("@/lib/password", () => ({ checkPassword: (...args: unknown[]) => checkPassword(...args) }));
 
+const checkSignIn = vi.fn();
+vi.mock("@/lib/signin-check", () => ({ checkSignIn: (...args: unknown[]) => checkSignIn(...args) }));
+
+const signedInWithIt = vi.fn();
+vi.mock("@/lib/google-app", () => ({
+  signedInWithIt: (...args: unknown[]) => signedInWithIt(...args),
+  signInGoogle: vi.fn(),
+  tryingHere: vi.fn(),
+}));
+
 import { authConfig, providers, TooManyAttempts } from "./auth";
 
-afterEach(() => {
-  delete process.env.AUTH_GOOGLE_ID;
-  delete process.env.AUTH_GOOGLE_SECRET;
-});
+type GoogleOptions = { options?: { clientId?: string; redirectProxyUrl?: string; authorization?: { params?: Record<string, string> } } };
+const googleIn = (list: ReturnType<typeof providers>) => list.find((p) => (p as { id?: string }).id === "google") as GoogleOptions | undefined;
 
 describe("providers", () => {
   it("asks Google for its account picker", () => {
-    process.env.AUTH_GOOGLE_ID = "id";
-    process.env.AUTH_GOOGLE_SECRET = "secret";
-    const google = providers().find((p) => (p as { id?: string }).id === "google") as {
-      options?: { authorization?: { params?: Record<string, string> } };
-    };
-    expect(google.options?.authorization?.params?.prompt).toBe("select_account");
+    const google = googleIn(providers({ clientId: "id", clientSecret: "secret" }));
+    expect(google?.options?.authorization?.params?.prompt).toBe("select_account");
+  });
+
+  it("has Google with the app it is given, sent back where that app says, and none without one", () => {
+    const own = googleIn(providers({ clientId: "own.apps.googleusercontent.com", clientSecret: "s", redirectProxyUrl: "https://oauth.acme.test/api/auth" }));
+    expect(own?.options).toMatchObject({ clientId: "own.apps.googleusercontent.com", redirectProxyUrl: "https://oauth.acme.test/api/auth" });
+    expect(googleIn(providers({ clientId: "direct", clientSecret: "s" }))?.options?.redirectProxyUrl).toBeUndefined();
+    expect(googleIn(providers())).toBeUndefined();
   });
 });
 
@@ -59,8 +70,8 @@ describe("the password provider", () => {
 });
 
 describe("authConfig callbacks", () => {
-  const jwt = authConfig.callbacks!.jwt!;
-  const session = authConfig.callbacks!.session!;
+  const jwt = authConfig().callbacks!.jwt!;
+  const session = authConfig().callbacks!.session!;
 
   it("captures an https profile picture from user.image or profile.picture on sign-in", async () => {
     const fromUser = await jwt({
@@ -141,5 +152,35 @@ describe("authConfig callbacks", () => {
       trigger: "update",
     });
     expect(stripped.user?.image).toBeNull();
+  });
+});
+
+describe("signing in with the box's own Google app while an admin tries it", () => {
+  const signIn = (google?: Parameters<typeof authConfig>[0], provider = "google") =>
+    authConfig(google).callbacks!.signIn!({
+      user: { email: "ada@acme.test" },
+      account: { provider, type: "oidc", providerAccountId: "1" },
+      profile: { email: "ada@acme.test", email_verified: true },
+    });
+  const trying = { clientId: "own.apps.googleusercontent.com", clientSecret: "s", trying: true as const };
+
+  beforeEach(() => {
+    checkSignIn.mockReset();
+    signedInWithIt.mockReset();
+  });
+
+  it("tells the app who got in, once the check lets them", async () => {
+    checkSignIn.mockResolvedValue(true);
+    expect(await signIn(trying)).toBe(true);
+    expect(signedInWithIt).toHaveBeenCalledWith("ada@acme.test");
+  });
+
+  it("tells it nothing for the app in use, another provider, or someone the check refused", async () => {
+    checkSignIn.mockResolvedValue(true);
+    await signIn({ clientId: "own.apps.googleusercontent.com", clientSecret: "s" });
+    await signIn(trying, "password");
+    checkSignIn.mockResolvedValue("/signin?error=NotInvited");
+    expect(await signIn(trying)).toBe("/signin?error=NotInvited");
+    expect(signedInWithIt).not.toHaveBeenCalled();
   });
 });

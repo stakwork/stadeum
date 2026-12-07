@@ -64,7 +64,7 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
           followed={followed}
           reading={reading}
           editing={repos ?? []}
-          connect={connectOffers()}
+          connect={await connectOffers()}
           indexes={indexes}
           initial={found}
         />

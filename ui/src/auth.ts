@@ -5,6 +5,7 @@ import Google from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 
 import { env } from "@/lib/env";
+import { signedInWithIt, signInGoogle, tryingHere, type SignInGoogle } from "@/lib/google-app";
 import { checkPassword } from "@/lib/password";
 import { bounceOptions } from "@/lib/signin-bounce";
 import { checkSignIn } from "@/lib/signin-check";
@@ -17,6 +18,10 @@ import { maskEmail } from "@/lib/signin-message";
  * carries the email (and optional profile picture URL), and role/membership
  * are read fresh from the DB on every request (lib/session.ts), so a removal
  * takes effect at once.
+ *
+ * The config is made for each request: Google's app is the box's own when an
+ * admin set one and signed in with it, which the database says
+ * (lib/google-app.ts), else the host's from `.env`.
  */
 
 /** Past the attempt limit. Its code reaches the sign-in page, which says to wait (lib/signin-message.ts). */
@@ -27,12 +32,15 @@ export class TooManyAttempts extends CredentialsSignin {
 /** Only an address that reads as one is logged, masked: this one is typed by anyone. */
 const loggable = (email: unknown) => (typeof email === "string" && /^[^@\s]{1,64}@[^@\s]{1,255}$/.test(email) ? maskEmail(email) : "unreadable");
 
-export function providers(): Provider[] {
+/** The providers, with the Google app `signInGoogle` chose (lib/google-app.ts). */
+export function providers(google?: SignInGoogle): Provider[] {
   const list: Provider[] = [];
   const entra = env.entra();
   if (entra) list.push(MicrosoftEntraID({ ...entra, ...bounceOptions() }));
-  const google = env.google();
-  if (google) list.push(Google({ ...google, authorization: { params: { prompt: "select_account" } }, ...bounceOptions() }));
+  if (google) {
+    const { clientId, clientSecret, redirectProxyUrl } = google;
+    list.push(Google({ clientId, clientSecret, ...(redirectProxyUrl ? { redirectProxyUrl } : {}), authorization: { params: { prompt: "select_account" } } }));
+  }
   list.push(
     Credentials({
       id: "password",
@@ -77,8 +85,9 @@ function emailFrom(
 
 const isHttpsUrl = (v: unknown): v is string => typeof v === "string" && /^https:\/\//.test(v);
 
-export const authConfig: NextAuthConfig = {
-  providers: providers(),
+/** Auth.js's config, with the Google app `signInGoogle` chose for this request. */
+export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
+  providers: providers(google),
   session: { strategy: "jwt" },
   pages: { signIn: "/signin", error: "/signin" },
   trustHost: true,
@@ -91,7 +100,10 @@ export const authConfig: NextAuthConfig = {
   callbacks: {
     async signIn({ user, account, profile }) {
       const email = emailFrom(user, profile as Record<string, unknown> | undefined, account?.provider);
-      return checkSignIn(user, email, account?.provider);
+      const admitted = await checkSignIn(user, email, account?.provider);
+      // An admin trying the box's own Google app got in with it: everyone signs in with it now.
+      if (admitted === true && google?.trying && account?.provider === "google" && user.email) await signedInWithIt(user.email);
+      return admitted;
     },
     jwt({ token, user, profile }) {
       if (user) {
@@ -110,13 +122,13 @@ export const authConfig: NextAuthConfig = {
       return session;
     },
   },
-};
+});
 
-export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
+export const { handlers, auth, signIn, signOut } = NextAuth(async () => authConfig(await signInGoogle(await tryingHere())));
 
-/** What the sign-in page offers, read from the same env as `providers()`. */
-export const signInOptions = () => ({
+/** What the sign-in page offers, read as `providers()` is. */
+export const signInOptions = async () => ({
   microsoft: !!env.entra(),
-  google: !!env.google(),
+  google: !!(await signInGoogle()),
   dev: env.devLogin(),
 });

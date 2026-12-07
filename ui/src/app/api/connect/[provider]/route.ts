@@ -23,13 +23,13 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ provider: string }> };
 
 export async function GET(req: NextRequest, { params }: Ctx) {
-  const p = connectable((await params).provider);
+  const p = await connectable((await params).provider);
   if (!p) return new Response("Not found", { status: 404 });
   return goTo(`${env.publicUrl()}/connect/${p.id}${req.nextUrl.search}`, 303);
 }
 
 export async function POST(req: NextRequest, { params }: Ctx) {
-  const p = connectable((await params).provider);
+  const p = await connectable((await params).provider);
   if (!p) return new Response("Not found", { status: 404 });
   if (!fromTheBox(req.headers.get("origin"))) return refusal(403, `Connect ${p.name} from this site.`);
   const user = await currentUser();

@@ -27,7 +27,7 @@ const toQuery = (search: Search) => {
 const linkClass = "text-[14px] text-ink-3 underline hover:text-ink-2";
 
 export default async function ConnectPage({ params, searchParams }: { params: Promise<{ provider: string }>; searchParams: Promise<Search> }) {
-  const p = connectable((await params).provider);
+  const p = await connectable((await params).provider);
   if (!p) notFound();
   await requireUser();
   const q = toQuery(await searchParams);

@@ -28,7 +28,7 @@ const json = (status: number, body: unknown) =>
 export async function POST(req: NextRequest, { params }: { params: Promise<{ provider: string }> }) {
   if (!env.connectToken()) return json(404, { error: "not found" });
   if (!fromStrut(req.headers.get("authorization"))) return json(401, { error: "unauthorized" });
-  const p = connectable((await params).provider);
+  const p = await connectable((await params).provider);
   if (!p?.refresh) return json(404, { error: "not found" });
 
   const body = (await req.json().catch(() => undefined)) as { refresh_token?: unknown } | undefined;
