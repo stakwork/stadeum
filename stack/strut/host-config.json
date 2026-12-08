@@ -1,5 +1,6 @@
 {
   "job": { "model": null },
   "orchestrator": { "model": null },
-  "builder": { "model": null }
+  "builder": { "model": null },
+  "jamieConnect": false
 }

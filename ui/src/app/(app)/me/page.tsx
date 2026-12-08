@@ -12,9 +12,10 @@ import { ensureDelegation } from "@/lib/mothership/delegation";
 import { isAdmin, roleLabel, isRole } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
 import { grantsOf, hostOf } from "@/lib/stadeums";
+import { listAccounts } from "@/lib/strut/client";
 import { signOutAction } from "../actions";
-import { removeAllowed, removeStadeum } from "./actions";
-import { ConnectForm } from "./forms";
+import { removeAccount, removeAllowed, removeStadeum } from "./actions";
+import { ConnectForm, LinkPeel } from "./forms";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -28,12 +29,18 @@ async function checkAgain() {
 
 export default async function MePage() {
   const user = await requireUser();
-  const [m, links, grants] = await Promise.all([
+  const [m, links, grants, accounts] = await Promise.all([
     db.mothershipUser.findUnique({ where: { userId: user.id } }),
     // The box's links, everyone's, then this person's own.
     db.peerLink.findMany({ where: { OR: [{ userId: null }, { userId: user.id }] }, orderBy: [{ origin: "asc" }, { createdAt: "asc" }] }),
     grantsOf(user.id),
+    // The accounts linked to this person in strut; null when strut isn't answering.
+    listAccounts(user.actor).catch((err) => {
+      console.warn(`[sphinx] strut did not list the links of ${user.actor}: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`);
+      return null;
+    }),
   ]);
+  const sphinx = Array.isArray(accounts) ? accounts.filter((a) => a.kind === "sphinx") : [];
   const access = describeDelegation(m);
   const admin = isAdmin(user.role);
   const now = new Date();
@@ -62,6 +69,44 @@ export default async function MePage() {
           </dl>
         </div>
       </section>
+
+      {/* A strut from before the accounts routes answers 404: nothing to show. */}
+      {accounts !== "unsupported" && (
+        <section aria-labelledby="sphinx" className="flex max-w-3xl flex-col gap-3">
+          <SectionLabel id="sphinx">Sphinx</SectionLabel>
+          <div className="flex flex-col gap-4 rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
+            <p className="max-w-xl text-[14.5px] text-ink-2">Link Peel, so Jamie in a Sphinx tribe knows it’s you, and Peel opens this Stadeum’s apps as you.</p>
+            {accounts === null ? (
+              <p className="text-[13px] text-warn">Strut isn’t answering, so your links can’t be shown. Try again in a moment.</p>
+            ) : (
+              <LinkPeel accounts={sphinx.map((a) => a.account)} />
+            )}
+            {sphinx.length > 0 && (
+              <ul className="divide-y divide-rule-soft border-t border-rule-soft">
+                {sphinx.map((a) => (
+                  <li key={a.account} className="flex items-start justify-between gap-4 py-4 last:pb-0">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate text-[15px] font-medium text-ink">{a.name || "Sphinx account"}</span>
+                      <span className="text-[13px] text-ink-3">
+                        <code className="font-mono text-[12.5px] text-ink-2" title={a.key}>
+                          {shortKey(a.key)}
+                        </code>{" "}
+                        · Linked {longDate(new Date(a.at))}
+                      </span>
+                    </div>
+                    <form action={removeAccount}>
+                      <input type="hidden" name="account" value={a.account} />
+                      <button type="submit" className={buttonClass.danger}>
+                        Remove
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="access" className="flex max-w-3xl flex-col gap-3">
         <SectionLabel id="access">AI access</SectionLabel>
@@ -158,6 +203,9 @@ export default async function MePage() {
     </>
   );
 }
+
+/** A key as a person reads it: its ends. */
+const shortKey = (key: string) => (key.length > 16 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key);
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (

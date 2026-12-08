@@ -28,6 +28,10 @@
  *               token; a box's token or none, and people's own under
  *               /peers/:id/people/:actor) and /peers/tokens (a person
  *               token, kept to check),
+ *               /people/accounts (a person's linked accounts, a link
+ *               challenge, removing one) and /people/link, which takes
+ *               its own challenge with any key: the signature Peel would
+ *               make is not checked,
  *               /voice/calls (strut
  *               specs/API.md): a call's answer carries a real LiveKit token
  *               for `livekit` (default `livekit-server --dev`), but no agent
@@ -52,7 +56,7 @@ import type { AddressInfo } from "node:net";
 import { decodeToken, verify } from "gatekey";
 
 import { brandStyles } from "@/lib/brand";
-import type { StrutBrand } from "@/lib/strut/client";
+import type { AccountLink, StrutBrand } from "@/lib/strut/client";
 import { brandProblem, normalizeBrand } from "./strut-brand";
 import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, type FakeTeam } from "./strut-pushes";
 import {
@@ -440,6 +444,12 @@ export interface FakeState {
   installWaits: boolean;
   /** Sign-in tickets strut minted: who each signs in, as what, by what name, until when, whether spent. */
   tickets: Map<string, { actor: string; role: "admin" | "member"; name?: string; exp: number; used: boolean }>;
+  /** The accounts linked to people (strut's `people.db` `accounts`), by `<kind>:<key>`: one person each, and the link as strut lists it. */
+  accounts: Map<string, { actor: string; link: AccountLink }>;
+  /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, until when (ms), whether Peel spent it. */
+  linkChallenges: Map<string, { actor: string; exp: number; used: boolean }>;
+  /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
+  accountsMissing: boolean;
   /** Set to make strut's /health report a drain. */
   drain: { since: string; reason: string; idle: boolean } | null;
   requests: string[];
@@ -647,6 +657,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     installs: [],
     installWaits: false,
     tickets: new Map(),
+    accounts: new Map(),
+    linkChallenges: new Map(),
+    accountsMissing: false,
     drain: null,
     requests: [],
     down: { bifrost: false, strut: false, neo4j: false },
@@ -997,7 +1010,10 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       t.used = true;
       return html(res, embedPage(t, url.searchParams, state.apps, state.readyAfter));
     }
+    // Peel's own route, open to anyone: the challenge is the credential.
+    if (path === "/people/link" && m === "POST") return peelLink(res, body);
     if (!keyed) return send(res, 401, { error: "unauthorized" });
+    if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path);
     if (path === "/auth/ticket" && m === "POST") {
       const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
       if (!actor || actor.length > 120) return send(res, 400, { error: "actor is required" });
@@ -1317,6 +1333,77 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    * key. The real service answers once its agent is in the room; here none
    * ever joins.
    */
+  /**
+   * A host's `/people/accounts` routes (strut specs/API.md §13.6, "From a
+   * host's settings"), for the person the request names (`x-strut-actor`
+   * beside the key): their links, newest first and without `actor`; a link
+   * challenge naming them, ten minutes, good once; removing one of their
+   * own (`removed: false` for anyone else's, which stays).
+   */
+  function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (state.accountsMissing) return send(res, 404, { error: "not found" });
+    const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
+    if (!actor) return send(res, 400, { error: "a person's accounts need x-strut-actor beside the key" });
+    const m = req.method;
+    if (path === "/people/accounts" && m === "GET") {
+      const links = [...state.accounts.values()]
+        .filter((a) => a.actor === actor)
+        .map((a) => a.link)
+        .sort((a, b) => b.at - a.at);
+      return send(res, 200, { links });
+    }
+    if (path === "/people/accounts/challenge" && m === "POST") {
+      const challenge = `strut-link.${randomBytes(24).toString("base64url")}`;
+      const exp = Date.now() + 10 * 60_000;
+      state.linkChallenges.set(challenge, { actor, exp, used: false });
+      // Bound to the request's address, as strut does without STRUT_PUBLIC_URL.
+      const base = `http://${req.headers.host ?? "127.0.0.1"}/strut`;
+      const link = `peel://strut/link?url=${encodeURIComponent(base)}&challenge=${encodeURIComponent(challenge)}`;
+      return send(res, 200, { challenge, exp, link, qr: fakeQr(link) });
+    }
+    const one = m === "DELETE" && path.match(/^\/people\/accounts\/([^/]+)$/);
+    if (one) {
+      const account = decodeURIComponent(one[1]!);
+      if (!/^[a-z]+:\S+$/.test(account)) return send(res, 400, { error: `${account} is not an account: <kind>:<key>` });
+      if (state.accounts.get(account)?.actor !== actor) return send(res, 200, { removed: false });
+      state.accounts.delete(account);
+      return send(res, 200, { removed: true });
+    }
+    send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * `POST /people/link { challenge, key, sig, name?, address? }` (strut
+   * §13.6), what Peel posts once the person said yes: it links
+   * `sphinx:<key>` to the person the challenge names. The fake checks its
+   * own challenge (minted here, unexpired, unused) and the key's shape,
+   * never the signature, so a test or a person in the pod links without
+   * Peel by posting the challenge with any key.
+   */
+  function peelLink(res: ServerResponse, body: any) {
+    const c = state.linkChallenges.get(typeof body?.challenge === "string" ? body.challenge : "");
+    if (!c || c.used || c.exp <= Date.now()) return send(res, 401, { error: "unauthorized: the challenge is not this strut's, has expired or was used" });
+    const key = typeof body?.key === "string" ? body.key : "";
+    if (!/^0[23][0-9a-f]{64}$/.test(key)) return send(res, 400, { error: "key must be a compressed secp256k1 key, 66 hex" });
+    if (typeof body?.sig !== "string" || !body.sig) return send(res, 400, { error: "sig is required" });
+    const account = `sphinx:${key}`;
+    const held = state.accounts.get(account);
+    if (held && held.actor !== c.actor) return send(res, 409, { error: "linked_elsewhere: this key is linked to another person here" });
+    c.used = true;
+    state.accounts.set(account, {
+      actor: c.actor,
+      link: {
+        account,
+        kind: "sphinx",
+        key,
+        ...(typeof body.name === "string" && body.name ? { name: body.name.slice(0, 80) } : {}),
+        ...(typeof body.address === "string" && body.address ? { address: body.address } : {}),
+        at: Date.now(),
+      },
+    });
+    return send(res, 200, { actor: c.actor, token: `strut-person.${randomBytes(24).toString("base64url")}`, exp: Date.now() + 7 * 86_400_000 });
+  }
+
   function voiceCall(req: IncomingMessage, res: ServerResponse, body: any) {
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
     if (!actor) return send(res, 403, { error: "a call runs as a person: x-strut-actor is required with the deployment key" });
@@ -2382,6 +2469,15 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     adminUser,
     adminPass,
     publish,
+    /** What Peel does once the person said yes: post a challenge strut minted, with its key (no signature is checked). Answers the status. */
+    peelLink: async (challenge: string, key: string, name?: string) =>
+      (
+        await fetch(`${base}/strut/people/link`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challenge, key, sig: "00".repeat(65), ...(name ? { name } : {}) }),
+        })
+      ).status,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -2421,6 +2517,14 @@ export function livekitToken(lk: FakeLivekit, identity: string, room: string): s
     video: { room, roomJoin: true, canPublish: true, canPublishSources: ["microphone"], canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: true },
   })}`;
   return `${unsigned}.${createHmac("sha256", lk.apiSecret).update(unsigned).digest("base64url")}`;
+}
+
+/** A QR-looking SVG data URL drawn from `text`'s hash, where strut draws a real QR of it: stadeum only shows it. */
+function fakeQr(text: string): string {
+  const bits = createHash("sha256").update(text).digest();
+  let cells = "";
+  for (let i = 0; i < 21 * 21; i++) if ((bits[i % 32]! >> (i % 8)) & 1) cells += `<rect x="${(i % 21) + 2}" y="${Math.floor(i / 21) + 2}" width="1" height="1"/>`;
+  return `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="#fff"/><g fill="#000">${cells}</g></svg>`).toString("base64")}`;
 }
 
 function send(res: ServerResponse, status: number, body: unknown) {

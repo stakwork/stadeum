@@ -1,9 +1,23 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MothershipConfigError } from "@/lib/mothership/admin-credentials";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 import { brandProblem } from "@/test/strut-brand";
-import { BrandUnsupportedError, embedUrl, getAppUsage, getAppVersions, getBrand, health, listApps, putBrand, setAppLive, StrutHttpError } from "./client";
+import {
+  accountChallenge,
+  BrandUnsupportedError,
+  embedUrl,
+  getAppUsage,
+  getAppVersions,
+  getBrand,
+  health,
+  listAccounts,
+  listApps,
+  putBrand,
+  setAppLive,
+  StrutHttpError,
+  unlinkAccount,
+} from "./client";
 
 let fake: FakeStack;
 const saved = { ...process.env };
@@ -353,5 +367,61 @@ describe("health", () => {
 
     configure({ SHARED_API_TOKEN: "wrong" });
     expect(await health()).toEqual({ ok: true });
+  });
+});
+
+describe("a person's linked accounts", () => {
+  const BEN = "ben-77aa";
+  const KEY_A = `02${"a1".repeat(32)}`;
+  const KEY_B = `03${"b2".repeat(32)}`;
+
+  beforeEach(() => {
+    configure();
+    fake.state.accounts.clear();
+    fake.state.accountsMissing = false;
+  });
+
+  it("asks for a challenge naming the person, lists the link Peel made through it, and removes it, each as the person", async () => {
+    expect(await listAccounts(ada.actor)).toEqual([]);
+    const offer = await accountChallenge(ada.actor);
+    expect(fake.state.linkChallenges.get(offer.challenge)?.actor).toBe(ada.actor);
+    expect(offer.link).toMatch(/^peel:\/\/strut\/link\?url=/);
+    expect(new URL(offer.link).searchParams.get("challenge")).toBe(offer.challenge);
+    expect(offer.qr).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(offer.exp).toBeGreaterThan(Date.now());
+
+    expect(await fake.peelLink(offer.challenge, KEY_A, "Ada’s phone")).toBe(200);
+    const links = await listAccounts(ada.actor);
+    expect(links).toEqual([{ account: `sphinx:${KEY_A}`, kind: "sphinx", key: KEY_A, name: "Ada’s phone", at: expect.any(Number) }]);
+    expect(await listAccounts(BEN)).toEqual([]);
+
+    expect(await unlinkAccount(ada.actor, `sphinx:${KEY_A}`)).toBe(true);
+    expect(fake.state.requests).toContain(`DELETE /strut/people/accounts/sphinx%3A${KEY_A}`);
+    expect(await listAccounts(ada.actor)).toEqual([]);
+  });
+
+  it("lists newest first, and removes nothing that isn't the person's", async () => {
+    expect(await fake.peelLink((await accountChallenge(ada.actor)).challenge, KEY_A)).toBe(200);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await fake.peelLink((await accountChallenge(ada.actor)).challenge, KEY_B)).toBe(200);
+    expect(((await listAccounts(ada.actor)) as Array<{ key: string }>).map((l) => l.key)).toEqual([KEY_B, KEY_A]);
+
+    expect(await unlinkAccount(BEN, `sphinx:${KEY_A}`)).toBe(false);
+    expect(((await listAccounts(ada.actor)) as Array<{ key: string }>).map((l) => l.key)).toEqual([KEY_B, KEY_A]);
+  });
+
+  it("reads a strut from before the routes (404) as unsupported, and throws on any other refusal", async () => {
+    fake.state.accountsMissing = true;
+    expect(await listAccounts(ada.actor)).toBe("unsupported");
+    fake.state.accountsMissing = false;
+
+    fake.state.down.strut = true;
+    try {
+      await expect(listAccounts(ada.actor)).rejects.toBeInstanceOf(StrutHttpError);
+      await expect(accountChallenge(ada.actor)).rejects.toMatchObject({ status: 503 });
+      await expect(unlinkAccount(ada.actor, `sphinx:${KEY_A}`)).rejects.toMatchObject({ status: 503 });
+    } finally {
+      fake.state.down.strut = false;
+    }
   });
 });
