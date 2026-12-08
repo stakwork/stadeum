@@ -15,6 +15,7 @@ import {
   verifyState,
   type Connectable,
 } from "./connect";
+import { removeGoogleApp, saveGoogleApp } from "./google-app";
 
 const saved = { ...process.env };
 const ada = { provider: "github", actor: "ada-c1" };
@@ -32,7 +33,7 @@ afterEach(() => {
   process.env = { ...saved };
 });
 
-const github = () => connectable("github")!;
+const github = async () => (await connectable("github"))!;
 /** A provider shaped like Slack's (plans/software.md §2.1), to show the table's other fields at work. */
 const slackLike: Connectable = {
   id: "slack",
@@ -47,31 +48,31 @@ const slackLike: Connectable = {
 };
 
 describe("the provider table", () => {
-  it("has GitHub only when its client id and secret are both set", () => {
-    expect(github()).toMatchObject({ id: "github", clientId: "Iv23.client", clientSecret: "gh-secret", scopes: [], secrets: { GITHUB_TOKEN: ["access_token"] } });
+  it("has GitHub only when its client id and secret are both set", async () => {
+    expect(await github()).toMatchObject({ id: "github", clientId: "Iv23.client", clientSecret: "gh-secret", scopes: [], secrets: { GITHUB_TOKEN: ["access_token"] } });
     delete process.env.CONNECT_GITHUB_CLIENT_SECRET;
-    expect(connectable("github")).toBeUndefined();
+    expect(await connectable("github")).toBeUndefined();
     process.env.CONNECT_GITHUB_CLIENT_SECRET = "gh-secret";
     delete process.env.CONNECT_GITHUB_CLIENT_ID;
-    expect(connectable("github")).toBeUndefined();
+    expect(await connectable("github")).toBeUndefined();
   });
 
-  it("knows no other provider, nor anything an object has of its own", () => {
-    for (const id of ["slack", "GITHUB", "GOOGLE", "__proto__", "constructor", "toString", ""]) expect(connectable(id)).toBeUndefined();
+  it("knows no other provider, nor anything an object has of its own", async () => {
+    for (const id of ["slack", "GITHUB", "GOOGLE", "__proto__", "constructor", "toString", ""]) expect(await connectable(id)).toBeUndefined();
   });
 
-  it("has Google only with its connect client set, never with the sign-in's", () => {
+  it("has Google only with its connect client set, never with the sign-in's", async () => {
     Object.assign(process.env, { AUTH_GOOGLE_ID: "signin.apps.googleusercontent.com", AUTH_GOOGLE_SECRET: "signin-secret" });
-    expect(connectable("google")).toBeUndefined();
+    expect(await connectable("google")).toBeUndefined();
     process.env.CONNECT_GOOGLE_CLIENT_ID = "box.apps.googleusercontent.com";
-    expect(connectable("google")).toBeUndefined();
+    expect(await connectable("google")).toBeUndefined();
     process.env.CONNECT_GOOGLE_CLIENT_SECRET = "GOCSPX-box";
-    expect(connectable("google")).toMatchObject({ id: "google", clientId: "box.apps.googleusercontent.com", clientSecret: "GOCSPX-box" });
+    expect(await connectable("google")).toMatchObject({ id: "google", clientId: "box.apps.googleusercontent.com", clientSecret: "GOCSPX-box" });
   });
 
-  it("has Google's two URLs, Gmail's two scopes, a refresh token on every connect, and GOOGLE_TOKEN that refreshes", () => {
+  it("has Google's two URLs, Gmail's two scopes, a refresh token on every connect, and GOOGLE_TOKEN that refreshes", async () => {
     Object.assign(process.env, { CONNECT_GOOGLE_CLIENT_ID: "box.apps.googleusercontent.com", CONNECT_GOOGLE_CLIENT_SECRET: "GOCSPX-box" });
-    const google = connectable("google")!;
+    const google = (await connectable("google"))!;
     expect(google).toMatchObject({
       name: "Google",
       authorize: "https://accounts.google.com/o/oauth2/v2/auth",
@@ -82,7 +83,7 @@ describe("the provider table", () => {
       refresh: true,
     });
     expect(google.base).toBeUndefined();
-    expect(github().refresh).toBeUndefined();
+    expect((await github()).refresh).toBeUndefined();
 
     const url = new URL(startUrl(google, { state: "s.t", scopes: google.scopes, install: false }));
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
@@ -98,19 +99,43 @@ describe("the provider table", () => {
     });
   });
 
-  it("puts both of Google's URLs under CONNECT_GOOGLE_URL, a fake Google's", () => {
+  it("has Google with the box's own app for Gmail in place of .env's, back at its return address, never through the bounce", async () => {
+    Object.assign(process.env, {
+      CONNECT_GOOGLE_CLIENT_ID: "host.apps.googleusercontent.com",
+      CONNECT_GOOGLE_CLIENT_SECRET: "GOCSPX-host",
+      STADEUM_SIGNIN_BOUNCE: "https://auth.example.com",
+    });
+    const own = { clientId: "cabal.apps.googleusercontent.com", clientSecret: "GOCSPX-cabal", returnUrl: "https://oauth.cabal.test", signIn: false, gmail: true };
+    try {
+      await saveGoogleApp(own);
+      const google = (await connectable("google"))!;
+      expect(google).toMatchObject({ clientId: own.clientId, clientSecret: "GOCSPX-cabal", returnBase: "https://oauth.cabal.test" });
+      const url = new URL(startUrl(google, { state: "acme.s.t", scopes: google.scopes, install: false }));
+      expect(url.searchParams.get("redirect_uri")).toBe("https://oauth.cabal.test/api/connect/google/callback");
+      expect(url.searchParams.get("client_id")).toBe(own.clientId);
+      await saveGoogleApp({ ...own, clientSecret: "", returnUrl: null });
+      expect(redirectUri((await connectable("google"))!)).toBe("https://acme.example.com/api/connect/google/callback");
+      await saveGoogleApp({ ...own, clientSecret: "", gmail: false, signIn: true });
+      expect(await connectable("google")).toMatchObject({ clientId: "host.apps.googleusercontent.com" });
+      expect(redirectUri((await connectable("google"))!)).toBe("https://auth.example.com/api/connect/google/callback");
+    } finally {
+      await removeGoogleApp();
+    }
+  });
+
+  it("puts both of Google's URLs under CONNECT_GOOGLE_URL, a fake Google's", async () => {
     Object.assign(process.env, { CONNECT_GOOGLE_CLIENT_ID: "c", CONNECT_GOOGLE_CLIENT_SECRET: "s", CONNECT_GOOGLE_URL: "http://127.0.0.1:4555/google" });
-    const google = connectable("google")!;
+    const google = (await connectable("google"))!;
     expect(new URL(startUrl(google, { state: "s.t", scopes: [], install: false })).pathname).toBe("/google/o/oauth2/v2/auth");
     expect(google).toMatchObject({ base: "http://127.0.0.1:4555/google", token: "/token" });
   });
 
-  it("has GitHub's install page only with its slug, and github.com unless CONNECT_GITHUB_URL says otherwise", () => {
-    expect(github().install).toBeUndefined();
-    expect(github().base).toBe("https://github.com");
+  it("has GitHub's install page only with its slug, and github.com unless CONNECT_GITHUB_URL says otherwise", async () => {
+    expect((await github()).install).toBeUndefined();
+    expect((await github()).base).toBe("https://github.com");
     process.env.CONNECT_GITHUB_SLUG = "stadeum";
     process.env.CONNECT_GITHUB_URL = "http://127.0.0.1:4555/github/";
-    expect(github()).toMatchObject({ install: "/apps/stadeum/installations/new", base: "http://127.0.0.1:4555/github/" });
+    expect(await github()).toMatchObject({ install: "/apps/stadeum/installations/new", base: "http://127.0.0.1:4555/github/" });
   });
 });
 
@@ -200,26 +225,26 @@ describe("return", () => {
 });
 
 describe("what a connect asks for", () => {
-  const ask = (query: string) => readAsk(github(), new URLSearchParams(query));
+  const ask = async (query: string) => readAsk(await github(), new URLSearchParams(query));
 
-  it("is the person's own, back home, with nothing asked", () => {
-    expect(ask("")).toEqual({ ok: true, ask: { back: "https://acme.example.com/", scopes: [], install: false } });
-    expect(ask("return=/apps/x")).toMatchObject({ ok: true, ask: { back: "https://acme.example.com/apps/x" } });
+  it("is the person's own, back home, with nothing asked", async () => {
+    expect(await ask("")).toEqual({ ok: true, ask: { back: "https://acme.example.com/", scopes: [], install: false } });
+    expect(await ask("return=/apps/x")).toMatchObject({ ok: true, ask: { back: "https://acme.example.com/apps/x" } });
   });
 
-  it("is always the person's own: a for=box from before the box token went is ignored", () => {
-    expect(ask("for=box&return=/apps/x")).toEqual(ask("return=/apps/x"));
+  it("is always the person's own: a for=box from before the box token went is ignored", async () => {
+    expect(await ask("for=box&return=/apps/x")).toEqual(await ask("return=/apps/x"));
   });
 
-  it("comes back only to the box's own origins, and offers no way back otherwise", () => {
-    expect(ask("return=https%3A%2F%2Fevil.example%2F")).toEqual({ ok: false, status: 400, message: "The page to come back to is not on this site." });
+  it("comes back only to the box's own origins, and offers no way back otherwise", async () => {
+    expect(await ask("return=https%3A%2F%2Fevil.example%2F")).toEqual({ ok: false, status: 400, message: "The page to come back to is not on this site." });
   });
 
-  it("asks for no scope GitHub doesn't list, and installs only with an install page", () => {
-    expect(ask("scope=repo")).toMatchObject({ ok: false, status: 400, message: "GitHub takes no scope here." });
-    expect(ask("install=1")).toMatchObject({ ok: false, status: 400, message: "GitHub has no install page here." });
+  it("asks for no scope GitHub doesn't list, and installs only with an install page", async () => {
+    expect(await ask("scope=repo")).toMatchObject({ ok: false, status: 400, message: "GitHub takes no scope here." });
+    expect(await ask("install=1")).toMatchObject({ ok: false, status: 400, message: "GitHub has no install page here." });
     process.env.CONNECT_GITHUB_SLUG = "stadeum";
-    expect(ask("install=1")).toMatchObject({ ok: true, ask: { install: true } });
+    expect(await ask("install=1")).toMatchObject({ ok: true, ask: { install: true } });
   });
 });
 
@@ -248,18 +273,18 @@ describe("Continue's origin", () => {
 });
 
 describe("scopes", () => {
-  it("are each one the provider lists, or the ask is refused", () => {
-    expect(askedScopes(github(), null)).toEqual([]);
-    expect(askedScopes(github(), "")).toEqual([]);
-    expect(askedScopes(github(), "repo")).toBeNull();
+  it("are each one the provider lists, or the ask is refused", async () => {
+    expect(askedScopes((await github()), null)).toEqual([]);
+    expect(askedScopes((await github()), "")).toEqual([]);
+    expect(askedScopes((await github()), "repo")).toBeNull();
     expect(askedScopes(slackLike, "chat:write channels:read,chat:write")).toEqual(["chat:write", "channels:read"]);
     expect(askedScopes(slackLike, "chat:write admin")).toBeNull();
   });
 });
 
 describe("where a connect starts", () => {
-  it("is GitHub's authorize page, back to the box's own callback", () => {
-    const url = new URL(startUrl(github(), { state: "s.t", scopes: [], install: false }));
+  it("is GitHub's authorize page, back to the box's own callback", async () => {
+    const url = new URL(startUrl((await github()), { state: "s.t", scopes: [], install: false }));
     expect(url.origin + url.pathname).toBe("https://github.com/login/oauth/authorize");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       response_type: "code",
@@ -269,16 +294,16 @@ describe("where a connect starts", () => {
     });
   });
 
-  it("is GitHub's install page with install, carrying the state alone", () => {
+  it("is GitHub's install page with install, carrying the state alone", async () => {
     process.env.CONNECT_GITHUB_SLUG = "stadeum";
-    const url = new URL(startUrl(github(), { state: "s.t", scopes: [], install: true }));
+    const url = new URL(startUrl((await github()), { state: "s.t", scopes: [], install: true }));
     expect(url.toString()).toBe("https://github.com/apps/stadeum/installations/new?state=s.t");
   });
 
-  it("comes back through the bounce when the box has one", () => {
+  it("comes back through the bounce when the box has one", async () => {
     process.env.STADEUM_SIGNIN_BOUNCE = "https://auth.example.com/";
-    expect(redirectUri("github")).toBe("https://auth.example.com/api/connect/github/callback");
-    expect(new URL(startUrl(github(), { state: "acme.s.t", scopes: [], install: false })).searchParams.get("redirect_uri")).toBe(
+    expect(redirectUri({ id: "github" })).toBe("https://auth.example.com/api/connect/github/callback");
+    expect(new URL(startUrl((await github()), { state: "acme.s.t", scopes: [], install: false })).searchParams.get("redirect_uri")).toBe(
       "https://auth.example.com/api/connect/github/callback",
     );
   });
@@ -292,15 +317,15 @@ describe("where a connect starts", () => {
 });
 
 describe("the secrets in a token response", () => {
-  it("are each entry's first path present", () => {
-    expect(pickSecrets(github(), { access_token: "ghu_1", token_type: "bearer" })).toEqual({ GITHUB_TOKEN: "ghu_1" });
+  it("are each entry's first path present", async () => {
+    expect(pickSecrets((await github()), { access_token: "ghu_1", token_type: "bearer" })).toEqual({ GITHUB_TOKEN: "ghu_1" });
     expect(pickSecrets(slackLike, { ok: true, access_token: "xoxb-bot", authed_user: { access_token: "xoxp-person" } })).toEqual({ SLACK_TOKEN: "xoxp-person" });
     expect(pickSecrets(slackLike, { ok: true, access_token: "xoxb-bot" })).toEqual({ SLACK_TOKEN: "xoxb-bot" });
   });
 
-  it("are none in an error, an empty value, or something that isn't an object", () => {
+  it("are none in an error, an empty value, or something that isn't an object", async () => {
     for (const data of [{ error: "bad_verification_code" }, { ok: false, error: "invalid_code" }, { access_token: "" }, { access_token: 7 }, null, "ghu_1", undefined]) {
-      expect(pickSecrets(github(), data)).toEqual({});
+      expect(pickSecrets((await github()), data)).toEqual({});
     }
   });
 });

@@ -44,7 +44,7 @@ export default async function PublishingPage() {
           repos={repos}
           name={publisher?.name}
           listings={listings}
-          connect={connectOffers()}
+          connect={await connectOffers()}
           selling={
             selling && (
               // The app is a page of its own: a card as tall as a screen, which it scrolls within.

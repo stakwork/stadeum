@@ -1,6 +1,7 @@
 import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { env } from "@/lib/env";
+import { gmailClient } from "@/lib/google-app";
 import { bounce, label, unlabel } from "@/lib/signin-bounce";
 import { pushActorSecret, type SecretRefresh } from "@/lib/strut/client";
 
@@ -53,6 +54,13 @@ export interface Provider {
    * one secret, the access token.
    */
   refresh?: true;
+  /**
+   * The box's own app for this provider, when an admin set one: it takes the
+   * place of `.env`'s client, and the provider sends people back to
+   * `returnBase` (the box, or an address that forwards here), never through
+   * the bounce.
+   */
+  own?: () => Promise<{ clientId: string; clientSecret: string; returnBase: string } | undefined>;
 }
 
 /** A provider with its OAuth client: what the routes use. */
@@ -60,6 +68,8 @@ export interface Connectable extends Provider {
   id: string;
   clientId: string;
   clientSecret: string;
+  /** Where the provider sends people back, for the box's own app (`own`). */
+  returnBase?: string;
 }
 
 const PROVIDERS: Record<string, () => Provider> = {
@@ -82,9 +92,10 @@ const PROVIDERS: Record<string, () => Provider> = {
       hosts: ["github.com"],
     };
   },
-  // A Google OAuth web client: a shared app a host gives, or the box's own
-  // (plans/gmail.md §3); the seam doesn't know whose. Never the sign-in's
-  // (AUTH_GOOGLE_*): Gmail's scopes are restricted. Its access tokens last
+  // A Google OAuth web client: a shared app a host gives (CONNECT_GOOGLE_*),
+  // or the box's own, which an admin sets on the Google page
+  // (lib/google-app.ts) and which takes its place. The host's is never the
+  // sign-in's (AUTH_GOOGLE_*): Gmail's scopes are restricted. Its access tokens last
   // an hour. `access_type=offline` and `prompt=consent`
   // get a refresh token on every connect; `include_granted_scopes` adds a
   // package's scopes to what the person granted before, so one GOOGLE_TOKEN
@@ -102,23 +113,29 @@ const PROVIDERS: Record<string, () => Provider> = {
       params: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
       secrets: { GOOGLE_TOKEN: ["access_token"] },
       refresh: true,
+      own: gmailClient,
     };
   },
 };
 
-/** The provider, when the table has it and its client id and secret are set; else none, and its routes are a 404. */
-export function connectable(id: string): Connectable | undefined {
+/**
+ * The provider, when the table has it and it has a client: the box's own
+ * app, else `.env`'s client id and secret. None: its routes are a 404.
+ */
+export async function connectable(id: string): Promise<Connectable | undefined> {
   if (!Object.hasOwn(PROVIDERS, id)) return undefined;
+  const p = PROVIDERS[id]!();
+  const own = await p.own?.();
+  if (own) return { ...p, id, clientId: own.clientId, clientSecret: own.clientSecret, returnBase: own.returnBase };
   const clientId = env.connect(id, "CLIENT_ID");
   const clientSecret = env.connect(id, "CLIENT_SECRET");
   if (!clientId || !clientSecret) return undefined;
-  return { ...PROVIDERS[id]!(), id, clientId, clientSecret };
+  return { ...p, id, clientId, clientSecret };
 }
 
 /** Every provider a person can connect on this box: its id, its name, the secrets it writes to strut, and the git hosts its token serves. */
-export function connectOffers(): Array<{ id: string; name: string; secrets: string[]; hosts?: string[] }> {
-  return Object.keys(PROVIDERS)
-    .map(connectable)
+export async function connectOffers(): Promise<Array<{ id: string; name: string; secrets: string[]; hosts?: string[] }>> {
+  return (await Promise.all(Object.keys(PROVIDERS).map(connectable)))
     .filter((p): p is Connectable => !!p)
     .map((p) => ({ id: p.id, name: p.name, secrets: Object.keys(p.secrets), ...(p.hosts ? { hosts: p.hosts } : {}) }));
 }
@@ -143,9 +160,9 @@ export function fromStrut(authorization: string | null): boolean {
   return timingSafeEqual(digest(given), digest(token));
 }
 
-/** Where the provider sends the person back: the bounce's callback when the box has one, else its own. */
-export function redirectUri(id: string): string {
-  return `${bounce()?.origin ?? env.publicUrl()}/api/connect/${id}/callback`;
+/** Where the provider sends the person back: the box's own app's base; else the bounce's callback when the box has one, else its own. */
+export function redirectUri(p: Pick<Connectable, "id" | "returnBase">): string {
+  return `${p.returnBase ?? bounce()?.origin ?? env.publicUrl()}/api/connect/${p.id}/callback`;
 }
 
 // ── what a connect asks for ────────────────────────────────────────────
@@ -217,7 +234,7 @@ export function startUrl(p: Connectable, ask: Pick<Ask, "scopes" | "install"> & 
   for (const [k, v] of Object.entries(p.params ?? {})) url.searchParams.set(k, v);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", p.clientId);
-  url.searchParams.set("redirect_uri", redirectUri(p.id));
+  url.searchParams.set("redirect_uri", redirectUri(p));
   if (ask.scopes.length) url.searchParams.set("scope", ask.scopes.join(" "));
   url.searchParams.set("state", ask.state);
   return url.toString();
@@ -343,7 +360,7 @@ async function tokenUrl(p: Connectable, form: Record<string, string>): Promise<{
  * strut could not keep the secret alive.
  */
 export async function exchange(p: Connectable, code: string): Promise<Exchanged> {
-  const { ok, status, data } = await tokenUrl(p, { grant_type: "authorization_code", code, redirect_uri: redirectUri(p.id) });
+  const { ok, status, data } = await tokenUrl(p, { grant_type: "authorization_code", code, redirect_uri: redirectUri(p) });
   const secrets = ok ? pickSecrets(p, data) : {};
   if (!Object.keys(secrets).length) return { ok: false, error: errorCode(data) ?? `HTTP ${status}` };
   if (!p.refresh) return { ok: true, secrets };

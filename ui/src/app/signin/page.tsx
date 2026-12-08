@@ -29,20 +29,20 @@ const landing = (form: FormData) => safeNext(form.get("next")) ?? "/";
  */
 async function microsoft(form: FormData) {
   "use server";
-  if (!signInOptions().microsoft) redirect(signInHref(form.get("next")));
+  if (!(await signInOptions()).microsoft) redirect(signInHref(form.get("next")));
   redirect(labelState(await signIn("microsoft-entra-id", { redirectTo: landing(form), redirect: false })));
 }
 
 async function google(form: FormData) {
   "use server";
-  if (!signInOptions().google) redirect(signInHref(form.get("next")));
+  if (!(await signInOptions()).google) redirect(signInHref(form.get("next")));
   redirect(labelState(await signIn("google", { redirectTo: landing(form), redirect: false })));
 }
 
 /** Clears what could keep a refused person stuck, then asks Google again, with its account picker. */
 async function otherAccount(form: FormData) {
   "use server";
-  if (!signInOptions().google) redirect(signInHref(form.get("next")));
+  if (!(await signInOptions()).google) redirect(signInHref(form.get("next")));
   const jar = await cookies();
   for (const { name } of jar.getAll()) {
     if (name === REJECTED_COOKIE || /^(__Secure-|__Host-)?authjs\./.test(name)) jar.delete(name);
@@ -73,7 +73,7 @@ async function password(form: FormData) {
 
 async function dev(form: FormData) {
   "use server";
-  if (!signInOptions().dev) redirect(signInHref(form.get("next")));
+  if (!(await signInOptions()).dev) redirect(signInHref(form.get("next")));
   await signIn("dev", { email: String(form.get("email") ?? ""), redirectTo: landing(form) });
 }
 
@@ -81,8 +81,9 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const { error, next: asked } = await searchParams;
   const next = safeNext(asked) ?? undefined;
   if (await currentUser()) redirect(next ?? "/");
+  const options = await signInOptions();
   const message = error
-    ? signInMessage(error, error === "NotInvited" || error === "AccessDenied" ? (await cookies()).get(REJECTED_COOKIE)?.value : undefined, { canSwitch: signInOptions().google })
+    ? signInMessage(error, error === "NotInvited" || error === "AccessDenied" ? (await cookies()).get(REJECTED_COOKIE)?.value : undefined, { canSwitch: options.google })
     : null;
 
   return (
@@ -100,7 +101,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
               {message.detail && <p className="text-ink-2">{message.detail}</p>}
             </div>
           )}
-          {message?.notInvited && signInOptions().google && (
+          {message?.notInvited && options.google && (
             <form action={otherAccount}>
               {next && <input type="hidden" name="next" value={next} />}
               <button type="submit" className={`${buttonClass.secondary} h-12 w-full`}>
@@ -118,7 +119,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             google={google}
             password={(await passwordsInUse()) ? password : undefined}
             dev={dev}
-            devAvailable={signInOptions().dev}
+            devAvailable={options.dev}
             next={next}
           />
         </div>

@@ -692,6 +692,41 @@ checked".
   - Not Auth.js's own redirect proxy (`AUTH_REDIRECT_PROXY_URL`): its
     proxy decrypts the state, so every box would share one `AUTH_SECRET`,
     and any box could forge another's sessions.
+- **The box's own Google app** (`ui/src/lib/google-app.ts`, the Google
+  page under Members). An admin gives the box a Google OAuth client of the
+  org's own, for sign-in, Gmail or both, in place of the host's
+  (`AUTH_GOOGLE_*`, `CONNECT_GOOGLE_*`). Google's pages then show the
+  org's app, and Gmail is held to no host app's limits.
+  - It is kept in stadeum-ui's database, the secret encrypted under
+    `STADEUM_ENCRYPTION_KEY`, never in `.env`: a host that gives every box
+    the same answers (fleet's Send to all, `STADEUM_REPLACE`) writes
+    `.env` alone, so it can't put its own apps back. Remove goes back to
+    the host's.
+  - **Where Google sends people back:** the box itself, or a redirect
+    address the admin gives: an address on the org's own domain that
+    forwards here with the path and query kept (a 302). Google checks only
+    that the redirect URI is one the app lists, so an app Google verified
+    for the org's domain works on a box under another one, `stadeum.ai`
+    with its same-site pods among them, without that domain proven in the
+    org's Google project. Never through the bounce: its redirect URIs are
+    in the host's apps alone. The page shows the two URIs the app must
+    list: `<base>/api/auth/callback/google` and
+    `<base>/api/connect/google/callback`.
+  - **Sign-in waits for an admin.** A wrong app would keep everyone out,
+    so sign-in keeps the host's app until an admin has signed in with the
+    box's own. The page's Sign in with it marks that admin's browser
+    (`stadeum-google-try`, a quarter of an hour) and sends it to Google
+    with the box's app; Auth.js's config is made per request, so that
+    browser alone gets it. Back here, an admin signed in: from then on
+    everyone does. A member who sets the cookie changes nothing. Any
+    change to what sign-in uses (the client, its secret, the redirect
+    address, sign-in turned on) waits for an admin again. A box with no
+    host app offers no Google sign-in until then.
+  - Gmail uses the app at once: a failed connect costs only the person
+    trying. A token connected through the host's app is that app's, so
+    whoever connected before connects again.
+  - An app whose secret can't be read (the encryption key changed) is
+    none, and the host's apps take its place.
 - **The connect seam** (`ui/src/lib/connect.ts`, `ui/src/app/api/connect/`,
   `ui/src/app/connect/`;
   `plans/software.md` §2.1). A person connects an OAuth provider, GitHub
@@ -704,15 +739,16 @@ checked".
   `CONNECT_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET`; never in strut's
   container); everything else is a package's. A provider is one entry in
   the table in `connect.ts`, the only place that names one, and is there
-  only when its client id and secret are set; otherwise its routes are a
-  404.
+  only when it has a client: the box's own app (an entry's `own`), else its
+  client id and secret in `.env`; otherwise its routes are a 404.
   - **GitHub:** a GitHub App. Its user tokens never expire, and its
     settings decide its permissions, so a package asks for no scope.
   - **Google** (`plans/gmail.md` §2, §3): a web OAuth client. It is a
-    shared app a host gives the box, as fleet gives GitHub's, or the box's
-    own, an Internal app the admin makes in the company's Google Cloud
-    project. The seam reads the same two settings either way and doesn't
-    know whose they are. It is never the sign-in's (`AUTH_GOOGLE_*`):
+    shared app a host gives the box (`CONNECT_GOOGLE_*`), as fleet gives
+    GitHub's, or the box's own, which an admin sets on the Google page and
+    which takes the host's place ("The box's own Google app", above; the
+    table entry's `own`), with the redirect URI at the box's own base. The
+    host's is never the sign-in's (`AUTH_GOOGLE_*`):
     Gmail's scopes are restricted, and would put sign-in behind Google's
     review. Its scopes are `gmail.readonly` and `gmail.compose`. Its authorize URL
     carries `access_type=offline` and `prompt=consent`, so every connect
@@ -781,7 +817,9 @@ checked".
     `/api/connect/<provider>/callback`, so a GitHub App registers that one
     callback URL for every box behind it, and a Google client one redirect
     URI (`install.sh` prints each), registered once by whoever made the
-    app. Without a bounce it is the box's own URL.
+    app. Without a bounce it is the box's own URL. The box's own Google
+    app's is at its own base, the box or its redirect address, never the
+    bounce's.
   - `npm run fake-stack` has a fake GitHub App (`/github`): its authorize
     and install pages, with a button back to the callback, and its token
     URL, one use per code. `CONNECT_GITHUB_URL` points GitHub's entry at

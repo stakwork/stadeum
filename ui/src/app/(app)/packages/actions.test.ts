@@ -642,7 +642,7 @@ describe("from a repository", () => {
 
   it("says why a private repository can't be read, and which account to connect; once it can, waits for its key, then installs", async () => {
     Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
-    const offers = connectOffers();
+    const offers = await connectOffers();
     expect(offers).toEqual([{ id: "github", name: "GitHub", secrets: ["GITHUB_TOKEN"], hosts: ["github.com"] }]);
 
     const ref = `git+${ACME_TOOLS_REPO}#package`;
@@ -684,7 +684,7 @@ describe("from a repository", () => {
     // Strut's words (src/packages/git-source.ts), with no `tokenSecret` on the subscription: no account would be read.
     const words =
       "package_repo_denied: git+https://git.acme.test/acme/tools: https://git.acme.test/acme/tools asked for credentials — the repository is private or does not exist, and no secret serves git.acme.test here: a package declares the one that does (provides.git in its strut.yaml)";
-    expect(connectFor(refusalCode(words), words, connectOffers(), undefined)).toBeUndefined();
+    expect(connectFor(refusalCode(words), words, await connectOffers(), undefined)).toBeUndefined();
   });
 
   it("checks it now, and stops following it: what it installed is uninstalled with it", async () => {
@@ -801,7 +801,7 @@ describe("a bundle, and the Software card", () => {
 
   it("shows a part another subscription holds, and a part strut can't read with the account to connect, each on its own beside the others", async () => {
     Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
-    const offers = connectOffers();
+    const offers = await connectOffers();
     // stadeum/code was followed by hand first.
     const hand = await followRepository(`git+${STRUT_CODE_REPO}@main`);
     if (hand.error !== undefined) throw new Error(hand.error);

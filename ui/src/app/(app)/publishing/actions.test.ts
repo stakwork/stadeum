@@ -184,7 +184,7 @@ describe("a package edited here", () => {
 
   it("says what stops a push, offers the account to connect, and takes a pull before a branch that moved", async () => {
     Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
-    const offers = connectOffers();
+    const offers = await connectOffers();
     const repo = await edit();
     change();
 
@@ -245,7 +245,7 @@ describe("a package edited here", () => {
 
   it("reads a private repo with this admin's own account, and offers it to connect when strut can't", async () => {
     Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
-    const offers = connectOffers();
+    const offers = await connectOffers();
     const ref = `git+${ACME_TOOLS_REPO}#package`;
 
     const denied = await editRepository(ref);

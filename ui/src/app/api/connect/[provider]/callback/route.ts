@@ -21,7 +21,7 @@ const WHY = {
 } as const;
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ provider: string }> }) {
-  const p = connectable((await params).provider);
+  const p = await connectable((await params).provider);
   if (!p) return new Response("Not found", { status: 404 });
   const user = await currentUser();
   if (!user) return refusal(401, "Sign in, then connect again.");
