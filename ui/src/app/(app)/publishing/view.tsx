@@ -561,7 +561,8 @@ function Changes({ diff, none, shown }: { diff: PackageRepoDiff; none: string; s
 
 /**
  * Commit, asked first: the files it would push (strut writes the changes
- * made here into its copy and says what differs), a message, and where it
+ * made here into its copy and says what differs), a message (starting from
+ * the one the agents who made the edits saved), and where it
  * goes: straight to the branch (the default), or a new branch with a pull
  * request into it. Strut commits as this admin and pushes with their own
  * account. A refusal shows in plain words, with the account to connect
@@ -569,7 +570,7 @@ function Changes({ diff, none, shown }: { diff: PackageRepoDiff; none: string; s
  */
 function CommitDialog({ repo: r, connect, onClose }: { repo: PackageRepo; connect: ConnectOffer[]; onClose: () => void }) {
   const [changes, setChanges] = useState<PackageRepoDiff | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(r.message ?? "");
   const [straight, setStraight] = useState(true);
   const [done, setDone] = useState<PackageRepoCommit>();
   const [failed, setFailed] = useState<{ error: string; code?: string }>();

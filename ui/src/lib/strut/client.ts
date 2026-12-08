@@ -822,6 +822,8 @@ export interface PackageRepo {
   deleted: PackageRepoItem[];
   conflict?: string[];
   merge?: string;
+  /** The commit message the agents who made the edits saved (`package/commit-message`): Commit starts from it. Gone once those edits are committed. */
+  message?: string;
 }
 
 /** What a Commit would push (`RepoDiff`): each file, how it changed, and the patch (cut at 200,000 characters). */
@@ -877,6 +879,7 @@ function readRepo(r: Record<string, unknown>): PackageRepo {
     deleted: repoItems(r.deleted),
     ...(Array.isArray(r.conflict) ? { conflict: strings(r.conflict) } : {}),
     ...(str(r.merge) ? { merge: r.merge as string } : {}),
+    ...(str(r.message) ? { message: r.message as string } : {}),
   };
 }
 
