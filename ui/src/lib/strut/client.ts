@@ -1616,6 +1616,72 @@ export async function startVoiceCall(actor: string, body: { key: string; voice?:
   return { status: res.status, data };
 }
 
+// ── a person's linked accounts (strut specs/API.md §13.6) ───────────────
+
+/**
+ * An account linked to a person in strut (`AccountLink`, strut §13.4): a
+ * Sphinx key Peel linked, say. `account` is `<kind>:<key>`; `at`, when it
+ * was linked, is ms on strut's clock.
+ */
+export interface AccountLink {
+  account: string;
+  kind: string;
+  key: string;
+  address?: string;
+  name?: string;
+  host?: string;
+  at: number;
+}
+
+/** A link challenge for Peel to sign (strut §13.6): good once, until `exp` (ms); `link` is its `peel://` link, `qr` that link as an SVG data URL. */
+export interface AccountChallenge {
+  challenge: string;
+  exp: number;
+  link: string;
+  qr: string;
+}
+
+const isAccountLink = (l: unknown): l is AccountLink =>
+  !!l &&
+  typeof l === "object" &&
+  typeof (l as AccountLink).account === "string" &&
+  typeof (l as AccountLink).kind === "string" &&
+  typeof (l as AccountLink).key === "string" &&
+  typeof (l as AccountLink).at === "number";
+
+/**
+ * `GET /people/accounts` as `actor`: the accounts linked to them, newest
+ * first. `"unsupported"` from a strut older than the route (404).
+ */
+export async function listAccounts(actor: string): Promise<AccountLink[] | "unsupported"> {
+  const res = await strutFetch("GET", "/people/accounts", undefined, undefined, actor);
+  if (res.status === 404) return "unsupported";
+  if (!res.ok) await fail("GET", "/people/accounts", res);
+  const { links } = (await res.json()) as { links?: unknown };
+  if (!Array.isArray(links)) throw new Error("GET /people/accounts returned no links");
+  return links.filter(isAccountLink);
+}
+
+/** `POST /people/accounts/challenge` as `actor`: a challenge naming them, for Peel to sign. Strut 503s `no_secret:` when it cannot sign one. */
+export async function accountChallenge(actor: string): Promise<AccountChallenge> {
+  const res = await strutFetch("POST", "/people/accounts/challenge", undefined, undefined, actor);
+  if (!res.ok) await fail("POST", "/people/accounts/challenge", res);
+  const data = (await res.json()) as Partial<AccountChallenge>;
+  if (typeof data.challenge !== "string" || typeof data.exp !== "number" || typeof data.link !== "string" || typeof data.qr !== "string") {
+    throw new Error("POST /people/accounts/challenge returned no challenge, exp, link or qr");
+  }
+  return { challenge: data.challenge, exp: data.exp, link: data.link, qr: data.qr };
+}
+
+/** `DELETE /people/accounts/:account` as `actor`: `false` when the account isn't theirs, and nothing changes. */
+export async function unlinkAccount(actor: string, account: string): Promise<boolean> {
+  const path = `/people/accounts/${encodeURIComponent(account)}`;
+  const res = await strutFetch("DELETE", path, undefined, undefined, actor);
+  if (!res.ok) await fail("DELETE", path, res);
+  const { removed } = (await res.json()) as { removed?: unknown };
+  return removed === true;
+}
+
 // ── peers: other Stadeums (lib/stadeums.ts) ─────────────────────────────
 
 /**

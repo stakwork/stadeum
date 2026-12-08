@@ -305,7 +305,11 @@ checked".
   off strut's shipped workflows (job, orchestrator, builder), so they run on
   `STRUT_DEFAULT_MODEL`: the org default, which stadeum-ui writes to strut's
   settings with the allowed list (`STRUT_MODELS`). The env value is only
-  what strut uses before stadeum-ui first sets it (`docs/models.md`).
+  what strut uses before stadeum-ui first sets it (`docs/models.md`). Its
+  `"jamieConnect": false` takes Jamie's Connect icon away: a person links
+  Peel on the Account page here (Sphinx, below). It is a top-level key, as
+  strut reads it: an older strut ignores it and keeps the icon, where
+  anything under `"jamie"` would stop it booting.
   `EXA_API_KEY` is optional (web search on a routed call; without it a routed
   call has `web_fetch` only).
 - `STRUT_PUBLIC_URL=https://strut.${HOST}`: the base of the links strut hands
@@ -891,6 +895,21 @@ checked".
     Remove on the box that allowed, or removing the person there, drops the
     grant: the token out there ends within a day. No token is ever in a
     URL, and nothing logs a code or a token.
+- **Sphinx** (the Account page; strut `specs/API.md` §13.6, "From a host's
+  settings"). A person links Peel (their Sphinx account) to themselves here,
+  so Jamie in a Sphinx tribe knows them and Peel opens the box's apps as
+  them. The link is strut's (`people.db`): stadeum-ui keeps none, and calls
+  strut as the person (the key and `x-strut-actor`). The page lists their
+  links (`GET /people/accounts`), each with Remove, a server action
+  (`DELETE /people/accounts/:account`, which removes nothing that isn't
+  theirs). Link Peel, a server action, gets a challenge naming them (`POST
+  /people/accounts/challenge`): strut's QR of its `peel://` link, the link
+  itself to open or copy, and its expiry, ten minutes. While it waits the
+  page reads `GET /api/me/sphinx` every 3 s, the person's links through the
+  same client, until one newer than the challenge shows. A strut from before
+  the routes answers 404, and the section isn't shown. `npm run fake-stack`
+  takes its own challenge at `POST /strut/people/link` with any key, so the
+  link is made without Peel.
 - **The frame.** Per page load the server mints a sign-in ticket for the
   person (`POST /auth/ticket { actor, role }` → `{ ticket, expiresAt }`, good
   once for 60 s; `role` is the person's stadeum role, `admin` or `member`:

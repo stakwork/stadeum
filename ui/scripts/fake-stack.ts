@@ -44,6 +44,11 @@
  * is a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
  * operator at any other https name, and is refused at an http address.
  *
+ * Link Peel on Your settings (`/me`) gets a challenge Peel would sign. With
+ * no Peel, link it by hand: post the challenge (its Open in Peel link's
+ * `challenge`) with any key; the fake checks no signature.
+ *   curl -s localhost:4555/strut/people/link -d '{"challenge":"strut-link.…","key":"02<64 hex>","sig":"x","name":"Ada"}'
+ *
  * A fake GitHub App answers the connect seam (`/api/connect/github`): it
  * prints the CONNECT_GITHUB_* lines for ui/.env. Its one callback URL is
  * FAKE_GITHUB_CALLBACK_URL (default stadeum-ui's on localhost:3000): set it

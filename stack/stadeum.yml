@@ -282,7 +282,8 @@ services:
       # orchestrator, builder) pin none of their own (strut/host-config.json),
       # so they run on STRUT_DEFAULT_MODEL, which stadeum-ui keeps in strut's
       # settings from the Models page. This value is only what strut uses
-      # until stadeum-ui first sets it.
+      # until stadeum-ui first sets it. The file's `jamieConnect: false`
+      # hides Jamie's Connect: people link Peel on stadeum's Account page.
       STRUT_HOST_CONFIG: /config/host-config.json
       STRUT_DEFAULT_MODEL: anthropic/claude-sonnet-5-5
       # Calls: strut hands each person's call (`POST /voice/calls`) to the
