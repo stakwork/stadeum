@@ -1,14 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Dot } from "@/components/state";
-import { connectHref, type ConnectOffer } from "@/lib/packages";
-import { setSecret } from "./actions";
+import { connectHref, takenBy, type ConnectOffer, type ImageNeed } from "@/lib/packages";
+import { addImage, imagesFor, setSecret } from "./actions";
 
-/** What the Packages and Publishing pages share: their cards, a key a package needs, and an account to connect. */
+/** What the Packages and Publishing pages share: their cards, a key or an image a package needs, and an account to connect. */
 
 export const card = "rounded-xl border border-rule bg-surface";
 export const small =
@@ -78,6 +78,156 @@ export function KeysNeeded({ names }: { names: string[] }) {
         <SecretField key={name} name={name} />
       ))}
     </div>
+  );
+}
+
+/** The images a package declares that the box doesn't run as declared: each to add, to update, or taken by another. */
+export function ImagesNeeded({ pkg, needs }: { pkg: string; needs: readonly ImageNeed[] }) {
+  const open = needs.filter((n) => n.state !== "added");
+  if (!open.length) return null;
+  return (
+    <div className="flex flex-col gap-4 rounded-[12px] bg-warn-soft px-4 py-3.5">
+      {open.map((n) => (
+        <ImageNeeded key={n.want.name} pkg={pkg} need={n} />
+      ))}
+    </div>
+  );
+}
+
+/** An install's package, once it is done: its images, read now, when strut says one isn't answering. */
+export function ImagesNeededFor({ pkg, names }: { pkg: string; names: readonly string[] }) {
+  const [needs, setNeeds] = useState<ImageNeed[]>([]);
+  const asked = names.length > 0;
+  useEffect(() => {
+    if (!asked) return;
+    let live = true;
+    void imagesFor(pkg)
+      .then((found) => live && setNeeds(found))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [pkg, asked]);
+  return <ImagesNeeded pkg={pkg} needs={needs} />;
+}
+
+const fieldId = (pkg: string, name: string, part: string) => `image-${pkg.replace("/", "-")}-${name}-${part}`;
+
+function ImageNeeded({ pkg, need }: { pkg: string; need: ImageNeed }) {
+  const { want } = need;
+  const [cpus, setCpus] = useState(want.cpus !== undefined ? String(want.cpus) : "");
+  const [memoryGb, setMemoryGb] = useState(want.memoryGb !== undefined ? String(want.memoryGb) : "");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [state, setState] = useState<{ ok?: boolean; error?: string }>({});
+  const [pending, start] = useTransition();
+  const save = (typed: Parameters<typeof addImage>[2]) =>
+    start(async () => {
+      const r = await addImage(pkg, want.name, typed);
+      setState(r.error ? { error: r.error } : { ok: true });
+    });
+  const done = state.ok && <Dot tone="ok" label={need.state === "update" ? "Updated" : "Added"} />;
+  const error = state.error && <p className="text-[13px] text-warn">{state.error}</p>;
+
+  if (need.state === "taken") {
+    return (
+      <p className="text-[13.5px] text-ink-2">
+        Needs an image: <span className="font-mono text-[13px]">{want.name}</span> is taken by {takenBy(need.by)}.
+      </p>
+    );
+  }
+  if (need.state === "update") {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-[13.5px] text-ink-2">
+          New image for <span className="font-mono text-[13px]">{want.name}</span>:
+        </p>
+        <code className="font-mono text-[12.5px] text-ink [overflow-wrap:anywhere]">{want.image}</code>
+        <p className="text-[12.5px] text-ink-3">
+          Runs now: <code className="font-mono [overflow-wrap:anywhere]">{need.runs}</code>
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {done || (
+            <button type="button" disabled={pending} onClick={() => save({})} className={`${buttonClass.secondary} h-9 px-4 text-[14px]`}>
+              {pending ? "Updating…" : "Update image"}
+            </button>
+          )}
+        </div>
+        {error}
+      </div>
+    );
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        save({ cpus, memoryGb, values });
+      }}
+      className="flex flex-col gap-3"
+    >
+      <div className="flex flex-col gap-1">
+        <p className="text-[13.5px] text-ink-2">Needs an image:</p>
+        <span className="font-mono text-[14px] text-ink">{want.name}</span>
+        <code className="font-mono text-[12.5px] text-ink-3 [overflow-wrap:anywhere]">{want.image}</code>
+        {want.chromium && <span className="text-[12.5px] text-ink-3">Runs Chromium</span>}
+      </div>
+      {(want.settings ?? []).map((name) => (
+        <div key={name} className="flex flex-col gap-1.5">
+          <label htmlFor={fieldId(pkg, want.name, name)} className="font-mono text-[13px] text-ink">
+            {name}
+            {name === want.mcp?.token && <span className="ml-2 font-sans text-[12px] text-ink-3">Strut too</span>}
+          </label>
+          <input
+            id={fieldId(pkg, want.name, name)}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={values[name] ?? ""}
+            disabled={pending || state.ok}
+            placeholder="Random if blank"
+            onChange={(e) => setValues((now) => ({ ...now, [name]: e.target.value }))}
+            className={`${fieldClass} h-10 max-w-[420px] font-mono text-[14px]`}
+          />
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={fieldId(pkg, want.name, "cpus")} className="text-[13px] text-ink">
+            CPUs
+          </label>
+          <input
+            id={fieldId(pkg, want.name, "cpus")}
+            inputMode="decimal"
+            value={cpus}
+            disabled={pending || state.ok}
+            placeholder="Half"
+            onChange={(e) => setCpus(e.target.value)}
+            className={`${fieldClass} h-10 w-[120px] text-[14px]`}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={fieldId(pkg, want.name, "memory")} className="text-[13px] text-ink">
+            Memory (GB)
+          </label>
+          <input
+            id={fieldId(pkg, want.name, "memory")}
+            inputMode="decimal"
+            value={memoryGb}
+            disabled={pending || state.ok}
+            placeholder="Half"
+            onChange={(e) => setMemoryGb(e.target.value)}
+            className={`${fieldClass} h-10 w-[120px] text-[14px]`}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        {done || (
+          <button type="submit" disabled={pending} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
+            {pending ? "Adding…" : "Add"}
+          </button>
+        )}
+      </div>
+      {error}
+    </form>
   );
 }
 

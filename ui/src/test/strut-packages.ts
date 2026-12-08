@@ -6,6 +6,8 @@
  * them (`IndexHit`, `detail` from `src/packages/detail.ts`).
  */
 
+import type { DeclaredImage } from "@/lib/strut/client";
+
 import type { FakeIndexDesk } from "./strut-listings";
 
 const Z32_KEY = /^[ybndrfg8ejkmcpqxot1uwisza345h769]{52}$/;
@@ -35,8 +37,8 @@ export interface FakeRelease {
   digest: string;
   description?: string;
   license?: string;
-  /** `secrets`: what an install's `missing` and a subscription's gate ask for. `optional`: read if present, never asked for. */
-  requires?: { secrets?: string[]; optional?: string[] };
+  /** `secrets`: what an install's `missing` and a subscription's gate ask for. `optional`: read if present, never asked for. `images`: containers it needs beside strut (stakwork/strut#1153). */
+  requires?: { secrets?: string[]; optional?: string[]; images?: DeclaredImage[] };
   /** What its own steps manage (`secrets`), and the hosts a token it holds serves (`git`). */
   provides?: { secrets?: string[]; git?: Array<{ host: string; secret: string }> };
   /** A bundle's: the `git+` refs it lists, each followed on its own branch. A bundle holds nothing else. */
@@ -54,6 +56,10 @@ export interface FakeRelease {
   };
   items: Array<{ kind: "workflow" | "step" | "app" | "concept"; name: string; helper?: true }>;
 }
+
+/** Of a release's declared images, the names that don't answer on strut's network: `answering` holds those that do. */
+export const missingImages = (r: FakeRelease, answering: ReadonlySet<string>): string[] =>
+  (r.requires?.images ?? []).map((i) => i.name).filter((n) => !answering.has(n)).sort();
 
 /** What an install's `missing` asks for: `requires.secrets`, else the index's reading of it. */
 export const requiredSecrets = (r: FakeRelease): string[] => (r.requires ? (r.requires.secrets ?? []) : (r.detail?.secrets ?? []));
@@ -138,6 +144,29 @@ export const fakeIndexes = (): Map<string, FakeIndex> =>
       },
     ],
   ]);
+
+/** A package that needs a container beside strut (`requires.images`, stakwork/strut#1153): a browser strut drives over MCP. */
+export const BROWSER_IMAGE: DeclaredImage = {
+  name: "unblockable-browser",
+  image: `ghcr.io/conceptivehq/unblockable-browser:0.3.0@sha256:${"4".repeat(64)}`,
+  chromium: true,
+  keep: "/opt/unblockable-browser/profiles",
+  cpus: 2,
+  memoryGb: 2,
+  settings: ["BROWSER_MCP_TOKEN"],
+  mcp: { port: 8930, path: "/mcp", token: "BROWSER_MCP_TOKEN", as: "browser" },
+};
+export const UNBLOCKABLE_BROWSER: FakeRelease = {
+  package: "conceptive/unblockable-browser",
+  publisher: "conceptive",
+  key: LEGAL_DESK.key,
+  urls: LEGAL_DESK.urls,
+  version: "0.3.0",
+  digest: digest("2b"),
+  description: "A browser sites don't block.",
+  requires: { images: [BROWSER_IMAGE] },
+  items: [{ kind: "workflow", name: "browser-capture" }],
+};
 
 /** Strut's search matcher: every word of `q` in the name, the description or the publisher. */
 export const matches = (r: FakeRelease, q: string) => {

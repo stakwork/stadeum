@@ -268,6 +268,28 @@ export interface InstalledPackageItem {
   modified?: boolean;
 }
 
+/**
+ * One of a package's `requires.images` (strut `src/packages/format.ts`,
+ * `plans/package-images.md` §1): a container it needs beside strut, which
+ * strut never starts. The fields are an added image's (`lib/ops/added.ts`);
+ * `settings` are names, never values. `mcp`: strut registers the image's MCP
+ * server itself once it answers, under `as` (its `name` when absent).
+ */
+export interface DeclaredImage {
+  /** Its host name on strut's network: the added image's name. */
+  name: string;
+  /** Pinned by its digest. */
+  image: string;
+  chromium?: boolean;
+  keep?: string;
+  /** Suggestions: the admin changes them. */
+  cpus?: number;
+  memoryGb?: number;
+  settings?: string[];
+  /** `token`: the one of `settings` strut gets too. */
+  mcp?: { port: number; path: string; token: string; as?: string };
+}
+
 /** One entry of `GET /packages` (strut `src/packages/installed.ts`). */
 export interface InstalledPackage {
   package: string;
@@ -289,7 +311,9 @@ export interface InstalledPackage {
    * `PODS_URL` and `PODS_TOKEN` are). Absent from a strut that doesn't say,
    * and for a package that reads no secret.
    */
-  missing?: { secrets: string[] };
+  missing?: { secrets: string[]; /** Of `images`, the names that don't answer on strut's network. */ images?: string[] };
+  /** Its `requires.images`: absent when it declares none, and from a strut from before stakwork/strut#1153. */
+  images?: DeclaredImage[];
   /** `distro`: the box's distro wrote it, and only the distro updates or removes it. `repo`: a repository opened here wrote it (`listPackageRepos`). */
   door?: "install" | "distro" | "repo";
   items: InstalledPackageItem[];
@@ -336,6 +360,8 @@ export interface InstallResult {
   packages: Array<{ package: string; version?: string; status: string; items: number }>;
   /** Secrets the box cannot resolve yet: reported, never refused. */
   missingSecrets: string[];
+  /** Images it declares that don't answer on strut's network yet. */
+  missingImages: string[];
   warnings: string[];
 }
 
@@ -352,6 +378,29 @@ const readCan = (v: unknown): PackageCan => {
   return { spends: c.spends === true, acts: c.acts === true, code: c.code === true };
 };
 const ITEM_KINDS = ["workflow", "step", "app", "concept"] as const;
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** `requires.images` as `GET /packages` lists them: each needs a name and an image; what else it has is kept when it has the right type. */
+function readImages(v: unknown): DeclaredImage[] {
+  return (Array.isArray(v) ? v : [])
+    .filter((i): i is Record<string, unknown> => !!i && typeof i === "object" && !!str((i as { name?: unknown }).name) && !!str((i as { image?: unknown }).image))
+    .map((i) => {
+      const mcp = (i.mcp ?? {}) as Record<string, unknown>;
+      const port = num(mcp.port);
+      return {
+        name: i.name as string,
+        image: i.image as string,
+        ...(typeof i.chromium === "boolean" ? { chromium: i.chromium } : {}),
+        ...(str(i.keep) ? { keep: i.keep as string } : {}),
+        ...(num(i.cpus) !== undefined ? { cpus: num(i.cpus) } : {}),
+        ...(num(i.memoryGb) !== undefined ? { memoryGb: num(i.memoryGb) } : {}),
+        ...(Array.isArray(i.settings) ? { settings: strings(i.settings) } : {}),
+        ...(port !== undefined && str(mcp.path) && str(mcp.token)
+          ? { mcp: { port, path: mcp.path as string, token: mcp.token as string, ...(str(mcp.as) ? { as: mcp.as as string } : {}) } }
+          : {}),
+      };
+    });
+}
 const packagePath = (pkg: string) => `/packages/${pkg.split("/").map(encodeURIComponent).join("/")}`;
 
 /** `GET /packages`: what is installed, a fold over strut's workspace. */
@@ -365,7 +414,8 @@ export async function listPackages(): Promise<InstalledPackage[]> {
     .map((p) => {
       const source = p.source as { ref?: unknown; url?: unknown } | undefined;
       const provides = p.provides as { secrets?: unknown } | undefined;
-      const missing = p.missing as { secrets?: unknown } | undefined;
+      const missing = p.missing as { secrets?: unknown; images?: unknown } | undefined;
+      const images = readImages(p.images);
       return {
         package: p.package as string,
         ...(str(p.version) ? { version: p.version as string } : {}),
@@ -375,7 +425,10 @@ export async function listPackages(): Promise<InstalledPackage[]> {
         secrets: strings(p.secrets),
         ...(Array.isArray(p.optional) ? { optional: strings(p.optional) } : {}),
         ...(Array.isArray(provides?.secrets) ? { provides: { secrets: strings(provides.secrets) } } : {}),
-        ...(Array.isArray(missing?.secrets) ? { missing: { secrets: strings(missing.secrets) } } : {}),
+        ...(Array.isArray(missing?.secrets)
+          ? { missing: { secrets: strings(missing.secrets), ...(Array.isArray(missing.images) ? { images: strings(missing.images) } : {}) } }
+          : {}),
+        ...(images.length ? { images } : {}),
         ...(p.door === "install" || p.door === "distro" || p.door === "repo" ? { door: p.door } : {}),
         items: (Array.isArray(p.items) ? p.items : [])
           .filter((i): i is Record<string, unknown> => !!i && typeof i === "object" && (ITEM_KINDS as readonly unknown[]).includes((i as { kind?: unknown }).kind) && typeof (i as { name?: unknown }).name === "string")
@@ -522,7 +575,7 @@ const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v 
 
 /** `InstallResult` as strut answers it: `POST /packages/install`'s 201, an install record's `result`. */
 function readInstallResult(v: unknown, ref: string): InstallResult {
-  const d = (v ?? {}) as { package?: unknown; packages?: unknown; missing?: { secrets?: unknown }; warnings?: unknown };
+  const d = (v ?? {}) as { package?: unknown; packages?: unknown; missing?: { secrets?: unknown; images?: unknown }; warnings?: unknown };
   return {
     package: str(d.package) ?? ref,
     packages: (Array.isArray(d.packages) ? d.packages : [])
@@ -534,6 +587,7 @@ function readInstallResult(v: unknown, ref: string): InstallResult {
         items: Array.isArray(p.items) ? p.items.length : 0,
       })),
     missingSecrets: strings(d.missing?.secrets),
+    missingImages: strings(d.missing?.images),
     warnings: strings(d.warnings),
   };
 }

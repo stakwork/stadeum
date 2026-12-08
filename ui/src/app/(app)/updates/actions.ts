@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { removeImage as remove, saveImage as save, type Setting } from "@/lib/ops/added";
-import { readStatus, request, saveUpdates } from "@/lib/ops/store";
+import { readStatus, request, saveUpdates, stackServices } from "@/lib/ops/store";
 import { requireAdmin } from "@/lib/session";
 
 export type FormState = { ok?: string; error?: string };
@@ -63,8 +63,7 @@ function settingsFrom(form: FormData): Setting[] {
 /** Add an image, or change one: ops brings the box to it on its next tick. */
 export async function saveImage(_prev: FormState, form: FormData): Promise<FormState> {
   await requireAdmin();
-  // The stack's own services, as ops last said them: an image may not take one's name.
-  const taken = new Set(((await readStatus())?.status.services ?? []).filter((s) => !s.added).map((s) => s.service));
+  const taken = await stackServices();
   const saved = await save(
     {
       name: String(form.get("name") ?? ""),

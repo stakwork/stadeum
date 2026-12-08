@@ -5,7 +5,7 @@ import { GET as getSettings } from "@/app/api/ops/settings/route";
 import { PUT as putStatus } from "@/app/api/ops/status/route";
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
-import { problemOf } from "@/lib/ops/added";
+import { problemOf, saveImage as save } from "@/lib/ops/added";
 import type { OpsSettings, OpsStatus } from "@/lib/ops/contract";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
@@ -165,6 +165,18 @@ describe("the page", () => {
   it("says one that is not running yet is starting", async () => {
     await saveImage({}, form(BROWSER));
     expect(renderToStaticMarkup(await UpdatesPage())).toContain("Starting");
+  });
+
+  it("says which package asked for an image, and a change here keeps it that package's", async () => {
+    await save({ name: BROWSER.name, image: BROWSER.image, chromium: true, keep: "", cpus: "", memoryGb: "", settings: [] }, new Set(), "conceptive/unblockable-browser");
+    await saveImage({}, form({ name: "search-tools", image: "ghcr.io/acme/search-tools:1.2.0" }));
+    const html = renderToStaticMarkup(await UpdatesPage());
+    expect(html).toContain("For conceptive/unblockable-browser");
+    expect(html.match(/For [a-z-]+\/[a-z-]+/g)).toEqual(["For conceptive/unblockable-browser"]);
+
+    await saveImage({}, form({ ...BROWSER, cpus: "1" }));
+    expect((await db.addedImage.findUniqueOrThrow({ where: { name: BROWSER.name } })).package).toBe("conceptive/unblockable-browser");
+    expect((await db.addedImage.findUniqueOrThrow({ where: { name: "search-tools" } })).package).toBeNull();
   });
 });
 

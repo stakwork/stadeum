@@ -11,6 +11,7 @@ import {
   followedFrom,
   followedOf,
   followedState,
+  imagesNeeded,
   indexIdOf,
   installLinkHref,
   installProgressText,
@@ -156,6 +157,34 @@ describe("secrets", () => {
   });
 });
 
+describe("a package's images", () => {
+  const BROWSER = { name: "unblockable-browser", image: `ghcr.io/conceptivehq/unblockable-browser:0.3.0@sha256:${"4".repeat(64)}` };
+  const pkg = (name: string, images = [BROWSER]): InstalledPackage => ({ package: name, secrets: [], items: [], images });
+  const mine = pkg("conceptive/unblockable-browser");
+  const theirs = pkg("acme/browser");
+  const none = new Set<string>();
+
+  it("asks to add an image no one has, and to update its own when it declares another", () => {
+    expect(imagesNeeded(mine, [mine], [], none)).toEqual([{ want: BROWSER, state: "add" }]);
+    expect(imagesNeeded(mine, [mine], [{ ...BROWSER, package: mine.package }], none)).toEqual([{ want: BROWSER, state: "added" }]);
+    const older = `ghcr.io/conceptivehq/unblockable-browser:0.2.0@sha256:${"2".repeat(64)}`;
+    expect(imagesNeeded(mine, [mine], [{ name: BROWSER.name, image: older, package: mine.package }], none)).toEqual([{ want: BROWSER, state: "update", runs: older }]);
+    expect(imagesNeeded(pkg("acme/none", []), [], [], none)).toEqual([]);
+  });
+
+  it("says whose a taken name is: another installed package's that declares it, one added by hand, a service of the stack's", () => {
+    expect(imagesNeeded(mine, [mine, theirs], [{ ...BROWSER, package: theirs.package }], none)).toEqual([{ want: BROWSER, state: "taken", by: { package: "acme/browser" } }]);
+    expect(imagesNeeded(mine, [mine], [{ ...BROWSER, package: null }], none)).toEqual([{ want: BROWSER, state: "taken", by: "hand" }]);
+    expect(imagesNeeded(mine, [mine], [], new Set([BROWSER.name]))).toEqual([{ want: BROWSER, state: "taken", by: "service" }]);
+  });
+
+  it("takes on an image whose package is gone from the box, or no longer declares it", () => {
+    expect(imagesNeeded(mine, [mine], [{ ...BROWSER, package: "acme/gone" }], none)).toEqual([{ want: BROWSER, state: "added" }]);
+    const moved = pkg("acme/browser", []);
+    expect(imagesNeeded(mine, [mine, moved], [{ ...BROWSER, package: moved.package }], none)).toEqual([{ want: BROWSER, state: "added" }]);
+  });
+});
+
 describe("explainRefusal", () => {
   it("leads with plain words for strut's codes, then strut's own", () => {
     expect(explainRefusal("package_update_not_built: acme/x is installed here at sha256:aa", 409)).toBe(
@@ -208,6 +237,7 @@ describe("an install as it goes", () => {
         { package: "openlaw/legal-desk", version: "1.0.0", status: "installed", items: 20 },
       ],
       missingSecrets: ["SERPA_API_KEY"],
+      missingImages: ["search-tools"],
       warnings: ["a warning"],
     };
     expect(installWatch({ ...base, result })).toEqual({
@@ -215,7 +245,7 @@ describe("an install as it goes", () => {
       ref: base.ref,
       door: "install",
       status: "done",
-      result: { package: "openlaw/legal-desk", version: "1.0.0", already: false, missingSecrets: ["SERPA_API_KEY"], warnings: ["a warning"] },
+      result: { package: "openlaw/legal-desk", version: "1.0.0", already: false, missingSecrets: ["SERPA_API_KEY"], missingImages: ["search-tools"], warnings: ["a warning"] },
     });
     const present = { ...result, packages: result.packages.map((p) => ({ ...p, status: "present" })) };
     expect(installWatch({ ...base, result: present })).toMatchObject({ result: { already: true } });

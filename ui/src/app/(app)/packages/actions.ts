@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 
 import { namesOf } from "@/lib/members";
+import { addedNames, releaseImages, savePackageImage, type PackageImageInput } from "@/lib/ops/added";
+import { stackServices } from "@/lib/ops/store";
 import {
   DIGEST_RE,
   explainRefusal,
@@ -12,6 +14,8 @@ import {
   followedOf,
   followingFrom,
   hostOf,
+  imagesNeeded,
+  type ImageNeed,
   INDEX_ID_RE,
   indexIdOf,
   INSTALL_ID_RE,
@@ -22,6 +26,7 @@ import {
   settableSecret,
   SUBSCRIPTION_ID_RE,
   subscriptionIdOf,
+  takenBy,
   Z32_KEY_RE,
   type Followed,
   type InstallWatch,
@@ -124,7 +129,7 @@ export async function forksOf(source: string): Promise<RepoFork[]> {
   }
 }
 
-export type ForkOutcome = { package: string; missingSecrets: string[]; error?: never } | (Failed & { package?: never });
+export type ForkOutcome = { package: string; missingSecrets: string[]; missingImages: string[]; error?: never } | (Failed & { package?: never });
 
 /**
  * Install a fork in place of the package it is a fork of:
@@ -141,7 +146,7 @@ export async function installFork(url: string, path?: string): Promise<ForkOutco
   try {
     const { repo, install: result } = await openPackageRepo({ url, ...(path ? { path } : {}) }, me.actor);
     changed();
-    return { package: repo.package, missingSecrets: result.missingSecrets };
+    return { package: repo.package, missingSecrets: result.missingSecrets, missingImages: result.missingImages };
   } catch (err) {
     if (err instanceof StrutHttpError) return { error: repoRefusal(err.detail, err.status).error };
     return { error: "Strut isn’t answering. Nothing changed." };
@@ -181,6 +186,7 @@ export async function uninstall(pkg: string): Promise<UninstallOutcome> {
   if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
   try {
     const r = await uninstallPackage(pkg, me.actor);
+    await letGoOfImages([pkg]);
     changed();
     return r;
   } catch (err) {
@@ -381,9 +387,77 @@ export async function unfollow(id: string): Promise<{ uninstalled: string[]; err
   if (typeof id !== "string" || !SUBSCRIPTION_ID_RE.test(id)) return { error: "That isn’t followed." };
   try {
     const r = await unfollowPackageSubscription(id);
+    await letGoOfImages(r?.uninstalled ?? []);
     changed();
     return r ?? { uninstalled: [] };
   } catch (err) {
     return { error: refusal(err) };
+  }
+}
+
+// ── a package's own images ──────────────────────────────────────────────
+
+/** Each declared image of `pkg`'s, as the box has it; `pkg` not installed: none. */
+async function needsOf(pkg: string): Promise<ImageNeed[]> {
+  const installed = await listPackages();
+  const p = installed.find((x) => x.package === pkg);
+  if (!p?.images) return [];
+  const [added, services] = await Promise.all([addedNames(), stackServices()]);
+  return imagesNeeded(p, installed, added, services);
+}
+
+/** The images a package declares, as the box has them: what an install's done view asks the admin to add. */
+export async function imagesFor(pkg: string): Promise<ImageNeed[]> {
+  await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return [];
+  try {
+    return await needsOf(pkg);
+  } catch (err) {
+    console.warn(`[packages] images of ${pkg} not read: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
+/**
+ * Add the image `pkg` declares by `name` (`requires.images`), or move it to
+ * the version `pkg` now declares: an added image ops runs beside strut,
+ * remembered as `pkg`'s. strut registers its MCP server once it answers.
+ * Never a name another holds: another package's image, one added by hand,
+ * a service of the stack's.
+ */
+export async function addImage(pkg: string, name: string, typed: PackageImageInput = {}): Promise<{ error?: string }> {
+  await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 64 * 1024) : undefined);
+  const values = typed && typeof typed.values === "object" && typed.values !== null ? typed.values : {};
+  const clean: PackageImageInput = {
+    ...(text(typed?.cpus) !== undefined ? { cpus: text(typed.cpus) } : {}),
+    ...(text(typed?.memoryGb) !== undefined ? { memoryGb: text(typed.memoryGb) } : {}),
+    values: Object.fromEntries(Object.entries(values).flatMap(([k, v]) => (text(v) !== undefined ? [[k, text(v)!]] : []))),
+  };
+  try {
+    const need = (await needsOf(pkg)).find((n) => n.want.name === name);
+    if (!need) return { error: `${pkg} doesn’t ask for that image.` };
+    if (need.state === "taken") return { error: `${name} is taken by ${takenBy(need.by)}.` };
+    if (need.state === "added") return {};
+    const saved = await savePackageImage(pkg, need.want, clean, await stackServices());
+    revalidatePath("/packages");
+    revalidatePath("/updates");
+    return saved.ok ? {} : { error: saved.error };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+/**
+ * After an uninstall: each image those packages asked for goes, unless
+ * another installed package declares its name. Strut not answering leaves
+ * them as they are, for the next to declare them.
+ */
+async function letGoOfImages(pkgs: string[]) {
+  try {
+    await releaseImages(pkgs, listPackages);
+  } catch (err) {
+    console.warn(`[packages] images of ${pkgs.join(", ")} left: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

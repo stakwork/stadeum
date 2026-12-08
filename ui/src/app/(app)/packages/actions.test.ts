@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PUT as putStatus } from "@/app/api/ops/status/route";
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
+import { imagesForOps, saveImage } from "@/lib/ops/added";
+import type { OpsStatus } from "@/lib/ops/contract";
 import { connectOffers } from "@/lib/connect";
 import {
   connectFor,
@@ -35,6 +38,7 @@ import {
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 import {
   ACME_TOOLS_REPO,
+  BROWSER_IMAGE,
   DOCS_DIGEST,
   fakeRepos,
   LEGAL_DESK,
@@ -46,6 +50,7 @@ import {
   STRUT_GITHUB_REPO,
   STRUT_PODS_REPO,
   STRUT_SOFTWARE_REPO,
+  UNBLOCKABLE_BROWSER,
 } from "@/test/strut-packages";
 
 // Who is signed in: the real role check runs (lib/session.ts) on the person this email names.
@@ -54,12 +59,14 @@ vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.e
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
 const {
+  addImage,
   checkFollowed,
   findPackages,
   followedProgress,
   followIndex,
   followRepository,
   forksOf,
+  imagesFor,
   install,
   installFork,
   installFromRepository,
@@ -90,6 +97,8 @@ beforeEach(async () => {
   await db.mothershipUser.deleteMany();
   await db.invite.deleteMany();
   await db.user.deleteMany();
+  await db.addedImage.deleteMany();
+  await db.opsStatus.deleteMany();
   adminActor = (await admit("ada@acme.test")).user!.actor; // the first person: an admin
   await admit("ben@acme.test"); // a member
   who.email = "ada@acme.test";
@@ -98,6 +107,7 @@ beforeEach(async () => {
   fake.state.deploymentSecrets.clear();
   fake.state.strutEnv.clear();
   fake.state.packagesOmitMissing = false;
+  fake.state.imagesAnswering.clear();
   fake.state.secrets.clear();
   fake.state.apps = fake.state.apps.filter((a) => a.name.startsWith("strut/"));
 });
@@ -166,6 +176,7 @@ describe("the store's link", () => {
         version: "1.0.0",
         already: false,
         missingSecrets: ["COURTLISTENER_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON", "SERPA_API_KEY"],
+        missingImages: [],
         warnings: [],
       },
     });
@@ -448,6 +459,149 @@ describe("a missing secret", () => {
   });
 });
 
+describe("a package's own image", () => {
+  const TOKEN = "BROWSER_MCP_TOKEN";
+  const NAME = "unblockable-browser";
+  const at = (version: string, d: string) => `ghcr.io/conceptivehq/unblockable-browser:${version}@sha256:${d.repeat(64)}`;
+  const IMAGE = BROWSER_IMAGE;
+  const BROWSER = UNBLOCKABLE_BROWSER;
+  const releases = () => fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases;
+  /** Installed as a person installs it, through the index: what its done view says. */
+  async function installBrowser() {
+    await followStakwork();
+    const w = await installed(BROWSER.package, "index-stakwork-ai");
+    if (w.status !== "done") throw new Error(`not installed: ${JSON.stringify(w)}`);
+    return w.result;
+  }
+  /** The same image asked for by another package, installed beside it. */
+  const alsoAsks = (pkg: string) => fake.state.installed.push({ release: { ...structuredClone(BROWSER), package: pkg }, door: "install", modified: [] });
+  const ownerOf = async (name = NAME) => (await db.addedImage.findUnique({ where: { name } }))?.package;
+  const opsSays = async (services: OpsStatus["services"]) => {
+    const req = new Request("http://stadeum-ui:3000/api/ops/status", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${fake.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ phase: "idle", version: "ops-1", services }),
+    });
+    expect((await putStatus(req)).status).toBe(204);
+  };
+
+  beforeEach(() => {
+    releases().push(structuredClone(BROWSER));
+  });
+  afterEach(() => {
+    releases().splice(0, releases().length, ...releases().filter((r) => r.package !== BROWSER.package));
+  });
+
+  it("asks for it at install, never runs it unasked, and Add runs it as declared: its token made and given to strut, the limits as typed", async () => {
+    const done = await installBrowser();
+    expect(done.missingImages).toEqual([NAME]);
+    expect(await imagesFor(BROWSER.package)).toEqual([{ want: IMAGE, state: "add" }]);
+    const html = await page();
+    expect(html).toContain("Needs an image");
+    expect(html).toContain(IMAGE.image);
+    expect(html).toContain("Runs Chromium");
+    expect(html).toContain(TOKEN);
+    expect(html).toContain(">Add</button>");
+    expect(await imagesForOps()).toEqual([]);
+
+    expect(await addImage(BROWSER.package, NAME, { cpus: "1.5", memoryGb: "3", values: {} })).toEqual({});
+    const [runs] = await imagesForOps();
+    expect(runs).toMatchObject({ name: NAME, image: IMAGE.image, chromium: true, keep: IMAGE.keep, cpus: 1.5, memoryGb: 3 });
+    expect(runs!.env[TOKEN]).toMatch(/^[\w-]{43}$/);
+    expect(fake.state.deploymentSecrets.get(TOKEN)).toBe(runs!.env[TOKEN]);
+    expect(await ownerOf()).toBe(BROWSER.package);
+
+    // Asked no more: the image is there, not answering until its container is up.
+    let now = await page();
+    expect(now).not.toContain("Needs an image");
+    expect(now).toContain("not answering yet");
+    fake.state.imagesAnswering.add(NAME);
+    now = await page();
+    expect(now).not.toContain("not answering yet");
+    expect(await imagesFor(BROWSER.package)).toEqual([{ want: IMAGE, state: "added" }]);
+  });
+
+  it("takes a value the admin types, and leaves the limits to ops when they are cleared", async () => {
+    await installBrowser();
+    expect(await addImage(BROWSER.package, NAME, { cpus: "", memoryGb: "", values: { [TOKEN]: " a-token-the-admin-typed-in " } })).toEqual({});
+    const [runs] = await imagesForOps();
+    expect(runs!.env).toEqual({ [TOKEN]: "a-token-the-admin-typed-in" });
+    expect(runs!.cpus).toBeUndefined();
+    expect(runs!.memoryGb).toBeUndefined();
+    expect(fake.state.deploymentSecrets.get(TOKEN)).toBe("a-token-the-admin-typed-in");
+    // A name it doesn't declare is not one to add.
+    expect(await addImage(BROWSER.package, "search-tools")).toEqual({ error: "conceptive/unblockable-browser doesn’t ask for that image." });
+    expect(await addImage("acme/nothing", NAME)).toEqual({ error: "acme/nothing doesn’t ask for that image." });
+  });
+
+  it("offers Update image for a new version: the old one runs until the admin accepts, then the new one, with its token and limits", async () => {
+    await installBrowser();
+    await addImage(BROWSER.package, NAME);
+    const [first] = await imagesForOps();
+    expect(first).toMatchObject({ cpus: 2, memoryGb: 2 });
+
+    // An update of the package names the next version.
+    fake.state.installed[0]!.release.requires!.images![0]!.image = at("0.4.0", "5");
+    expect(await page()).toContain("Update image");
+    expect(await imagesFor(BROWSER.package)).toMatchObject([{ state: "update", runs: IMAGE.image }]);
+    expect((await imagesForOps())[0]!.image).toBe(IMAGE.image);
+
+    expect(await addImage(BROWSER.package, NAME)).toEqual({});
+    const [next] = await imagesForOps();
+    expect(next).toMatchObject({ image: at("0.4.0", "5"), cpus: 2, memoryGb: 2 });
+    expect(next!.env).toEqual(first!.env);
+    expect(await page()).not.toContain("Update image");
+  });
+
+  it("says whose a taken name is and offers no Add: one added by hand, another package's, a service of the stack's", async () => {
+    await installBrowser();
+    await saveImage({ name: NAME, image: "ghcr.io/acme/other:1.0.0", chromium: false, keep: "", cpus: "", memoryGb: "", settings: [] });
+    const html = await page();
+    expect(html).toContain("is taken by an image added on Updates");
+    expect(html).not.toContain(">Add</button>");
+    expect(await addImage(BROWSER.package, NAME)).toEqual({ error: "unblockable-browser is taken by an image added on Updates." });
+    expect((await imagesForOps()).map((i) => i.image)).toEqual(["ghcr.io/acme/other:1.0.0"]);
+
+    await db.addedImage.deleteMany();
+    alsoAsks("acme/browser");
+    expect(await addImage("acme/browser", NAME)).toEqual({});
+    expect(await addImage(BROWSER.package, NAME)).toEqual({ error: "unblockable-browser is taken by acme/browser’s image." });
+    expect(await page()).toContain("is taken by acme/browser’s image");
+    expect(await ownerOf()).toBe("acme/browser");
+
+    await db.addedImage.deleteMany();
+    await opsSays([{ service: NAME, image: "ghcr.io/stakwork/browser:1" }]);
+    expect(await addImage(BROWSER.package, NAME)).toEqual({ error: "unblockable-browser is taken by one of this box’s services." });
+    expect(await imagesForOps()).toEqual([]);
+  });
+
+  it("goes when the package that asked for it is uninstalled, unless another installed package declares it; one added by hand stays", async () => {
+    await installBrowser();
+    await addImage(BROWSER.package, NAME);
+    await saveImage({ name: "search-tools", image: "ghcr.io/acme/search-tools:1.2.0", chromium: false, keep: "", cpus: "", memoryGb: "", settings: [] });
+    alsoAsks("acme/browser");
+
+    expect((await uninstall(BROWSER.package)).error).toBeUndefined();
+    expect(await ownerOf()).toBe("acme/browser");
+    expect(await imagesFor("acme/browser")).toEqual([{ want: IMAGE, state: "added" }]);
+
+    expect((await uninstall("acme/browser")).error).toBeUndefined();
+    expect((await imagesForOps()).map((i) => i.name)).toEqual(["search-tools"]);
+  });
+
+  it("is taken on by the next package to declare it, once the one that asked was uninstalled elsewhere", async () => {
+    await installBrowser();
+    await addImage(BROWSER.package, NAME);
+    // Uninstalled through strut itself: the image stays, and the next package to ask has it.
+    fake.state.installed = [];
+    alsoAsks("acme/browser");
+    expect(await imagesFor("acme/browser")).toEqual([{ want: IMAGE, state: "added" }]);
+    fake.state.installed[0]!.release.requires!.images![0]!.image = at("0.4.0", "5");
+    expect(await addImage("acme/browser", NAME)).toEqual({});
+    expect(await ownerOf()).toBe("acme/browser");
+  });
+});
+
 describe("your fork of a package kept in git", () => {
   const FORK = "https://github.com/ada/strut-code";
   const SOURCE = `git+${STRUT_CODE_REPO}@main`;
@@ -481,7 +635,7 @@ describe("your fork of a package kept in git", () => {
       expect(await forksOf(`git+${STRUT_CODE_REPO}@main#packages/code`)).toEqual([{ name: "ada/strut-code", url: FORK, path: "packages/code" }]);
 
       const done = await installFork(FORK);
-      expect(done).toEqual({ package: "stadeum/code", missingSecrets: expect.any(Array) });
+      expect(done).toEqual({ package: "stadeum/code", missingSecrets: expect.any(Array), missingImages: [] });
       expect(fake.state.opened.map((o) => [o.package, o.url, o.by])).toEqual([["stadeum/code", FORK, adminActor]]);
       expect((await listPackages()).map((p) => [p.package, p.door, p.source?.ref])).toEqual([["stadeum/code", "repo", `git+${FORK}@main`]]);
     } finally {
@@ -526,6 +680,8 @@ describe("who may", () => {
     await expect(followIndex(STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL)).rejects.toEqual(home);
     await expect(unfollowIndex("index-stakwork-ai")).rejects.toEqual(home);
     await expect(setSecret("COURTLISTENER_API_KEY", "x")).rejects.toEqual(home);
+    await expect(addImage("conceptive/unblockable-browser", "unblockable-browser")).rejects.toEqual(home);
+    await expect(imagesFor("conceptive/unblockable-browser")).rejects.toEqual(home);
     await expect(followRepository(`git+${STRUT_CODE_REPO}`)).rejects.toEqual(home);
     await expect(installFromRepository(`git+${STRUT_CODE_REPO}`)).rejects.toEqual(home);
     await expect(checkFollowed("strut-code-00000000")).rejects.toEqual(home);

@@ -1,4 +1,4 @@
-import type { InstalledPackage, PackageCan, PackageHit, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
+import type { DeclaredImage, InstalledPackage, PackageCan, PackageHit, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
 
 /**
  * The Packages page's reading of strut's packages (strut `specs/API.md`
@@ -191,6 +191,49 @@ export function settableSecret(name: string, installed: readonly InstalledPackag
   );
 }
 
+// ── a package's own images ───────────────────────────────────────────────
+
+/** An added image as the Packages page weighs it: its name, what runs, and the package that asked for it (null: added by hand). */
+export type AddedName = { name: string; image: string; package: string | null };
+
+/**
+ * One of a package's declared images (`requires.images`), as the box has
+ * it. `add`: no image has its name. `update`: the package's image runs
+ * another version (`runs`) until the admin accepts this one. `added`: it
+ * runs as declared. `taken`: its name is another's (`by`): another
+ * package's image, one added by hand on Updates, or one of the stack's
+ * services. One name, one container.
+ */
+export type ImageNeed = { want: DeclaredImage } & (
+  | { state: "add" | "added"; runs?: never; by?: never }
+  | { state: "update"; runs: string; by?: never }
+  | { state: "taken"; by: { package: string } | "hand" | "service"; runs?: never }
+);
+
+/**
+ * What the box has of each image `pkg` declares. An added image is the
+ * package's that asked for it, while that package is installed and still
+ * declares it; one whose package is gone from the box (uninstalled
+ * elsewhere) is the next to declare it, as if it had asked. `services`:
+ * the stack's own, by name.
+ */
+export function imagesNeeded(pkg: InstalledPackage, installed: readonly InstalledPackage[], added: readonly AddedName[], services: ReadonlySet<string>): ImageNeed[] {
+  const declares = (p: InstalledPackage, name: string) => !!p.images?.some((i) => i.name === name);
+  return (pkg.images ?? []).map((want): ImageNeed => {
+    const row = added.find((a) => a.name === want.name);
+    if (!row) return services.has(want.name) ? { want, state: "taken", by: "service" } : { want, state: "add" };
+    if (row.package === null) return { want, state: "taken", by: "hand" };
+    if (row.package !== pkg.package && installed.some((p) => p.package === row.package && declares(p, want.name))) {
+      return { want, state: "taken", by: { package: row.package } };
+    }
+    return row.image === want.image ? { want, state: "added" } : { want, state: "update", runs: row.image };
+  });
+}
+
+/** Whose a taken name is, in a few words. */
+export const takenBy = (by: Extract<ImageNeed, { state: "taken" }>["by"]) =>
+  by === "hand" ? "an image added on Updates" : by === "service" ? "one of this box’s services" : `${by.package}’s image`;
+
 /** Strut settings stadeum's own pages write (the Models page). */
 const STADEUM_SETTINGS = new Set(["STRUT_DEFAULT_MODEL", "STRUT_MODELS"]);
 
@@ -264,6 +307,8 @@ export interface InstallDone {
   /** Every package of the set was here at that release already. */
   already: boolean;
   missingSecrets: string[];
+  /** Images it declares that don't answer yet: the page asks the admin to add them. */
+  missingImages: string[];
   warnings: string[];
 }
 
@@ -292,6 +337,7 @@ export function installWatch(s: PackageInstall): InstallWatch {
         ...(mine?.version ? { version: mine.version } : {}),
         already: r.packages.every((p) => p.status === "present"),
         missingSecrets: r.missingSecrets,
+        missingImages: r.missingImages,
         warnings: r.warnings,
       },
     };
