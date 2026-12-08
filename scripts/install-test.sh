@@ -168,6 +168,16 @@ cmp -s <(without STRUT_ARCHIVE_S3_ACCESS_KEY_ID STRUT_ARCHIVE_S3_SECRET_ACCESS_K
   fail "rotating the archive's key changed another value"
 echo "ok - the run archive a host gives is added, kept, and its key rotated"
 
+# 8. A profile for the archive, given to a box whose .env has the archive
+# already (a host that moves its credentials out of the default profile):
+# added, and nothing else changed.
+rerun archive-profile.env "${ARCHIVE[@]:0:3}" STADEUM_STRUT_ARCHIVE_S3_PROFILE=strut-archive ||
+  fail "a re-run given the archive's profile"
+grep -qxF STRUT_ARCHIVE_S3_PROFILE=strut-archive "$WORK/archive-profile.env" || fail "the archive's profile was not added"
+cmp -s "$WORK/before.env" <(without STRUT_ARCHIVE_S3_PROFILE "$WORK/archive-profile.env") ||
+  fail "adding the archive's profile changed another value"
+echo "ok - the archive's profile is added to a box that has the archive"
+
 # 8. Pods, as a host gives them: added when .env lacks them (the token
 # unprinted), a URL that isn't an https origin refused.
 PODS=(STADEUM_PODS_URL=https://pods.example.com STADEUM_PODS_TOKEN=pods_tenant-token-1)
