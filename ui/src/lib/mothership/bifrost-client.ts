@@ -119,8 +119,8 @@ export class BifrostClient {
     return this.request<BifrostProviderConfig>("GET", `/api/providers/${encodeURIComponent(provider)}`);
   }
 
-  /** Bifrost replaces the provider's network settings and concurrency with these: send both, as getProvider read them. */
-  updateProvider(provider: string, input: { network_config: BifrostNetworkConfig; concurrency_and_buffer_size?: unknown }) {
+  /** Bifrost replaces the provider's network settings and concurrency with these: send both, as getProvider read them, and a custom provider's config. */
+  updateProvider(provider: string, input: { network_config: BifrostNetworkConfig; concurrency_and_buffer_size?: unknown; custom_provider_config?: unknown }) {
     return this.request<unknown>("PUT", `/api/providers/${encodeURIComponent(provider)}`, input);
   }
 

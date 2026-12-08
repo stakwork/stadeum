@@ -23,8 +23,9 @@ import { GIVEN_REFUSAL, givenProviders, ownKeys, setOwnKey, type GivenProvider }
  *   removed whole. Strut's model names start with the provider's name, and
  *   bifrost routes `<name>/<id>` on its OpenAI route to it.
  *
- * A built-in the box's host gives (models/given.ts) is written by upkeep,
- * with its address when it has one. An admin can test it, and can set their
+ * A provider the box's host gives (models/given.ts) is written by upkeep,
+ * with its address when it has one: a built-in, or Maple or Numes, which
+ * upkeep adds to the gateway first. An admin can test it, and can set their
  * own key in its place (asOwn), which upkeep then leaves alone until they
  * take the host's back (restoreGivenKey). They can't remove it.
  *
@@ -329,25 +330,39 @@ export async function removeProviderKey(id: string, client?: BifrostClient): Pro
 // ── given providers ─────────────────────────────────────────────────────
 
 /**
- * The provider's address: `url`, or the provider's own (no `base_url`).
- * Untouched when it already is; the rest of its network settings, and its
- * concurrency, are sent back as read.
+ * The provider's address: `url`, or the provider's own (a built-in's is no
+ * `base_url`, a known one's is its `baseUrl`). Untouched when it already
+ * is; the rest of its network settings, and its concurrency, are sent back
+ * as read.
  */
 async function setAddress(c: BifrostClient, id: string, url?: string): Promise<void> {
   const current = await c.getProvider(id);
   const net = { ...(current.network_config ?? {}) };
-  const want = url ? rootOf(url) : undefined;
+  const want = url ? rootOf(url) : knownShape(id)?.baseUrl;
   if ((net.base_url || undefined) === want) return;
   delete net.base_url;
   delete net.allow_private_network;
   if (want) Object.assign(net, { base_url: want }, isPrivateHost(want) ? { allow_private_network: true } : {});
-  await c.updateProvider(id, { network_config: net, concurrency_and_buffer_size: current.concurrency_and_buffer_size });
+  await c.updateProvider(id, {
+    network_config: net,
+    concurrency_and_buffer_size: current.concurrency_and_buffer_size,
+    ...(current.custom_provider_config ? { custom_provider_config: current.custom_provider_config } : {}),
+  });
 }
 
-/** The host's address and key for the provider, written into the gateway, which then checks the key. */
+/** A given provider's shape: a built-in, or a known one (given.ts reads no other). */
+const givenShape = (id: string): Shape => (builtinShape(id) ?? knownShape(id))!;
+
+/**
+ * The host's address and key for the provider, written into the gateway,
+ * which then checks the key. A known provider is added to the gateway
+ * first when it is not there.
+ */
 async function writeGiven(c: BifrostClient, g: GivenProvider): Promise<ProviderState> {
+  const shape = givenShape(g.id);
+  if (shape.kind === "known") await ensureCustomProvider(c, shape.id, g.url ? rootOf(g.url) : shape.baseUrl!);
   await setAddress(c, g.id, g.url);
-  return writeKey(c, builtinShape(g.id)!, g.federation ? { federation: g.federation } : { value: g.key });
+  return writeKey(c, shape, g.federation ? { federation: g.federation } : { value: g.key });
 }
 
 /**
@@ -396,9 +411,11 @@ export async function restoreGivenKey(id: string, client?: BifrostClient): Promi
  * which the gateway then checks. Upkeep runs it, so a gateway that lost
  * them (a restart, a restore, a hand edit) gets them back. One an admin set
  * their own key for is left alone. One that fails is logged and the others
- * go on. Returns how many were written.
+ * go on. `firstKey` is told strut's name of each that had no key before
+ * (upkeep allows its models, as a pasted key's are). Returns how many were
+ * written.
  */
-export async function applyGivenProviders(client?: BifrostClient): Promise<number> {
+export async function applyGivenProviders(firstKey?: (strut: string) => Promise<unknown>, client?: BifrostClient): Promise<number> {
   const given = givenProviders();
   if (!given.length) return 0;
   const own = await ownKeys();
@@ -406,11 +423,19 @@ export async function applyGivenProviders(client?: BifrostClient): Promise<numbe
   let written = 0;
   for (const g of given) {
     if (own.has(g.id)) continue;
+    let had: boolean;
     try {
+      had = !!(await keysOf(c, g.id))?.some(isSet);
       await writeGiven(c, g);
       written++;
     } catch (err) {
       console.warn(`[models] given provider ${g.id} not written: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    if (!had && firstKey) {
+      await firstKey(givenShape(g.id).strut).catch((err) =>
+        console.warn(`[models] given provider ${g.id}'s models not allowed: ${err instanceof Error ? err.message : String(err)}`),
+      );
     }
   }
   return written;

@@ -221,14 +221,27 @@ STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","key":"sk-…","url":"https://
 ```
 
 - **What each entry is.** A built-in, by the gateway's name (`anthropic`,
-  `openai`, `gemini`, `xai`, `openrouter`), and its key. `url`, when set,
-  is where its calls go instead of the provider itself: an upstream
+  `openai`, `gemini`, `xai`, `openrouter`), or Maple or Numes (`maple`,
+  `numes`), and its key. Upkeep adds Maple or Numes to the gateway first,
+  at its own address, as a pasted key does, and the first time one gets a
+  key this way its models join the admin's list. `url`, when set, is
+  where its calls go instead of the provider itself: an upstream
   gateway that holds the real keys and a budget for each box, or a
   company's proxy. It is the provider's `network_config.base_url` in the
   gateway: the gateway appends the provider's own path to it, so an
   upstream bifrost's `…/anthropic` takes a box's Anthropic calls. A
   bifrost upstream reads its virtual key from the provider's usual header
   (`x-api-key`, `Authorization`, `x-goog-api-key`).
+- **Every box's, beside its own.** `STADEUM_SHARED_MODEL_PROVIDERS` is a
+  second list of the same kind, for a host that gives every box the same
+  key beside each box's own: stadeum-fleet's one Numes account, say. It
+  can change on every box at once (fleet's Send to all) without touching
+  each box's own list, whose keys fleet no longer holds. An entry for a
+  provider the box's own list gives is left out.
+
+  ```
+  STADEUM_SHARED_MODEL_PROVIDERS='[{"provider":"numes","key":"…"}]'
+  ```
 - **Written by upkeep.** stadeum-ui writes each entry's address and key
   into the gateway a minute after it starts and every six hours, before
   the models are applied (`applyGivenProviders`). A gateway that lost

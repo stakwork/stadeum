@@ -291,9 +291,13 @@ describe("providers given at install", () => {
   const give = (v: unknown) => {
     process.env.STADEUM_MODEL_PROVIDERS = JSON.stringify(v);
   };
+  const share = (v: unknown) => {
+    process.env.STADEUM_SHARED_MODEL_PROVIDERS = JSON.stringify(v);
+  };
   const net = (p: string) => fake.state.providerNetwork.get(p)!;
   afterAll(() => {
     delete process.env.STADEUM_MODEL_PROVIDERS;
+    delete process.env.STADEUM_SHARED_MODEL_PROVIDERS;
   });
 
   it("writes nothing when none is given", async () => {
@@ -392,6 +396,47 @@ describe("providers given at install", () => {
     expect(slot("openai").value).toBe("sk-good-given-openai");
     expect(net("openai").base_url).toBe("https://models.example.com/openai");
     expect((await ownKeys()).size).toBe(0);
+  });
+
+  it("adds Numes, given to every box, to the gateway at its own address beside the box's own, and allows its models the first time, as a pasted key's are", async () => {
+    const settings = await readModelSettings();
+    await saveModelSettings({ ...settings, models: settings.models!.filter((m) => !m.startsWith("numes/")) });
+    expect(fake.state.customProviders.has("numes")).toBe(false);
+    share([{ provider: "numes", key: "sk-good-given-numes" }]);
+    const first: string[] = [];
+    const allow = async (p: string) => {
+      first.push(p);
+      await allowProviderModels(p);
+    };
+    // The box's own OpenAI, and every box's Numes: only Numes is new.
+    expect(await applyGivenProviders(allow)).toBe(2);
+    expect(slot("openai").value).toBe("sk-good-given-openai");
+    expect(fake.state.customProviders.get("numes")).toEqual({ base_url: "https://api.numes.ai/api", base_provider_type: "openai" });
+    expect(fake.state.providerKeys.get("numes")).toMatchObject([{ name: "numes-key-1", value: "sk-good-given-numes", models: ["*"] }]);
+    expect(first).toEqual(["numes"]);
+    expect((await readModelSettings()).models).toContain("numes/z-ai/glm-5.3");
+    expect((await providerStates()).find((s) => s.id === "numes")).toMatchObject({ kind: "known", given: true, preview: "sk-****umes", check: { ok: true } });
+    await expect(removeProviderKey("numes")).rejects.toThrow(GIVEN_REFUSAL);
+    // It has its key now: upkeep writes it again, and leaves its models as the admin has them.
+    await saveModelSettings({ ...(await readModelSettings()), models: settings.models!.filter((m) => !m.startsWith("numes/")) });
+    expect(await applyGivenProviders(allow)).toBe(2);
+    expect(first).toEqual(["numes"]);
+    expect((await readModelSettings()).models).not.toContain("numes/z-ai/glm-5.3");
+  });
+
+  it("sends Numes' calls to the host's address, and an admin's own key back to Numes itself", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // The box's own list wins over every box's.
+    give([{ provider: "numes", key: "sk-good-given-numes", url: "https://models.example.com/numes/" }]);
+    expect(await applyGivenProviders()).toBe(1);
+    const numes = () => fake.state.customProviders.get("numes")!;
+    expect(numes()).toEqual({ base_url: "https://models.example.com/numes", base_provider_type: "openai" });
+    expect(await setProviderKey("numes", "sk-good-mine-numes")).toMatchObject({ kind: "known", given: true, own: true, check: { ok: true } });
+    expect(numes().base_url).toBe("https://api.numes.ai/api");
+    expect(fake.state.providerKeys.get("numes")).toMatchObject([{ value: "sk-good-mine-numes" }]);
+    expect(await restoreGivenKey("numes")).toMatchObject({ given: true, baseUrl: "https://models.example.com/numes", check: { ok: true } });
+    expect(numes().base_url).toBe("https://models.example.com/numes");
+    expect(fake.state.providerKeys.get("numes")).toMatchObject([{ value: "sk-good-given-numes" }]);
   });
 });
 

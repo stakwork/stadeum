@@ -113,6 +113,8 @@
 #   STADEUM_MODEL_PROVIDERS   optional, never asked: the model providers a
 #                             host that pays for them gives, a JSON list of
 #                             { provider, key, url? } (.env.example)
+#   STADEUM_SHARED_MODEL_PROVIDERS  the same, for a key the host gives every
+#                             box beside each box's own (.env.example)
 #   STADEUM_REPLACE           the answers above, space-separated, whose values
 #                             replace what .env has on a re-run, each by its
 #                             .env name or its STADEUM_ name (e.g.
@@ -553,6 +555,7 @@ configure() {
   optional STADEUM_ADMIN_EMAIL "The first admin's email (Enter: whoever signs in first becomes admin)" check_admin_email
   optional STADEUM_ORG_NAME "Your organisation's name, shown beside the logo (Enter: the first part of the address)" any
   [ -z "${STADEUM_MODEL_PROVIDERS:-}" ] || setting STADEUM_MODEL_PROVIDERS "Model providers" check_model_providers secret
+  [ -z "${STADEUM_SHARED_MODEL_PROVIDERS:-}" ] || setting STADEUM_SHARED_MODEL_PROVIDERS "Shared model providers" check_model_providers secret
   # Calls: the LiveKit server's keys. Without them the box runs with calls off.
   optional LIVEKIT_URL "LiveKit server for calls (Enter for wss://livekit.sphinx.chat)" any
   optional LIVEKIT_API_KEY "LiveKit API key for calls (Enter to skip: calls stay off)" any
