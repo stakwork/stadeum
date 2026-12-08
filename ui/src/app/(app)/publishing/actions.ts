@@ -4,22 +4,29 @@ import { revalidatePath } from "next/cache";
 
 import { env } from "@/lib/env";
 import { explainRefusal, INDEX_ID_RE, PACKAGE_NAME_RE, parseRepositoryRef, repoRefusal } from "@/lib/packages";
-import { boxName, boxRepos, listAsk, nameHeld, PUBLISHER_NAME_RE } from "@/lib/publishing";
+import { boxName, boxRepos, listAsk, nameHeld, PUBLISHER_NAME_RE, RELEASED } from "@/lib/publishing";
 import { requireAdmin } from "@/lib/session";
 import {
   askPublisherListing,
   closePackageRepo,
   commitPackageRepo,
+  decidePackagePush,
   getPackageRepo,
   getPublisher,
   listPackageRepos,
   listPublisherListings,
+  moveChannel,
   openPackageRepo,
+  packagePushDiff,
   packageRepoDiff,
   pullPackageRepo,
+  RELEASE_DIGEST_RE,
+  setMembersPush,
   setPublisherName,
   StrutHttpError,
   withdrawPublisherListing,
+  type MembersPush,
+  type PackagePushDiff,
   type PackageRepo,
   type PackageRepoCommit,
   type PackageRepoDiff,
@@ -32,8 +39,10 @@ import {
  * committed back, pulled and closed; the box's publisher name
  * (`/publisher`); and the box listed under it, with those packages, on an
  * index it follows (`/publisher/listings`, strut
- * `plans/index-listing.md`). A refusal comes back in plain words with
- * strut's own after them.
+ * `plans/index-listing.md`); and the packages the team pushes to the box
+ * (strut `plans/private-registry.md` §2): whether members may push, and
+ * an admin's release, rollback, merge and decline. A refusal comes back in
+ * plain words with strut's own after them.
  */
 
 type Failed = { error: string };
@@ -233,4 +242,100 @@ export async function unlistBox(index: string): Promise<{ error?: string }> {
   }
   revalidatePath("/publishing");
   return {};
+}
+
+// ── team packages ───────────────────────────────────────────────────────
+
+const MEMBERS_PUSH: ReadonlySet<string> = new Set<MembersPush>(["off", "review", "on"]);
+
+/**
+ * Strut's refusals for a team package, in the page's words alone: strut's
+ * own name the channels, which the page never does. `behind`: the
+ * latest moved since the push was made, so it can't be merged.
+ */
+const TEAM_LEADS: Record<string, string> = {
+  release_not_waiting: "It isn’t waiting any more.",
+  release_unknown: "That push isn’t here any more.",
+  release_missing: "Strut can’t read that push any more.",
+  catalog_no_release: "That release isn’t here any more.",
+};
+
+type TeamFailed = Failed & { behind?: true };
+
+function teamFailure(err: unknown): TeamFailed {
+  if (!(err instanceof StrutHttpError)) return { error: "Strut isn’t answering. Nothing changed." };
+  const code = /^([a-z_]+):/.exec(err.detail ?? "")?.[1] ?? "";
+  if (code === "release_behind") return { error: "Out of date.", behind: true };
+  return { error: TEAM_LEADS[code] ?? explainRefusal(err.detail, err.status) };
+}
+
+/** "Members can push": `PUT /publisher { membersPush }` as this admin. Off refuses a member's push, Review first holds it for an admin, On takes it. */
+export async function setMembersCanPush(value: MembersPush): Promise<{ error?: string }> {
+  const me = await requireAdmin();
+  if (typeof value !== "string" || !MEMBERS_PUSH.has(value)) return { error: "Choose Off, Review first or On." };
+  try {
+    await setMembersPush(value, me.actor);
+  } catch (err) {
+    return { error: teamFailure(err).error };
+  }
+  revalidatePath("/publishing");
+  return {};
+}
+
+/**
+ * Release, or Roll back: `PUT /packages/channels/stable { package, digest }`
+ * as this admin. What desktops that take only released packages get next.
+ */
+export async function releasePackage(pkg: string, digest: string): Promise<{ error?: string }> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  if (typeof digest !== "string" || !RELEASE_DIGEST_RE.test(digest)) return { error: "That isn’t a release." };
+  try {
+    await moveChannel(RELEASED, pkg, digest, me.actor);
+  } catch (err) {
+    return { error: teamFailure(err).error };
+  }
+  revalidatePath("/publishing");
+  return {};
+}
+
+export type PushChangesOutcome = { diff: PackagePushDiff; error?: never } | (Failed & { diff?: never });
+
+/** Review: `GET /packages/releases/:digest/diff`, what a push changed since the release it was built on. */
+export async function pushChanges(digest: string): Promise<PushChangesOutcome> {
+  await requireAdmin();
+  if (typeof digest !== "string" || !RELEASE_DIGEST_RE.test(digest)) return { error: "That isn’t a push." };
+  try {
+    return { diff: await packagePushDiff(digest) };
+  } catch (err) {
+    return { error: teamFailure(err).error };
+  }
+}
+
+/**
+ * Merge or Decline a push that waits: `POST /packages/releases/:digest/merge`
+ * or `…/decline` as this admin. A merge goes in only while the latest is
+ * the release the push was built on: else it's out of date, and whoever
+ * pushed it pushes again from their own machine.
+ */
+async function decide(digest: string, decision: "merge" | "decline"): Promise<{ error?: string; behind?: true }> {
+  const me = await requireAdmin();
+  if (typeof digest !== "string" || !RELEASE_DIGEST_RE.test(digest)) return { error: "That isn’t a push." };
+  try {
+    await decidePackagePush(digest, decision, me.actor);
+  } catch (err) {
+    const f = teamFailure(err);
+    if (f.behind) revalidatePath("/publishing");
+    return f;
+  }
+  revalidatePath("/publishing");
+  return {};
+}
+
+export async function mergePush(digest: string): Promise<{ error?: string; behind?: true }> {
+  return decide(digest, "merge");
+}
+
+export async function declinePush(digest: string): Promise<{ error?: string }> {
+  return decide(digest, "decline");
 }

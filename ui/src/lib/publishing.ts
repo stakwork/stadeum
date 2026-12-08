@@ -1,5 +1,5 @@
 import { explainRefusal } from "@/lib/packages";
-import type { ListingAsk, ListingLine, PackageRepo } from "@/lib/strut/client";
+import type { ListingAsk, ListingLine, PackageCatalog, PackagePush, PackageRepo } from "@/lib/strut/client";
 
 /**
  * The Publishing page's reading of strut's listings (strut
@@ -79,4 +79,69 @@ export function listAsk(line: ListingLine, wanted: Record<string, string>, base:
   const kept = line.listed ? line.row : undefined;
   const words = kept?.description ?? description;
   return { index: line.index, base, ...(words ? { description: words } : {}), ...(kept?.url ? { url: kept.url } : {}), repos: wanted };
+}
+
+// ── team packages ───────────────────────────────────────────────────────
+
+/**
+ * The box's own catalog as the Team packages section reads it (strut
+ * `plans/private-registry.md` §2). Two channels, by these names, which the
+ * page never shows: `main`, where a member's push lands once it is in, and
+ * `stable`, what an admin released. A push that waits for review is a
+ * release on no channel, and its line in strut's record of pushes says who
+ * sent it.
+ */
+export const PUSHED = "main";
+export const RELEASED = "stable";
+
+/** A release in a row: its version, and who pushed it and when, from strut's record of pushes. */
+export interface TeamRelease {
+  version: string;
+  digest: string;
+  actor?: string;
+  at?: string;
+}
+
+/** One package of the box's catalog. */
+export interface TeamRow {
+  package: string;
+  /** What members' pushes have brought in. */
+  latest?: TeamRelease;
+  /** What an admin released. */
+  released?: TeamRelease;
+  /** Pushes waiting for an admin, newest first; `behind` when the latest moved since the one it was built on, so it can't be merged. */
+  waiting: Array<TeamRelease & { behind: boolean }>;
+  /** What Roll back offers: the releases before the released one, newest first, none withdrawn. */
+  earlier: TeamRelease[];
+}
+
+/** One row per package in the box's catalog, by name: what each holds, and what waits. */
+export function teamRows(catalog: PackageCatalog | null, pushes: ReadonlyArray<PackagePush>): TeamRow[] {
+  if (!catalog) return [];
+  const pushed = catalog.channels[PUSHED] ?? {};
+  const released = catalog.channels[RELEASED] ?? {};
+  return Object.keys(catalog.packages)
+    .sort()
+    .map((pkg) => {
+      const releases = catalog.packages[pkg]!.releases;
+      const mine = pushes.filter((p) => p.package === pkg);
+      const at = (digest: string): TeamRelease => {
+        const r = releases.find((x) => x.digest === digest);
+        // The push that brought it in: one that went straight in, or was merged.
+        const p = mine.find((x) => x.digest === digest && (x.state === "main" || x.state === "merged"));
+        return { version: r?.version ?? p?.version ?? digest.slice(7, 14), digest, ...(p?.actor ? { actor: p.actor } : {}), ...(p?.at ? { at: p.at } : {}) };
+      };
+      const latest = pushed[pkg];
+      const stable = released[pkg];
+      const from = stable ? releases.findIndex((r) => r.digest === stable) : -1;
+      return {
+        package: pkg,
+        ...(latest ? { latest: at(latest) } : {}),
+        ...(stable ? { released: at(stable) } : {}),
+        waiting: mine
+          .filter((p) => p.state === "waiting")
+          .map((p) => ({ version: p.version, digest: p.digest, ...(p.actor ? { actor: p.actor } : {}), at: p.at, behind: p.base !== latest })),
+        earlier: from < 0 ? [] : releases.slice(from + 1).filter((r) => !r.yanked).map((r) => at(r.digest)),
+      };
+    });
 }

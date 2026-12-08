@@ -8,6 +8,7 @@ import { repoConnectFor, repoEdits, repoWhere } from "@/lib/packages";
 import { listApps, listPackageRepos, listPackages, listPublisherListings } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 import { approveListing, refuseListing } from "@/test/strut-listings";
+import { freshTeam, publishRelease, pushRelease, releaseDigest } from "@/test/strut-pushes";
 import { ACME_TOOLS_REPO, fakeIndexes, fakeRepos, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO } from "@/test/strut-packages";
 
 // Who is signed in: the real role check runs (lib/session.ts) on the person this email names.
@@ -17,7 +18,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Strut's Selling frame asks for the app router, which a static render has none of.
 vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ push: () => undefined, replace: () => undefined }) }));
 
-const { closeRepo, commitRepo, editRepository, listBox, nameBox, pullRepo, repoChanges, unlistBox } = await import("./actions");
+const { closeRepo, commitRepo, declinePush, editRepository, listBox, mergePush, nameBox, pullRepo, pushChanges, releasePackage, repoChanges, setMembersCanPush, unlistBox } = await import("./actions");
 const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
 const { default: PublishingPage } = await import("./page");
 const { default: PackagesPage } = await import("../packages/page");
@@ -29,6 +30,7 @@ const packagesPage = async () => renderToStaticMarkup(await PackagesPage({ searc
 let fake: FakeStack;
 const saved = { ...process.env };
 let adminActor = "";
+let memberActor = "";
 
 beforeAll(async () => {
   fake = await startFakeStack({ token: "publishing-test-token" });
@@ -43,11 +45,11 @@ beforeEach(async () => {
   await db.invite.deleteMany();
   await db.user.deleteMany();
   adminActor = (await admit("ada@acme.test")).user!.actor; // the first person: an admin
-  await admit("ben@acme.test"); // a member
+  memberActor = (await admit("ben@acme.test")).user!.actor; // a member
   who.email = "ada@acme.test";
   Object.assign(fake.state, { indexes: fakeIndexes(), followed: [], installed: [], refusePackage: null, installMs: 0, installs: [], installWaits: false, requests: [] });
   Object.assign(fake.state, { repos: fakeRepos(), subscriptions: [], subscriptionPuts: [], opened: [], pullConflict: null, pushes: [] });
-  Object.assign(fake.state, { publisher: null, listingRecords: {}, listingAsks: [] });
+  Object.assign(fake.state, { publisher: null, listingRecords: {}, listingAsks: [], team: freshTeam() });
   fake.state.deploymentSecrets.clear();
   fake.state.secrets.clear();
   fake.state.apps = fake.state.apps.filter((a) => a.name.startsWith("strut/"));
@@ -486,6 +488,182 @@ describe("the box listed on an index", () => {
     await expect(PublishingPage()).rejects.toEqual(home);
     expect(packageCalls()).toEqual([]);
     expect(fake.state.publisher).toBeNull();
+  });
+});
+
+describe("team packages", () => {
+  const TOOL = "acme/tool";
+  const NOTES = "acme/notes";
+  const d = (pkg: string, v: string) => releaseDigest(pkg, v);
+  const team = () => fake.state.team;
+  const main = (pkg = TOOL) => team().catalog?.channels.main?.[pkg];
+  const stable = (pkg = TOOL) => team().catalog?.channels.stable?.[pkg];
+  const record = (digest: string) => team().pushes.find((p) => p.digest === digest)!;
+  /** Ben, the member, pushes from his own machine, as his link's token does. */
+  const push = (version: string, base?: string, waiting = false, files?: Array<{ path: string; status: "added" | "modified" | "deleted" }>) =>
+    pushRelease(team(), { package: TOOL, version, ...(base ? { base } : {}), actor: memberActor, waiting, ...(files ? { files } : {}) });
+  /** The section, rendered, and the rows in it. */
+  const section = async () => {
+    const html = await page();
+    return html.slice(html.indexOf('aria-labelledby="team-packages"'));
+  };
+  const row = (html: string, pkg: string) => {
+    const at = html.indexOf(`>${pkg}</code>`);
+    expect(at).toBeGreaterThan(-1);
+    return html.slice(at + 1, html.indexOf("</li>", at));
+  };
+  /** A row as it reads: its lines' words, in order. */
+  const says = (html: string, pkg: string) =>
+    row(html, pkg)
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const checked = (html: string) => html.match(/role="radio" aria-checked="true"[^>]*>([^<]+)</)?.[1];
+  const teamCalls = () => fake.state.requests.filter((r) => /\/strut\/(packages\/(catalog|channels|releases)|publisher)/.test(r));
+
+  beforeEach(async () => {
+    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
+    await db.user.update({ where: { actor: memberActor }, data: { name: "Ben" } });
+  });
+
+  it("shows whether members can push, off at first, and saves each choice as this admin", async () => {
+    const html = await section();
+    expect(html).toContain(">Team packages<");
+    expect(html).toContain("Members can push");
+    expect(checked(html)).toBe("Off");
+    expect(html).toContain("No team packages yet.");
+    // Its own section, after the packages kept in git.
+    const whole = await page();
+    expect(whole.indexOf('id="team-packages"')).toBeGreaterThan(whole.indexOf('id="packages"'));
+
+    expect(await setMembersCanPush("review")).toEqual({});
+    expect(fake.state.publisher).toMatchObject({ membersPush: "review" });
+    expect(checked(await section())).toBe("Review first");
+    expect(await setMembersCanPush("on")).toEqual({});
+    expect(checked(await section())).toBe("On");
+    expect(await setMembersCanPush("off")).toEqual({});
+    expect(fake.state.publisher!.membersPush).toBeUndefined();
+    expect(checked(await section())).toBe("Off");
+
+    // Strut mints the publisher's key for a box that has none yet.
+    fake.state.publisher = null;
+    expect(await setMembersCanPush("review")).toEqual({});
+    expect(fake.state.publisher).toMatchObject({ key: expect.any(String), membersPush: "review" });
+
+    // Not a choice: said before strut is asked.
+    fake.state.requests = [];
+    expect(await setMembersCanPush("always" as never)).toEqual({ error: "Choose Off, Review first or On." });
+    expect(teamCalls()).toEqual([]);
+
+    // Never the channels' names on the screen.
+    expect(await section()).not.toMatch(/channel|\bmain\b|\bstable\b/i);
+  });
+
+  it("shows each package's latest with who pushed it, what was released, and releases and rolls back as this admin", async () => {
+    push("1.0");
+    publishRelease(team(), NOTES, "0.4", "main");
+    publishRelease(team(), NOTES, "0.4", "stable");
+    expect(await releasePackage(TOOL, d(TOOL, "1.0"))).toEqual({});
+    expect(stable()).toBe(d(TOOL, "1.0"));
+    push("1.1", d(TOOL, "1.0"));
+    push("1.2", d(TOOL, "1.1"));
+
+    let html = await section();
+    // One row per package in the box's catalog, by name.
+    expect(html.indexOf(`>${NOTES}</code>`)).toBeLessThan(html.indexOf(`>${TOOL}</code>`));
+    // Nothing before what was released: nothing to roll back to.
+    expect(says(html, TOOL)).toBe("acme/tool Latest 1.2 · Ben, just now Release 1.2 Released 1.0 · Ben, just now");
+    expect(row(html, TOOL)).toMatch(/<time dateTime="[^"]+" title="[^"]+">just now<\/time>/);
+    // A release the box published itself: no one pushed it. Latest is what was released.
+    expect(says(html, NOTES)).toBe("acme/notes Latest 0.4 Released");
+
+    // Release: what desktops that take only released packages get next.
+    expect(await releasePackage(TOOL, d(TOOL, "1.2"))).toEqual({});
+    expect(stable()).toBe(d(TOOL, "1.2"));
+    // Roll back offers what came before, newest first.
+    html = await section();
+    expect(says(html, TOOL)).toBe("acme/tool Latest 1.2 · Ben, just now Released Roll back ▾ 1.1 1.0");
+    expect([...row(html, TOOL).matchAll(/role="menuitem"[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["1.1", "1.0"]);
+
+    // Roll back: the released one moves back, and Release brings it forward again.
+    expect(await releasePackage(TOOL, d(TOOL, "1.0"))).toEqual({});
+    expect(stable()).toBe(d(TOOL, "1.0"));
+    expect(main()).toBe(d(TOOL, "1.2"));
+    expect(says(await section(), TOOL)).toBe("acme/tool Latest 1.2 · Ben, just now Release 1.2 Released 1.0 · Ben, just now");
+
+    // What strut refuses comes back in the page's words; what isn't a release is said before strut is asked.
+    expect(await releasePackage(TOOL, d(TOOL, "9.9"))).toEqual({ error: "That release isn’t here any more." });
+    fake.state.requests = [];
+    expect(await releasePackage("acme", d(TOOL, "1.0"))).toEqual({ error: "That isn’t a package name." });
+    expect(await releasePackage(TOOL, "1.0")).toEqual({ error: "That isn’t a release." });
+    expect(teamCalls()).toEqual([]);
+  });
+
+  it("holds a member's push for review: Review shows what it changed, Merge puts it in, and one made before the latest moved is out of date", async () => {
+    expect(await setMembersCanPush("review")).toEqual({});
+    // The package's first push: nothing in yet, only the push that waits.
+    push("1.0", undefined, true, [{ path: "workflows/triage.yaml", status: "added" }]);
+    expect(says(await section(), TOOL)).toBe("acme/tool Waiting 1.0 · Ben, just now Review");
+
+    const first = await pushChanges(d(TOOL, "1.0"));
+    if (first.error !== undefined) throw new Error(first.error);
+    expect(first.diff).toMatchObject({ package: TOOL, version: "1.0", digest: d(TOOL, "1.0"), files: [{ path: "workflows/triage.yaml", status: "added" }], stat: " 1 file changed" });
+    expect(first.diff.base).toBeUndefined();
+    expect(first.diff.patch).toContain("+++ b/workflows/triage.yaml");
+
+    // Merge: in, as this admin. Nothing is released until an admin says so.
+    expect(await mergePush(d(TOOL, "1.0"))).toEqual({});
+    expect(record(d(TOOL, "1.0"))).toMatchObject({ state: "merged", by: adminActor });
+    expect(main()).toBe(d(TOOL, "1.0"));
+    expect(says(await section(), TOOL)).toBe("acme/tool Latest 1.0 · Ben, just now Release 1.0 Released None");
+
+    // Two pushes made on 1.0. Once one is in, the other is out of date: it can't be merged, only declined.
+    push("1.1", d(TOOL, "1.0"), true);
+    push("1.2", d(TOOL, "1.0"), true);
+    expect(says(await section(), TOOL)).toBe("acme/tool Latest 1.0 · Ben, just now Release 1.0 Released None Waiting 1.2 · Ben, just now Review Waiting 1.1 · Ben, just now Review");
+    expect((await pushChanges(d(TOOL, "1.1"))).diff).toMatchObject({ base: d(TOOL, "1.0") });
+    expect(await mergePush(d(TOOL, "1.1"))).toEqual({});
+    expect(says(await section(), TOOL)).toBe("acme/tool Latest 1.1 · Ben, just now Release 1.1 Released None Waiting 1.2 · Ben, just now Out of date Review");
+    expect(await mergePush(d(TOOL, "1.2"))).toEqual({ error: "Out of date.", behind: true });
+    expect(main()).toBe(d(TOOL, "1.1"));
+    expect(record(d(TOOL, "1.2")).state).toBe("waiting");
+
+    // Decline: it stays out, and is never offered to roll back to.
+    expect(await declinePush(d(TOOL, "1.2"))).toEqual({});
+    expect(record(d(TOOL, "1.2"))).toMatchObject({ state: "declined", by: adminActor });
+    expect(await releasePackage(TOOL, d(TOOL, "1.1"))).toEqual({});
+    expect(says(await section(), TOOL)).toBe("acme/tool Latest 1.1 · Ben, just now Released Roll back ▾ 1.0");
+
+    // Decided already, or never pushed: plain words. Not a push at all: said before strut is asked.
+    expect(await declinePush(d(TOOL, "1.2"))).toEqual({ error: "It isn’t waiting any more." });
+    expect(await mergePush(d(TOOL, "9.9"))).toEqual({ error: "That push isn’t here any more." });
+    expect(await pushChanges(d(TOOL, "9.9"))).toEqual({ error: "That push isn’t here any more." });
+    fake.state.requests = [];
+    expect(await mergePush("1.2")).toEqual({ error: "That isn’t a push." });
+    expect(await pushChanges("")).toEqual({ error: "That isn’t a push." });
+    expect(teamCalls()).toEqual([]);
+  });
+
+  it("shows no section from a strut that takes no pushes", async () => {
+    team().unsupported = true;
+    const html = await page();
+    expect(html).not.toContain("Team packages");
+    expect(html).toContain('id="packages"');
+  });
+
+  it("refuses a member every read and write, sending them home, and strut sees nothing", async () => {
+    push("1.0", undefined, true);
+    fake.state.requests = [];
+    who.email = "ben@acme.test";
+    const home = expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/;/) });
+    await expect(setMembersCanPush("on")).rejects.toEqual(home);
+    await expect(releasePackage(TOOL, d(TOOL, "1.0"))).rejects.toEqual(home);
+    await expect(pushChanges(d(TOOL, "1.0"))).rejects.toEqual(home);
+    await expect(mergePush(d(TOOL, "1.0"))).rejects.toEqual(home);
+    await expect(declinePush(d(TOOL, "1.0"))).rejects.toEqual(home);
+    expect(teamCalls()).toEqual([]);
+    expect(record(d(TOOL, "1.0")).state).toBe("waiting");
+    expect(fake.state.publisher!.membersPush).toBeUndefined();
   });
 });
 

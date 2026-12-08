@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { boxName, boxRepos, listAsk, listingRef, listingState, nameHeld } from "./publishing";
-import type { ListingLine } from "./strut/client";
+import { boxName, boxRepos, listAsk, listingRef, listingState, nameHeld, teamRows } from "./publishing";
+import type { ListingLine, PackageCatalog, PackagePush } from "./strut/client";
 
 const BASE = "https://strut.acme.example.com";
 const CANVAS = "git+https://github.com/acme/canvas@main";
@@ -62,5 +62,66 @@ describe("the box's listing", () => {
     const listed = line({ listed: true, row: row({ "acme/tools": TOOLS }, { description: "Acme's tools", url: "https://acme.example.com" }) });
     expect(listAsk(listed, wanted, BASE, "Acme")).toEqual({ index: "index-stakwork-ai", base: BASE, description: "Acme's tools", url: "https://acme.example.com", repos: wanted });
     expect(listAsk(line(), wanted, BASE, "")).toEqual({ index: "index-stakwork-ai", base: BASE, repos: wanted });
+  });
+});
+
+describe("team packages", () => {
+  const dig = (n: number) => `sha256:${String(n).repeat(64).slice(0, 64)}`;
+  const AT = "2026-12-07T10:00:00.000Z";
+  const catalog = (over: Partial<PackageCatalog> = {}): PackageCatalog => ({
+    packages: {
+      "acme/tool": {
+        releases: [
+          { version: "1.4", digest: dig(4), yanked: "waiting for review" },
+          { version: "1.3", digest: dig(3) },
+          { version: "1.2b", digest: dig(5), yanked: "declined" },
+          { version: "1.2", digest: dig(2) },
+          { version: "1.1", digest: dig(1) },
+          { version: "1.0", digest: dig(6), yanked: "withdrawn" },
+          { version: "0.9", digest: dig(7) },
+        ],
+      },
+      "acme/notes": { releases: [{ version: "0.4", digest: dig(8) }] },
+      "acme/new": { releases: [{ version: "1.0", digest: dig(9), yanked: "waiting for review" }] },
+    },
+    channels: { main: { "acme/tool": dig(3) }, stable: { "acme/tool": dig(2), "acme/notes": dig(8) } },
+    ...over,
+  });
+  const pushes: PackagePush[] = [
+    { package: "acme/tool", version: "1.4", digest: dig(4), base: dig(2), actor: "bo-1", at: AT, state: "waiting" },
+    { package: "acme/new", version: "1.0", digest: dig(9), actor: "bo-1", at: AT, state: "waiting" },
+    { package: "acme/tool", version: "1.3", digest: dig(3), base: dig(2), actor: "ana-2", at: AT, state: "merged", by: "ada-0", decidedAt: AT },
+    { package: "acme/tool", version: "1.2b", digest: dig(5), base: dig(1), actor: "bo-1", at: AT, state: "declined" },
+    { package: "acme/tool", version: "1.2", digest: dig(2), base: dig(1), at: AT, state: "main" },
+  ];
+
+  it("reads one row per package, by name: the latest and who pushed it, what was released, what waits, and what to roll back to", () => {
+    expect(teamRows(null, pushes)).toEqual([]);
+    expect(teamRows(catalog(), pushes)).toEqual([
+      // A first push waits on a package with nothing in yet: not behind, nothing released.
+      { package: "acme/new", waiting: [{ version: "1.0", digest: dig(9), actor: "bo-1", at: AT, behind: false }], earlier: [] },
+      // Released by the box itself, nothing pushed: no one to name.
+      { package: "acme/notes", released: { version: "0.4", digest: dig(8) }, waiting: [], earlier: [] },
+      {
+        package: "acme/tool",
+        latest: { version: "1.3", digest: dig(3), actor: "ana-2", at: AT },
+        // A push that went straight in names its pusher, even with no actor.
+        released: { version: "1.2", digest: dig(2), at: AT },
+        // Built on 1.2, and the latest is 1.3 now: out of date.
+        waiting: [{ version: "1.4", digest: dig(4), actor: "bo-1", at: AT, behind: true }],
+        // Before what was released, none withdrawn, waiting or declined.
+        earlier: [
+          { version: "1.1", digest: dig(1) },
+          { version: "0.9", digest: dig(7) },
+        ],
+      },
+    ]);
+  });
+
+  it("names a release by its digest when the catalog doesn't, and leaves Roll back empty with nothing released", () => {
+    const rows = teamRows(catalog({ channels: { main: { "acme/tool": dig(3) } } }), []);
+    expect(rows.find((r) => r.package === "acme/tool")).toEqual({ package: "acme/tool", latest: { version: "1.3", digest: dig(3) }, waiting: [], earlier: [] });
+    const lost = teamRows({ packages: { "acme/x": { releases: [] } }, channels: { main: { "acme/x": dig(3) } } }, []);
+    expect(lost[0]!.latest).toEqual({ version: "3333333", digest: dig(3) });
   });
 });

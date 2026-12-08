@@ -22,7 +22,9 @@
  *               token for its host; a package opened as a repo, edited,
  *               committed and pushed, pulled and closed), /publisher and
  *               its listings on the indexes it follows (each index's desk
- *               decides as strut's does), /peers (the records, never a
+ *               decides as strut's does), the box's own catalog, its
+ *               channels and the pushes to it (`state.team`,
+ *               `strut-pushes.ts`), /peers (the records, never a
  *               token; a box's token or none, and people's own under
  *               /peers/:id/people/:actor) and /peers/tokens (a person
  *               token, kept to check),
@@ -52,6 +54,7 @@ import { decodeToken, verify } from "gatekey";
 import { brandStyles } from "@/lib/brand";
 import type { StrutBrand } from "@/lib/strut/client";
 import { brandProblem, normalizeBrand } from "./strut-brand";
+import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, type FakeTeam } from "./strut-pushes";
 import {
   fakeIndexes,
   fakeRepos,
@@ -417,6 +420,8 @@ export interface FakeState {
   pushes: Array<{ package: string; branch: string; message: string; actor?: string; pr?: number }>;
   /** `GET /publisher`: the box as a publisher; null before strut has a key (404). */
   publisher: FakePublisher | null;
+  /** The box's own catalog, what its channels hold, and the pushes people's desktops sent it (`strut-pushes.ts`). */
+  team: FakeTeam;
   /** The last answer each index gave a listing request, by the followed index's id (`listings.json`). */
   listingRecords: Record<string, FakeListingRecord>;
   /** Each `POST /publisher/listings` and `DELETE` as it came: who, and the body (the index for a DELETE). */
@@ -527,6 +532,8 @@ export interface FakePublisher {
   name?: string;
   public?: string;
   publicChannels: string[];
+  /** What a member's push does here; absent: off. */
+  membersPush?: "review" | "on";
 }
 
 /** The last answer an index gave (strut `ListingRecord`). */
@@ -628,6 +635,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     pullConflict: null,
     pushes: [],
     publisher: null,
+    team: freshTeam(),
     listingRecords: {},
     listingAsks: [],
     subscriptions: [],
@@ -1598,6 +1606,17 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (!rec) return send(res, 404, { error: `no install ${decodeURIComponent(inst[1]!)} here: an install's record is kept for an hour after it ends, and a restart forgets it` });
       return send(res, 200, installView(rec, Date.now()));
     }
+    // The box's catalog and the pushes to it (strut specs/API.md, "Pushes"). The key is the publisher's; strut has one by its first release.
+    const answer = (a: { status: number; body: unknown }) => send(res, a.status, a.body);
+    const key = () => state.publisher?.key ?? "";
+    if (path === "/packages/catalog" && m === "GET") return answer(catalogCard(state.team, key()));
+    const channel = path.match(/^\/packages\/channels\/([^/]+)$/);
+    if (channel && m === "PUT") return answer(moveChannel(state.team, key(), decodeURIComponent(channel[1]!), body));
+    if (state.team.unsupported && path.startsWith("/packages/releases")) return send(res, 404, { error: "not found" });
+    if (path === "/packages/releases" && m === "GET") return send(res, 200, { releases: listPushes(state.team) });
+    const pushed = path.match(/^\/packages\/releases\/([^/]+)\/(diff|merge|decline)$/);
+    if (pushed && pushed[2] === "diff" && m === "GET") return answer(pushDiff(state.team, decodeURIComponent(pushed[1]!)));
+    if (pushed && pushed[2] !== "diff" && m === "POST") return answer(decidePush(state.team, key(), decodeURIComponent(pushed[1]!), pushed[2] as "merge" | "decline", actor));
     if (path === "/packages/repos/forks" && m === "GET") {
       // As strut (`Repos.forks`): by a repository's address or a package's `git+` ref, and only with a token to ask GitHub as.
       const asked = url.searchParams.get("url");
@@ -1645,7 +1664,15 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const m = req.method;
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
     const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
-    const info = (p: FakePublisher) => ({ key: p.key, ...(p.name ? { name: p.name } : {}), host: "self", createdAt: "2026-11-20T12:00:00.000Z", ...(p.public ? { public: p.public } : {}), publicChannels: p.publicChannels });
+    const info = (p: FakePublisher) => ({
+      key: p.key,
+      ...(p.name ? { name: p.name } : {}),
+      host: "self",
+      createdAt: "2026-11-20T12:00:00.000Z",
+      ...(p.public ? { public: p.public } : {}),
+      publicChannels: p.publicChannels,
+      ...(p.membersPush ? { membersPush: p.membersPush } : {}),
+    });
     const ensure = () => (state.publisher ??= { key: z32(), publicChannels: [] });
     const deskOf = (id: string) => {
       const sub = state.followed.find((s) => s.id === id);
@@ -1690,11 +1717,17 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
 
     if (path === "/publisher" && m === "GET") return state.publisher ? send(res, 200, info(state.publisher)) : send(res, 404, { error: "this strut server has no publisher key yet: POST /publisher, or publish a package" });
     if (path === "/publisher" && m === "PUT") {
-      if (typeof body?.name !== "string" || !PUBLISHER_NAME.test(body.name)) {
+      // `{ name?, membersPush? }`, at least one.
+      if (body?.name === undefined && body?.membersPush === undefined) return send(res, 400, { error: "name or membersPush is required" });
+      if (body.name !== undefined && (typeof body.name !== "string" || !PUBLISHER_NAME.test(body.name))) {
         return send(res, 400, { error: "name is the publisher's prefix segment, lowercase [a-z][a-z0-9-]* (`stakwork` in `stakwork/tools`)" });
       }
-      ensure().name = body.name;
-      return send(res, 200, info(state.publisher!));
+      if (body.membersPush !== undefined && !["off", "review", "on"].includes(body.membersPush)) return send(res, 400, { error: 'membersPush is "off", "review" or "on"' });
+      const pub = ensure();
+      if (body.name !== undefined) pub.name = body.name;
+      if (body.membersPush === "off") delete pub.membersPush;
+      else if (body.membersPush !== undefined) pub.membersPush = body.membersPush;
+      return send(res, 200, info(pub));
     }
     if (path === "/publisher/listings" && m === "GET") {
       const pub = state.publisher;
