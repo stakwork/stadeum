@@ -33,6 +33,7 @@ import {
   softwareOf,
   type ConnectOffer,
   type Followed,
+  type ImageNeed,
   type InstallLink,
   type InstallWatch,
 } from "@/lib/packages";
@@ -51,9 +52,9 @@ import {
   unfollow,
 } from "./actions";
 import { InstallBar, Installing, useInstallWatch } from "./install-progress";
-import { card, ConnectLine, empty, KeysNeeded, SecretField, small } from "./parts";
+import { card, ConnectLine, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small } from "./parts";
 
-type Installed = InstalledPackage & { needs: string[] };
+type Installed = InstalledPackage & { needs: string[]; imageNeeds: ImageNeed[] };
 /** Followed from this page: what strut answered, and the read it started (`n`: which follow it was). */
 type Started = { f: Followed; n: number; before?: string };
 type Found = { hits: PackageHit[]; errors: Array<{ index: string; error: string }> };
@@ -393,6 +394,15 @@ function InstalledList({ installed, secretsKnown, followed, editing }: { install
                   <span className="font-mono">{boxSecrets(p).join(", ")}</span>
                 </p>
               ) : null}
+              <ImagesNeeded pkg={p.package} needs={p.imageNeeds} />
+              {p.imageNeeds
+                .filter((n) => n.state === "added")
+                .map((n) => (
+                  <p key={n.want.name} className="text-[13px] text-ink-3">
+                    Image: <span className="font-mono">{n.want.name}</span>
+                    {p.missing?.images?.includes(n.want.name) && " · not answering yet"}
+                  </p>
+                ))}
             </li>
           ))}
         </ul>
@@ -400,6 +410,7 @@ function InstalledList({ installed, secretsKnown, followed, editing }: { install
       {removing && (
         <UninstallDialog
           pkg={removing}
+          goes={imagesGoing(removing, installed)}
           onClose={() => setRemoving(null)}
           onDone={(kept) => {
             setNotice({ pkg: removing.package, kept });
@@ -409,6 +420,14 @@ function InstalledList({ installed, secretsKnown, followed, editing }: { install
       )}
     </section>
   );
+}
+
+/** The images uninstalling `p` removes: its own, which no other installed package declares. */
+function imagesGoing(p: Installed, installed: readonly Installed[]): string[] {
+  return p.imageNeeds
+    .filter((n) => n.state === "added" || n.state === "update")
+    .map((n) => n.want.name)
+    .filter((name) => !installed.some((q) => q.package !== p.package && q.images?.some((i) => i.name === name)));
 }
 
 function Items({ pkg }: { pkg: InstalledPackage }) {
@@ -638,6 +657,7 @@ function FromRepository({ connect, onFollowed }: { connect: ConnectOffer[]; onFo
               </p>
             )}
             {done && <KeysNeeded names={done.missingSecrets} />}
+            {done && <ImagesNeededFor pkg={done.package} names={done.missingImages} />}
             {failed && (
               <p role="alert" className="text-[13.5px] break-words text-warn">
                 {failed.error}
@@ -1158,7 +1178,7 @@ function InstallDialog(props: {
     });
   // The admin's own forks of the package's repository, when it is kept in git: installed in its place by whoever means to change it.
   const [forks, setForks] = useState<RepoFork[]>([]);
-  const [forked, setForked] = useState<{ package: string; fork: string; missingSecrets: string[] }>();
+  const [forked, setForked] = useState<{ package: string; fork: string; missingSecrets: string[]; missingImages: string[] }>();
   useEffect(() => {
     if (!hit.source) return;
     let live = true;
@@ -1172,7 +1192,7 @@ function InstallDialog(props: {
       setRefused(undefined);
       const r = await installFork(fork.url, fork.path);
       if (r.error !== undefined) return setRefused(r.error);
-      setForked({ package: r.package, fork: fork.name, missingSecrets: r.missingSecrets });
+      setForked({ package: r.package, fork: fork.name, missingSecrets: r.missingSecrets, missingImages: r.missingImages });
     });
   const close = () => props.onClose(going ? watch! : undefined);
   const done = watch?.status === "done" ? watch.result : null;
@@ -1191,6 +1211,7 @@ function InstallDialog(props: {
             .
           </p>
           <KeysNeeded names={forked.missingSecrets} />
+          <ImagesNeededFor pkg={forked.package} names={forked.missingImages} />
           <div className="flex justify-end">
             <button type="button" onClick={close} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
               Done
@@ -1204,6 +1225,7 @@ function InstallDialog(props: {
             {done.already ? "Nothing changed." : `Version ${done.version ?? hit.version}. Everyone can use its apps now.`}
           </p>
           <KeysNeeded names={done.missingSecrets} />
+          <ImagesNeededFor pkg={done.package} names={done.missingImages} />
           {done.warnings.length > 0 && (
             <ul className="flex flex-col gap-1 text-[13px] text-ink-3">
               {done.warnings.map((w) => (
@@ -1276,7 +1298,7 @@ function InstallDialog(props: {
   );
 }
 
-function UninstallDialog({ pkg, onClose, onDone }: { pkg: Installed; onClose: () => void; onDone: (kept: UninstallResult["kept"]) => void }) {
+function UninstallDialog({ pkg, goes, onClose, onDone }: { pkg: Installed; goes: string[]; onClose: () => void; onDone: (kept: UninstallResult["kept"]) => void }) {
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const run = () =>
@@ -1293,6 +1315,12 @@ function UninstallDialog({ pkg, onClose, onDone }: { pkg: Installed; onClose: ()
       <p className="text-[14px] text-ink-2">
         It’s removed for everyone. Run history, edits and keys are kept.
       </p>
+      {goes.length > 0 && (
+        <p className="text-[14px] text-ink-2">
+          {goes.length === 1 ? "Its image " : "Its images "}
+          <span className="font-mono text-[13px]">{goes.join(", ")}</span> {goes.length === 1 ? "is" : "are"} removed too.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-[13.5px] text-warn">
           {error}

@@ -29,6 +29,11 @@
  * install dialog offers "Install fork" beside Install, and the link it
  * prints opens it.
  *
+ * FAKE_IMAGES=1: Stakwork's index also lists conceptive/unblockable-browser,
+ * which declares an image (`requires.images`): installed, the Packages page
+ * says "Needs an image". FAKE_IMAGES_ANSWER=<name,…> are the images that
+ * answer on strut's network; the rest are `missing.images`.
+ *
  * Team packages, on Publishing: what people's desktops pushed to the box.
  * stadeum/tool's latest is 1.3, 1.2 is released, and 1.4 waits for review;
  * stadeum/notes is released as it is. The pushers are `ana-dev` and
@@ -60,7 +65,16 @@
  * stadeum-ui's on localhost:3000).
  */
 import { DEV_LIVEKIT, FAKE_GITHUB_APP, FAKE_GOOGLE_CLIENT, startFakeStack } from "../src/test/fake-stack";
-import { ACME_TOOLS_REPO, STADEUM_CODE, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO, STRUT_SOFTWARE_REPO } from "../src/test/strut-packages";
+import {
+  ACME_TOOLS_REPO,
+  STADEUM_CODE,
+  STAKWORK_INDEX_KEY,
+  STAKWORK_INDEX_URL,
+  STRUT_CANVAS_REPO,
+  STRUT_CODE_REPO,
+  STRUT_SOFTWARE_REPO,
+  UNBLOCKABLE_BROWSER,
+} from "../src/test/strut-packages";
 import { publishRelease, pushRelease, releaseDigest } from "../src/test/strut-pushes";
 
 const port = Number(process.env.FAKE_STACK_PORT ?? 4555);
@@ -130,6 +144,12 @@ if (process.env.FAKE_FORKS) {
   fake.state.forks.set(STRUT_CODE_REPO.toLowerCase(), [{ name: "acme/strut-code", url: fork, push: true }]);
   fake.state.deploymentSecrets.set("GITHUB_TOKEN", "fake-token");
   console.log(`a fork to install: /packages?install=stadeum/code&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`);
+}
+// FAKE_IMAGES=1: Stakwork's index lists a package that needs an image beside strut; FAKE_IMAGES_ANSWER names the images that answer once added.
+if (process.env.FAKE_IMAGES) {
+  fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases.push(structuredClone(UNBLOCKABLE_BROWSER));
+  for (const name of (process.env.FAKE_IMAGES_ANSWER ?? "").split(",").filter(Boolean)) fake.state.imagesAnswering.add(name);
+  console.log(`a package that needs an image: /packages?install=${UNBLOCKABLE_BROWSER.package}&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`);
 }
 if (STRUT_VOICE_URL) fake.state.voice.forward = { url: STRUT_VOICE_URL.replace(/\/+$/, ""), token: STRUT_VOICE_TOKEN ?? "" };
 console.log(

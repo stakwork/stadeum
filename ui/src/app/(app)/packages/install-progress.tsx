@@ -147,6 +147,9 @@ function InstallRow({ first, onDismiss }: { first: InstallWatch; onDismiss: () =
       {w.status === "done" && w.result.missingSecrets.length > 0 && (
         <p className="text-[13.5px] text-ink-2">Needs {w.result.missingSecrets.length === 1 ? "a key" : "keys"}. Set them under Installed.</p>
       )}
+      {w.status === "done" && w.result.missingImages.length > 0 && (
+        <p className="text-[13.5px] text-ink-2">Needs {w.result.missingImages.length === 1 ? "an image" : "images"}. Add {w.result.missingImages.length === 1 ? "it" : "them"} under Installed.</p>
+      )}
       {w.status === "failed" && (
         <p role="alert" className="text-[13.5px] break-words text-warn">
           {w.error}

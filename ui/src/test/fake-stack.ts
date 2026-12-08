@@ -64,6 +64,7 @@ import {
   fakeRepos,
   indexSubscriptionProblem,
   matches,
+  missingImages,
   readableSecrets,
   requiredSecrets,
   secretOfHost,
@@ -371,6 +372,8 @@ export interface FakeState {
   strutEnv: Set<string>;
   /** Set to answer `GET /packages` as a strut from before stakwork/strut#829: no `missing`. */
   packagesOmitMissing: boolean;
+  /** The declared images that answer on strut's network (`requires.images` by name): the rest are `missing.images`. */
+  imagesAnswering: Set<string>;
   customers: Array<{
     id: string;
     name: string;
@@ -625,6 +628,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
+    imagesAnswering: new Set(),
     customers: [],
     calls: [],
     vks: [],
@@ -1522,7 +1526,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
             items: release.items.map((i) => ({ kind: i.kind, name: i.kind === "concept" ? i.name : `${ref}/${i.name}`, status: same ? "present" : here ? "updated" : "installed" })),
           },
         ],
-        missing: { secrets: secrets.filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [] },
+        missing: { secrets: secrets.filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
         warnings: [],
       },
       // Strut's phases, each with the counts it reports.
@@ -1630,7 +1634,15 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         ...(rec.release.requires?.optional?.length ? { optional: rec.release.requires.optional } : {}),
         ...(rec.release.provides ? { provides: rec.release.provides } : {}),
         // Strut's word on what it has no value for: its store, then its environment.
-        ...(state.packagesOmitMissing ? {} : { missing: { secrets: requiredSecrets(rec.release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)) } }),
+        ...(state.packagesOmitMissing
+          ? {}
+          : {
+              missing: {
+                secrets: requiredSecrets(rec.release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)),
+                ...(rec.release.requires?.images?.length ? { images: missingImages(rec.release, state.imagesAnswering) } : {}),
+              },
+            }),
+        ...(!state.packagesOmitMissing && rec.release.requires?.images?.length ? { images: rec.release.requires.images } : {}),
         door: rec.door,
         items: rec.release.items.map((i) => ({
           kind: i.kind,
@@ -1935,7 +1947,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       package: release.package,
       digest: release.digest,
       packages: [{ package: release.package, version: release.version, digest: release.digest, source: { ref }, status, items: release.items.map((i) => ({ kind: i.kind, name: i.name, status })) }],
-      missing: { secrets: requiredSecrets(release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [] },
+      missing: { secrets: requiredSecrets(release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
       warnings: [],
     });
     /** The package's install through the repo's door, at the remote's commit. */

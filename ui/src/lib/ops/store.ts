@@ -307,6 +307,11 @@ export async function readStatus(): Promise<{ status: OpsStatus; reportedAt: Dat
   return row ? { status: JSON.parse(row.state) as OpsStatus, reportedAt: row.reportedAt } : null;
 }
 
+/** The stack's own services, as ops last said them: an added image may not take one's name. */
+export async function stackServices(): Promise<Set<string>> {
+  return new Set(((await readStatus())?.status.services ?? []).filter((s) => !s.added).map((s) => s.service));
+}
+
 export async function recordEvent(e: OpsEvent): Promise<void> {
   await db.opsEvent.create({
     data: {

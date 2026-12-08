@@ -172,6 +172,8 @@ model AddedImage {
   cpus      Float?
   /// The memory it may use, in GB. Null: half the box's (ops).
   memoryGb  Float?
+  /// The installed package that asked for it (strut's `requires.images`), added from the Packages page. Null: added by hand on Updates.
+  package   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

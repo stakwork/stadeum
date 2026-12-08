@@ -1413,6 +1413,34 @@ What an added image gets, and nothing more:
 An added image is pinned, so nothing moves it but the admin: a new version
 is a new reference typed on the page.
 
+**A package's image** (strut `plans/package-images.md` §3,
+stakwork/strut#1153). A package names the containers it needs in its
+`strut.yaml`'s `requires.images`, with the fields above (the image pinned by
+its digest, settings by name), and `GET /packages` lists them with
+`missing.images`, the names that don't answer on strut's network. strut
+never starts one, and neither does stadeum-ui: the Packages page shows
+"Needs an image" on an installed package with a declared image no added
+image has the name of (`imagesNeeded`, `ui/src/lib/packages.ts`), and the
+install's done view says so too. The admin's Add saves an added image from
+the declaration (`savePackageImage`): its CPUs and memory as the admin
+leaves or changes them, each setting made unless they type a value, and
+`mcp.token` marked "Strut too", so strut and the image share it. strut
+registers the image's MCP server itself once it answers; stadeum-ui never
+calls `/mcp-servers`. ops runs it as any added image.
+
+- **Whose it is.** `AddedImage.package` names the package that asked; the
+  Updates page's row says it, and a change there keeps it. Uninstalling the
+  package, or Stop following what installed it, removes the image
+  (`releaseImages`; its kept folder stays), unless another installed package
+  declares the name, whose it is then. An image whose package left the box
+  another way (strut's own uninstall) is the next declaring package's.
+- **A new version.** A package update that declares another image for the
+  name shows "Update image"; the old one runs until the admin accepts. The
+  settings and limits stay as they are; a newly declared setting is made.
+- **One name, one container.** A name another package's image holds, one
+  added by hand on Updates, or a service of the stack's is said to be taken,
+  with no Add.
+
 **The box needs no git checkout.** `scripts/install.sh` writes the stack
 files from stadeum-ops's image: on a fresh box the stable channel's, after
 that the release the box's ops runs, so running it again writes back what

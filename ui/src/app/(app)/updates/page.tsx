@@ -206,6 +206,7 @@ function AddedRow({ image, running }: { image: ImageForPage; running?: ServiceIm
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium text-ink">{image.name}</span>
             <code className="font-mono text-[12px] text-ink-3 [overflow-wrap:anywhere]">{image.image}</code>
+            {image.package && <span className="text-[12.5px] text-ink-3">For {image.package}</span>}
           </span>
           <span className="text-[13px]">
             {now ? (
