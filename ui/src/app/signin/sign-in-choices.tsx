@@ -17,14 +17,41 @@ function MicrosoftMark() {
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden>
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
+}
+
 const fieldClass =
   "h-12 rounded-[10px] border border-rule-strong bg-surface px-3.5 text-[15px] placeholder:text-ink-3 focus:border-ink-3 focus:outline-none";
 
+type Action = (form: FormData) => Promise<void>;
+
 /**
- * The provider buttons, with an email and password under them once anyone
- * here has a password, or (with the dev switch on) an email field in the
- * same space. Both panes share one grid cell, so the card keeps the height
- * of the taller one and nothing below it moves when they swap.
+ * A button for each provider set up here, the first one dark, with an email
+ * and password under them once anyone here has a password, or (with the dev
+ * switch on) an email field in the same space. Both panes share one grid
+ * cell, so the card keeps the height of the taller one and nothing below it
+ * moves when they swap. With nothing else to offer, the dev field shows
+ * without its switch.
  */
 export function SignInChoices({
   microsoft,
@@ -34,16 +61,22 @@ export function SignInChoices({
   devAvailable,
   next,
 }: {
-  microsoft: (form: FormData) => Promise<void>;
-  google: (form: FormData) => Promise<void>;
+  /** Left out while Microsoft isn't set up. */
+  microsoft?: Action;
+  /** Left out while Google isn't set up. */
+  google?: Action;
   /** Left out while nobody here has a password. */
-  password?: (form: FormData) => Promise<void>;
-  dev: (form: FormData) => Promise<void>;
+  password?: Action;
+  dev: Action;
   devAvailable: boolean;
   /** The page to come back to after sign-in. */
   next?: string;
 }) {
   const back = next ? <input type="hidden" name="next" value={next} /> : null;
+  const providers: { name: string; action: Action; mark: React.ReactNode }[] = [];
+  if (microsoft) providers.push({ name: "Microsoft", action: microsoft, mark: <MicrosoftMark /> });
+  if (google) providers.push({ name: "Google", action: google, mark: <GoogleMark /> });
+  const nothingElse = providers.length === 0 && !password;
   const [devOn, setDevOn] = useState(false);
   // Only a toggle animates; restoring the saved state on load just shows it.
   const [animate, setAnimate] = useState(false);
@@ -84,7 +117,7 @@ export function SignInChoices({
     }
   }, [devOn]);
 
-  const showDev = devAvailable && devOn;
+  const showDev = devAvailable && (devOn || nothingElse);
   const pane = `col-start-1 row-start-1 flex flex-col gap-3 ${
     animate ? "transition-[opacity,transform] duration-200 ease-out-soft motion-reduce:transition-opacity" : ""
   }`;
@@ -95,26 +128,29 @@ export function SignInChoices({
     <>
       <div className="grid">
         <div className={`${pane} ${showDev ? hidden : shown}`} inert={showDev} aria-hidden={showDev}>
-          <form action={microsoft}>
-            {back}
-            <button type="submit" data-ink-button className={`${buttonClass.ink} h-12 w-full gap-3`}>
-              <MicrosoftMark />
-              Continue with Microsoft
-            </button>
-          </form>
-          <form action={google}>
-            {back}
-            <button type="submit" className={`${buttonClass.secondary} h-12 w-full`}>
-              Continue with Google
-            </button>
-          </form>
+          {providers.map(({ name, action, mark }, i) => (
+            <form key={name} action={action}>
+              {back}
+              <button
+                type="submit"
+                data-ink-button={i === 0 || undefined}
+                className={`${i === 0 ? buttonClass.ink : buttonClass.secondary} h-12 w-full gap-3`}
+              >
+                {mark}
+                {`Continue with ${name}`}
+              </button>
+            </form>
+          ))}
+          {nothingElse && <p className="text-[14px] text-ink-2">Sign-in isn&apos;t set up yet.</p>}
           {password && (
             <>
-              <div aria-hidden className="flex items-center gap-3 py-1 text-[12px] text-ink-3">
-                <span className="h-px flex-1 bg-rule" />
-                or
-                <span className="h-px flex-1 bg-rule" />
-              </div>
+              {providers.length > 0 && (
+                <div aria-hidden className="flex items-center gap-3 py-1 text-[12px] text-ink-3">
+                  <span className="h-px flex-1 bg-rule" />
+                  or
+                  <span className="h-px flex-1 bg-rule" />
+                </div>
+              )}
               <form action={password} className="flex flex-col gap-3">
                 {back}
                 <label htmlFor="signin-email" className="sr-only">
@@ -133,7 +169,11 @@ export function SignInChoices({
                   placeholder="Password"
                   className={fieldClass}
                 />
-                <button type="submit" className={`${buttonClass.secondary} h-12 w-full`}>
+                <button
+                  type="submit"
+                  data-ink-button={providers.length === 0 || undefined}
+                  className={`${providers.length === 0 ? buttonClass.ink : buttonClass.secondary} h-12 w-full`}
+                >
                   Sign in
                 </button>
               </form>
@@ -164,7 +204,7 @@ export function SignInChoices({
         )}
       </div>
 
-      {devAvailable && (
+      {devAvailable && !nothingElse && (
         <button
           type="button"
           role="switch"

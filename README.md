@@ -259,7 +259,8 @@ admins only) and strut's apps.
   (`docs/stack-spec.md`, "The box's own Google app"), and an email with a
   password for a person with neither: an admin makes
   them a link on the Members page and they choose the password there
-  (`docs/stack-spec.md`, "Sign-in with a password").
+  (`docs/stack-spec.md`, "Sign-in with a password"). The sign-in page shows
+  a button only for each provider that is set up.
   `STADEUM_DEV_LOGIN=1` adds a password-less email login for local work.
   The first admin is `STADEUM_ADMIN_EMAIL` when it is set, else the first
   person to sign in; others need an invite or an email at
