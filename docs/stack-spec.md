@@ -369,6 +369,10 @@ checked".
   install as `STADEUM_STRUT_ARCHIVE_S3_*`, never asked, each taken only
   when given; a re-run keeps them, and `STADEUM_REPLACE` rotates the key.
   Strut reads them from the image that carries stakwork/strut#705 on.
+  A host that gives no key pair but mounts credentials as strut's `~/.aws`
+  names their profile in `STRUT_ARCHIVE_S3_PROFILE` and leaves `default`
+  out, so nothing else in strut's container (a package's AWS SDK, the
+  `aws` CLI in a shell) picks them up by default.
 - Healthcheck: `GET /health`, which answers `{ ok }` without the key.
   `start_period` 180 s: the first boot seeds the schema and ontology and
   fetches the embedding model before it listens.

@@ -86,7 +86,7 @@
 #                             asked: a host that keeps the box's backups
 #                             gives where they go, and their password;
 #                             .env.example)
-#   STADEUM_STRUT_ARCHIVE_S3_BUCKET, _PREFIX, _REGION, _ENDPOINT,
+#   STADEUM_STRUT_ARCHIVE_S3_BUCKET, _PREFIX, _REGION, _ENDPOINT, _PROFILE,
 #   _ACCESS_KEY_ID, _SECRET_ACCESS_KEY (optional, never asked: a host that
 #                             keeps the box's run logs gives where; .env.example)
 #   STADEUM_PODS_URL, STADEUM_PODS_TOKEN (optional, never asked: a host that
@@ -565,7 +565,7 @@ configure() {
   # Strut's run archive, from a host that keeps the box's run logs: each
   # value taken only when given.
   local name var secret
-  for name in BUCKET PREFIX REGION ENDPOINT ACCESS_KEY_ID SECRET_ACCESS_KEY; do
+  for name in BUCKET PREFIX REGION ENDPOINT PROFILE ACCESS_KEY_ID SECRET_ACCESS_KEY; do
     var=STADEUM_STRUT_ARCHIVE_S3_$name secret=""
     [ "$name" != SECRET_ACCESS_KEY ] || secret=secret
     [ -z "${!var:-}" ] || setting "STRUT_ARCHIVE_S3_$name" "Run archive $name" any "$secret"
