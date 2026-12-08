@@ -309,4 +309,15 @@ describe("deriving page colors from a background", () => {
       expect(contrast(forestDark[k]!, forestDark.card!), `Forest ${k} on card`).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it("includes the Stakwork preset with WCAG-readable light and dark themes and omits amber/orange button swatches", () => {
+    const stakwork = PALETTE_PRESETS.find((p) => p.name === "Stakwork");
+    expect(stakwork).toBeDefined();
+    expect(stakwork!.brand.color).toBe("#1e7e3e");
+    expect(stakwork!.brand.colorDark).toBe("#45c66e");
+    expect(contrastProblems(stakwork!.brand, "light")).toEqual([]);
+    expect(contrastProblems(stakwork!.brand, "dark")).toEqual([]);
+    expect(SWATCHES.some((s) => s.name === "Stakwork Green")).toBe(true);
+    expect(SWATCHES.some((s) => s.name === "Amber" || s.name === "Orange")).toBe(false);
+  });
 });

@@ -252,15 +252,14 @@ export const deeperForLight = (hex: string) => shiftUntilReadable(hex, PAGE.ligh
 
 /** Brand colors to click, each with a lighter twin for the dark theme. */
 export const SWATCHES: ReadonlyArray<{ name: string; light: string; dark: string }> = [
-  { name: "Rose", light: "#e11d48", dark: "#fb7185" },
-  { name: "Orange", light: "#ea580c", dark: "#fb923c" },
-  { name: "Amber", light: "#d97706", dark: "#fbbf24" },
+  { name: "Stakwork Green", light: "#1e7e3e", dark: "#45c66e" },
   { name: "Emerald", light: "#059669", dark: "#34d399" },
   { name: "Teal", light: "#0d9488", dark: "#2dd4bf" },
   { name: "Sky", light: "#0284c7", dark: "#38bdf8" },
   { name: "Blue", light: "#2563eb", dark: "#60a5fa" },
   { name: "Indigo", light: "#4f46e5", dark: "#818cf8" },
   { name: "Violet", light: "#7c3aed", dark: "#a78bfa" },
+  { name: "Rose", light: "#e11d48", dark: "#fb7185" },
   { name: "Pink", light: "#db2777", dark: "#f472b6" },
   { name: "Navy", light: "#1e3a8a", dark: "#93c5fd" },
   { name: "Slate", light: "#475569", dark: "#94a3b8" },
@@ -423,6 +422,18 @@ export const PALETTE_PRESETS: ReadonlyArray<PalettePreset> = [
       palette: {
         light: { background: "#f6f4ee", muted: "#ece8de", card: "#ffffff", text: "#1b1a17", textMuted: "#5f5b52", border: "#e4e0d6", danger: "#d40015" },
         dark: { background: "#161513", muted: "#2a2824", card: "#1f1e1b", text: "#eeebe4", textMuted: "#a19b8f", border: "#34322d" },
+      },
+    },
+  },
+  {
+    name: "Stakwork",
+    hint: "Charcoal and emerald from stakwork.ai, light and dark.",
+    brand: {
+      color: "#1e7e3e",
+      colorDark: "#45c66e",
+      palette: {
+        light: { background: "#f6f7f9", muted: "#e8eaf0", card: "#ffffff", text: "#16171d", textMuted: "#5a5e70", border: "#d5d8e2", danger: "#d40015" },
+        dark: { background: "#16171d", muted: "#2c2f3c", card: "#23252f", text: "#ffffff", textMuted: "#9194a4", border: "#363a49" },
       },
     },
   },
