@@ -784,6 +784,16 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
           state.providerKeys.delete(name);
           return send(res, 200, { message: "deleted" });
         }
+        if (m === "PUT" && c) {
+          // Bifrost refuses a custom provider's update without its config (lib.ValidateCustomProviderUpdate).
+          if (!body?.custom_provider_config?.base_provider_type) return send(res, 400, { error: "Invalid custom provider config" });
+          const nc = body?.network_config ?? {};
+          const host = (() => { try { return new URL(nc.base_url).hostname; } catch { return ""; } })();
+          if (!host) return send(res, 400, { error: "Invalid base URL" });
+          if (!host.includes(".") && !nc.allow_private_network) return send(res, 400, { error: "Invalid base URL: private network address" });
+          state.customProviders.set(name, { ...c, base_url: nc.base_url, allow_private_network: nc.allow_private_network });
+          return send(res, 200, { name, network_config: nc });
+        }
         const net = state.providerNetwork.get(name);
         if (m === "PUT" && net) {
           // Bifrost replaces the network settings with the body's, and refuses a private address without leave.

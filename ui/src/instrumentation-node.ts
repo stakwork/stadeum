@@ -1,4 +1,4 @@
-import { applyModels } from "@/lib/models/apply";
+import { allowProviderModels, applyModels } from "@/lib/models/apply";
 import { applyGivenProviders, recheckGivenFederation } from "@/lib/models/providers";
 import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
 import { sweepGrantKeys } from "@/lib/mothership/grant-key";
@@ -13,7 +13,8 @@ import { renewLinks } from "@/lib/stadeums";
  *   (Hive's `strut-delegations` cron);
  * - the gateway's log retention;
  * - the providers the box's host gives (STADEUM_MODEL_PROVIDERS), so a
- *   gateway that lost them gets them back before the models are applied.
+ *   gateway that lost them gets them back before the models are applied;
+ *   one given its first key has its models allowed, as a pasted key's are.
  *   A given federation Anthropic refuses at the first of these is checked
  *   again each minute, for a quarter of an hour: a new box's first check
  *   comes before Anthropic has read its gateway's key set;
@@ -41,7 +42,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
   const tick = async () => {
     await renewAllDelegations().catch(warn("delegation renewal"));
     await ensureGatewayLogRetention().catch(warn("gateway log retention"));
-    await applyGivenProviders().catch(warn("given providers"));
+    await applyGivenProviders(allowProviderModels).catch(warn("given providers"));
     await applyModels().catch(warn("models"));
     await applyLimits().catch(warn("spending limits"));
     await applyGivenBackup().catch(warn("given backup destination"));

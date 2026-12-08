@@ -92,6 +92,8 @@ export interface BifrostProviderConfig {
   name?: string;
   network_config?: BifrostNetworkConfig;
   concurrency_and_buffer_size?: unknown;
+  /** A custom provider's: an update must send it back, or bifrost refuses it. */
+  custom_provider_config?: { base_provider_type?: string } | null;
 }
 
 /** One provider of `GET /api/providers`. A custom one carries `custom_provider_config`. */

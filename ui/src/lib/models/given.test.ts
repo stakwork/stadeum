@@ -17,10 +17,14 @@ describe("providers given at install", () => {
       read([
         { provider: "anthropic", key: " sk-bf-1 ", url: "https://models.example.com/anthropic/" },
         { provider: "openrouter", key: "sk-or-2" },
+        { provider: "numes", key: "sk-nm-3" },
+        { provider: "maple", key: "sk-mp-4", url: "http://maple:8080" },
       ]),
     ).toEqual([
       { id: "anthropic", key: "sk-bf-1", url: "https://models.example.com/anthropic" },
       { id: "openrouter", key: "sk-or-2" },
+      { id: "numes", key: "sk-nm-3" },
+      { id: "maple", key: "sk-mp-4", url: "http://maple:8080" },
     ]);
   });
 
@@ -29,7 +33,7 @@ describe("providers given at install", () => {
     expect(
       read([
         { provider: "google", key: "k" },
-        { provider: "maple", key: "k" },
+        { provider: "together", key: "k" },
         { provider: "openai" },
         { provider: "openai", key: "has space" },
         { provider: "xai", key: "k", url: "ftp://x" },
@@ -39,12 +43,34 @@ describe("providers given at install", () => {
     ).toEqual([{ id: "gemini", key: "k" }]);
     expect(warn).toHaveBeenCalledTimes(6);
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
-      expect.stringContaining('entry 1 left out: "google" is not one of anthropic, openai, gemini, xai, openrouter'),
-      expect.stringContaining('entry 2 left out: "maple" is not one of'),
+      expect.stringContaining('entry 1 left out: "google" is not one of anthropic, openai, gemini, xai, openrouter, maple, numes'),
+      expect.stringContaining('entry 2 left out: "together" is not one of'),
       expect.stringContaining("entry 3 left out: it has no key"),
       expect.stringContaining("entry 4 left out: it has no key"),
       expect.stringContaining("entry 5 left out: its url is not http(s)"),
       expect.stringContaining("entry 7 left out: gemini is given twice"),
+    ]);
+  });
+
+  it("reads every box's list after the box's own, which wins a provider both give", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(
+      givenProviders(
+        JSON.stringify([{ provider: "anthropic", key: "sk-own" }]),
+        JSON.stringify([
+          { provider: "numes", key: "nm-shared" },
+          { provider: "anthropic", key: "sk-shared" },
+        ]),
+      ),
+    ).toEqual([
+      { id: "anthropic", key: "sk-own" },
+      { id: "numes", key: "nm-shared" },
+    ]);
+    expect(givenProviders(undefined, JSON.stringify([{ provider: "numes", key: "nm-shared" }]))).toEqual([{ id: "numes", key: "nm-shared" }]);
+    expect(givenProviders(JSON.stringify([{ provider: "numes", key: "nm-own" }]), "{not json")).toEqual([{ id: "numes", key: "nm-own" }]);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+      expect.stringContaining("STADEUM_SHARED_MODEL_PROVIDERS entry 2 left out: anthropic is given twice"),
+      expect.stringContaining("STADEUM_SHARED_MODEL_PROVIDERS is not JSON"),
     ]);
   });
 
@@ -67,6 +93,7 @@ describe("providers given at install", () => {
       read([
         { provider: "anthropic", federation: fed },
         { provider: "openai", federation: fed },
+        { provider: "numes", federation: fed },
         { provider: "anthropic", key: "sk-1", federation: fed },
         { provider: "anthropic", federation: { ...fed, federation_rule_id: "abc" } },
         { provider: "anthropic", federation: fed, url: "https://models.example.com/anthropic" },
@@ -84,9 +111,10 @@ describe("providers given at install", () => {
     ]);
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
       expect.stringContaining("entry 2 left out: only anthropic can be given federation"),
-      expect.stringContaining("entry 3 left out: it has both a key and federation"),
-      expect.stringContaining("entry 4 left out: The federation rule’s ID starts fdrl_"),
-      expect.stringContaining("entry 5 left out: federation takes no url"),
+      expect.stringContaining("entry 3 left out: only anthropic can be given federation"),
+      expect.stringContaining("entry 4 left out: it has both a key and federation"),
+      expect.stringContaining("entry 5 left out: The federation rule’s ID starts fdrl_"),
+      expect.stringContaining("entry 6 left out: federation takes no url"),
     ]);
   });
 });

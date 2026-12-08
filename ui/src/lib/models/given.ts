@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { PROVIDERS } from "@/lib/mothership/constants";
+import { KNOWN_CUSTOM, PROVIDERS } from "@/lib/mothership/constants";
 import { federationOfFields, federationProblem, type Federation } from "./federation";
 
 /**
@@ -11,12 +11,19 @@ import { federationOfFields, federationProblem, type Federation } from "./federa
  *   STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","key":"sk-…","url":"https://models.example.com/anthropic"}]'
  *
  * `provider` is one of the built-ins, by the gateway's name (anthropic,
- * openai, gemini, xai, openrouter); `url` is optional. Anthropic may be
- * given `federation` in place of `key`: the IDs of the rule in Anthropic's
- * console that trusts the box's gateway (models/federation.ts), none of
- * them a secret.
+ * openai, gemini, xai, openrouter), or Maple or Numes (maple, numes), which
+ * upkeep adds to the gateway first, as a pasted key does; `url` is
+ * optional. Anthropic may be given `federation` in place of `key`: the IDs
+ * of the rule in Anthropic's console that trusts the box's gateway
+ * (models/federation.ts), none of them a secret.
  *
  *   STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","federation":{"organization_id":"…","federation_rule_id":"fdrl_…","service_account_id":"svac_…","workspace_id":"wrkspc_…"}}]'
+ *
+ * `STADEUM_SHARED_MODEL_PROVIDERS` is a second list of the same kind, for a
+ * host that gives every box the same key (a Numes account, say) beside
+ * each box's own: it can change on every box at once without touching the
+ * box's own list. An entry for a provider the box's own list gives is left
+ * out.
  *
  * Upkeep writes each into the gateway (models/providers.ts,
  * applyGivenProviders), and the Models page shows it as given. An admin may
@@ -31,22 +38,33 @@ export type GivenProvider = {
   url?: string;
 } & ({ key: string; federation?: undefined } | { key?: undefined; federation: Federation });
 
-const builtin = new Set<string>(PROVIDERS.map((p) => p.id));
+/** What a host may give: the built-ins, then Maple and Numes. */
+const offered = new Set<string>([...PROVIDERS, ...KNOWN_CUSTOM].map((p) => p.id));
 
-export function givenProviders(raw = process.env.STADEUM_MODEL_PROVIDERS): GivenProvider[] {
-  if (!raw?.trim()) return [];
+export function givenProviders(
+  raw = process.env.STADEUM_MODEL_PROVIDERS,
+  shared = process.env.STADEUM_SHARED_MODEL_PROVIDERS,
+): GivenProvider[] {
+  const given = new Map<string, GivenProvider>();
+  readList("STADEUM_MODEL_PROVIDERS", raw, given);
+  readList("STADEUM_SHARED_MODEL_PROVIDERS", shared, given);
+  return [...given.values()];
+}
+
+/** One list's entries, into `given`; each it can't use is left out, with a line in the log. */
+function readList(name: string, raw: string | undefined, given: Map<string, GivenProvider>): void {
+  if (!raw?.trim()) return;
   let list: unknown;
   try {
     list = JSON.parse(raw);
   } catch {
-    console.warn("[models] STADEUM_MODEL_PROVIDERS is not JSON: no provider is given.");
-    return [];
+    console.warn(`[models] ${name} is not JSON: no provider is given there.`);
+    return;
   }
   if (!Array.isArray(list)) {
-    console.warn("[models] STADEUM_MODEL_PROVIDERS is not a list: no provider is given.");
-    return [];
+    console.warn(`[models] ${name} is not a list: no provider is given there.`);
+    return;
   }
-  const given = new Map<string, GivenProvider>();
   for (const [i, entry] of list.entries()) {
     const e = (entry ?? {}) as { provider?: unknown; key?: unknown; url?: unknown; federation?: unknown };
     const id = typeof e.provider === "string" ? e.provider.trim() : "";
@@ -56,8 +74,8 @@ export function givenProviders(raw = process.env.STADEUM_MODEL_PROVIDERS): Given
     const federation = fed
       ? federationOfFields({ organizationId: fed.organization_id, ruleId: fed.federation_rule_id, serviceAccountId: fed.service_account_id, workspaceId: fed.workspace_id })
       : undefined;
-    const problem = !builtin.has(id)
-      ? `"${id}" is not one of ${[...builtin].join(", ")}`
+    const problem = !offered.has(id)
+      ? `"${id}" is not one of ${[...offered].join(", ")}`
       : federation && id !== "anthropic"
         ? "only anthropic can be given federation"
         : federation && e.key !== undefined
@@ -73,12 +91,11 @@ export function givenProviders(raw = process.env.STADEUM_MODEL_PROVIDERS): Given
       problem ??
       (url && !/^https?:\/\/[^\s/]+/.test(url) ? "its url is not http(s)" : given.has(id) ? `${id} is given twice` : undefined);
     if (later) {
-      console.warn(`[models] STADEUM_MODEL_PROVIDERS entry ${i + 1} left out: ${later}.`);
+      console.warn(`[models] ${name} entry ${i + 1} left out: ${later}.`);
       continue;
     }
     given.set(id, federation ? { id, federation, ...(url ? { url } : {}) } : { id, key, ...(url ? { url } : {}) });
   }
-  return [...given.values()];
 }
 
 /** The gateway's names of the given providers. */

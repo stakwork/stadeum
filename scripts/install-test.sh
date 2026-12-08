@@ -391,3 +391,19 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "skipped - no docker to run Caddy with"
 fi
+
+# 7. Every box's model providers (a host's Send to all, naming them in
+# STADEUM_REPLACE) reach a box's .env beside its own, which stays, and
+# replace them the next time. The key is never printed.
+echo "STADEUM_MODEL_PROVIDERS='[{\"provider\":\"anthropic\",\"key\":\"sk-own\"}]'" >>"$WORK/before.env"
+rerun shared.env 'STADEUM_SHARED_MODEL_PROVIDERS=[{"provider":"numes","key":"nm-1"}]' STADEUM_REPLACE=STADEUM_SHARED_MODEL_PROVIDERS ||
+  fail "a re-run giving every box's model providers"
+grep -qxF "STADEUM_SHARED_MODEL_PROVIDERS='[{\"provider\":\"numes\",\"key\":\"nm-1\"}]'" "$WORK/shared.env" ||
+  fail "every box's model providers not written: $(grep '^STADEUM_SHARED_MODEL_PROVIDERS=' "$WORK/shared.env")"
+cmp -s "$WORK/before.env" <(without STADEUM_SHARED_MODEL_PROVIDERS "$WORK/shared.env") || fail "every box's model providers changed another line"
+if grep -q 'nm-1' "$WORK/out"; then fail "every box's model key was printed"; fi
+cp "$WORK/shared.env" "$WORK/before.env"
+rerun shared2.env 'STADEUM_SHARED_MODEL_PROVIDERS=[{"provider":"numes","key":"nm-2"}]' STADEUM_REPLACE=STADEUM_SHARED_MODEL_PROVIDERS ||
+  fail "a re-run with a new key for every box"
+grep -qxF "STADEUM_SHARED_MODEL_PROVIDERS='[{\"provider\":\"numes\",\"key\":\"nm-2\"}]'" "$WORK/shared2.env" || fail "a new key for every box not written"
+echo "ok - every box's model providers sit beside the box's own, and are replaced"
