@@ -29,6 +29,11 @@
  * install dialog offers "Install fork" beside Install, and the link it
  * prints opens it.
  *
+ * Team packages, on Publishing: what people's desktops pushed to the box.
+ * stadeum/tool's latest is 1.3, 1.2 is released, and 1.4 waits for review;
+ * stadeum/notes is released as it is. The pushers are `ana-dev` and
+ * `bo-dev`: a person with that actor in ui's database is named.
+ *
  * Publishing: strut/selling is listed, so its section frames the stand-in
  * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
  * here, with a new app, an edited workflow and a deleted step since its
@@ -51,6 +56,7 @@
  */
 import { DEV_LIVEKIT, FAKE_GITHUB_APP, FAKE_GOOGLE_CLIENT, startFakeStack } from "../src/test/fake-stack";
 import { ACME_TOOLS_REPO, STADEUM_CODE, STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL, STRUT_CANVAS_REPO, STRUT_CODE_REPO, STRUT_SOFTWARE_REPO } from "../src/test/strut-packages";
+import { publishRelease, pushRelease, releaseDigest } from "../src/test/strut-pushes";
 
 const port = Number(process.env.FAKE_STACK_PORT ?? 4555);
 const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, FAKE_VOICE, FAKE_READY_AFTER, STRUT_VOICE_URL, STRUT_VOICE_TOKEN, FAKE_GITHUB_CALLBACK_URL, FAKE_GOOGLE_CALLBACK_URL } =
@@ -86,6 +92,30 @@ Object.assign(fake.state.opened[0]!, {
   forked: [{ kind: "workflow", name: "stadeum/canvas/brainstorm" }],
   deleted: [{ kind: "step", name: "stadeum/canvas/layout" }],
 });
+// Team packages: pushed from people's own desktops, some released, one waiting for review.
+{
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const team = fake.state.team;
+  const tool = (v: string) => releaseDigest("stadeum/tool", v);
+  pushRelease(team, { package: "stadeum/tool", version: "1.1", actor: "ana-dev", waiting: false, at: ago(5 * 1440) });
+  pushRelease(team, { package: "stadeum/tool", version: "1.2", base: tool("1.1"), actor: "bo-dev", waiting: false, at: ago(3 * 1440) });
+  publishRelease(team, "stadeum/tool", "1.2", "stable");
+  pushRelease(team, { package: "stadeum/tool", version: "1.3", base: tool("1.2"), actor: "ana-dev", waiting: false, at: ago(120) });
+  pushRelease(team, {
+    package: "stadeum/tool",
+    version: "1.4",
+    base: tool("1.3"),
+    actor: "bo-dev",
+    waiting: true,
+    at: ago(10),
+    files: [
+      { path: "workflows/triage.yaml", status: "modified" },
+      { path: "steps/label.ts", status: "added" },
+    ],
+  });
+  pushRelease(team, { package: "stadeum/notes", version: "0.4", actor: "bo-dev", waiting: false, at: ago(1500) });
+  publishRelease(team, "stadeum/notes", "0.4", "stable");
+}
 if (process.env.FAKE_PULL_CONFLICT) fake.state.pullConflict = process.env.FAKE_PULL_CONFLICT.split(",");
 // FAKE_FORKS=1: Stakwork's index lists stadeum/code from its repository, which has a fork the admin can push to, and a GitHub token to ask as.
 if (process.env.FAKE_FORKS) {

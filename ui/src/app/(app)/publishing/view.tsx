@@ -1,18 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
+import { absoluteTime, relativeTime } from "@/lib/format";
 import { parseRepositoryRef, repoConnectFor, repoEdits, repoPushedUrl, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
-import { boxName, boxRepos, listingState, nameHeld, PUBLISHER_NAME_RE } from "@/lib/publishing";
-import type { ListingLine, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
+import { boxName, boxRepos, listingState, nameHeld, PUBLISHER_NAME_RE, type TeamRelease, type TeamRow } from "@/lib/publishing";
+import type { ListingLine, MembersPush, PackagePushDiff, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
 import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
-import { closeRepo, commitRepo, editRepository, listBox, nameBox, pullRepo, repoChanges, unlistBox } from "./actions";
+import {
+  closeRepo,
+  commitRepo,
+  declinePush,
+  editRepository,
+  listBox,
+  mergePush,
+  nameBox,
+  pullRepo,
+  pushChanges,
+  releasePackage,
+  repoChanges,
+  setMembersCanPush,
+  unlistBox,
+} from "./actions";
 
 /** Where the connect seam brings a person back. */
 const BACK = "/publishing";
@@ -23,8 +38,9 @@ const BACK = "/publishing";
  * on (strut `specs/API.md` §16, "Working on a repository"), one more added
  * by its repository above them, each changed here by anyone, from any door
  * (the builder, Jamie, an app's own pages), and committed back by an
- * admin; and last what anyone may run here, strut's Selling app framed
- * (`selling`).
+ * admin; Team packages, what the team pushes to the box from their own
+ * machines (`team`); and last what anyone may run here, strut's Selling
+ * app framed (`selling`).
  */
 export function PublishingView(props: {
   repos: PackageRepo[];
@@ -34,6 +50,8 @@ export function PublishingView(props: {
   listings: ListingLine[] | null;
   /** The accounts a person can connect here, for a repository strut couldn't read or push to. */
   connect: ConnectOffer[];
+  /** The packages the team pushes to the box; null from a strut that takes no pushes. */
+  team?: TeamPackagesProps | null;
   /** What anyone may run here and for how much: strut's Selling app, framed, when strut lists it. */
   selling?: React.ReactNode;
 }) {
@@ -88,6 +106,8 @@ export function PublishingView(props: {
           </ul>
         )}
       </section>
+
+      {props.team && <TeamPackages {...props.team} />}
 
       {props.selling}
     </>
@@ -499,6 +519,44 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
   );
 }
 
+// ── changes ─────────────────────────────────────────────────────────────
+
+const PATCH = "max-h-[280px] overflow-auto rounded-lg bg-raised p-3 font-mono text-[12px] leading-[1.5] text-ink-2";
+
+/**
+ * What changed, file by file, and the patch: what a Commit would push, or
+ * what a push brought. `shown`: the patch at once (a review is the diff),
+ * else behind Show the diff.
+ */
+function Changes({ diff, none, shown }: { diff: PackageRepoDiff; none: string; shown?: boolean }) {
+  if (diff.files.length === 0) return <p className="text-[13.5px] text-ink-3">{none}</p>;
+  const cut = diff.truncated ? " (cut short)" : "";
+  return (
+    <div className="flex flex-col gap-2">
+      <ul aria-label="Files" className="flex max-h-[200px] flex-col gap-1 overflow-y-auto text-[13px]">
+        {diff.files.map((f) => (
+          <li key={f.path} className="flex items-center gap-2">
+            <Mark mark={FILE_MARKS[f.status]} />
+            <span className="min-w-0 font-mono break-all text-ink-2">{f.path}</span>
+          </li>
+        ))}
+      </ul>
+      {diff.patch &&
+        (shown ? (
+          <pre className={PATCH}>
+            {diff.patch}
+            {cut && `\n…${cut}`}
+          </pre>
+        ) : (
+          <details className="text-[13px]">
+            <summary className="text-ink-2">Show the diff{cut}</summary>
+            <pre className={`mt-2 ${PATCH}`}>{diff.patch}</pre>
+          </details>
+        ))}
+    </div>
+  );
+}
+
 // ── commit ──────────────────────────────────────────────────────────────
 
 /**
@@ -576,28 +634,7 @@ function CommitDialog({ repo: r, connect, onClose }: { repo: PackageRepo; connec
         </p>
       </div>
 
-      {changes === null ? (
-        !failed && <p className="text-[13.5px] text-ink-3">Reading the changes…</p>
-      ) : changes.files.length === 0 ? (
-        <p className="text-[13.5px] text-ink-3">No file changes since {short(r.commit)}.</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <ul aria-label="Files" className="flex max-h-[200px] flex-col gap-1 overflow-y-auto text-[13px]">
-            {changes.files.map((f) => (
-              <li key={f.path} className="flex items-center gap-2">
-                <Mark mark={FILE_MARKS[f.status]} />
-                <span className="min-w-0 font-mono break-all text-ink-2">{f.path}</span>
-              </li>
-            ))}
-          </ul>
-          {changes.patch && (
-            <details className="text-[13px]">
-              <summary className="text-ink-2">Show the diff{changes.truncated ? " (cut short)" : ""}</summary>
-              <pre className="mt-2 max-h-[280px] overflow-auto rounded-lg bg-raised p-3 font-mono text-[12px] leading-[1.5] text-ink-2">{changes.patch}</pre>
-            </details>
-          )}
-        </div>
-      )}
+      {changes === null ? !failed && <p className="text-[13.5px] text-ink-3">Reading the changes…</p> : <Changes diff={changes} none={`No file changes since ${short(r.commit)}.`} />}
 
       <label className="flex flex-col gap-1.5 text-[14px] text-ink-2">
         Message
@@ -629,6 +666,323 @@ function CommitDialog({ repo: r, connect, onClose }: { repo: PackageRepo; connec
         </button>
         <button type="button" disabled={pending || !message.trim()} onClick={commit} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
           {pending ? "Pushing…" : "Commit and push"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+// ── team packages ───────────────────────────────────────────────────────
+
+export interface TeamPackagesProps {
+  membersPush: MembersPush;
+  rows: TeamRow[];
+  /** Who pushed, by their actor here. */
+  people: Record<string, string>;
+}
+
+/**
+ * What the team pushes to the box from their own machines (strut
+ * `plans/private-registry.md` §2.5): whether members may push, and one row
+ * per package in the box's catalog with its latest, what was released,
+ * and each push that waits for review. Release, Roll back, Merge and
+ * Decline are an admin's.
+ */
+function TeamPackages({ membersPush, rows, people }: TeamPackagesProps) {
+  return (
+    <section aria-labelledby="team-packages" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <SectionLabel id="team-packages">Team packages</SectionLabel>
+        <MembersCanPush value={membersPush} />
+      </div>
+      {rows.length === 0 ? (
+        <p className={empty}>No team packages yet.</p>
+      ) : (
+        <ul className={`${card} divide-y divide-rule-soft`}>
+          {rows.map((r) => (
+            <TeamPackageRow key={r.package} row={r} people={people} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A row's main action, the size of its others. */
+const smallPrimary =
+  "inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-accent px-3 text-[13px] font-medium text-accent-ink transition-colors duration-150 hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50";
+
+const PUSH_CHOICES: ReadonlyArray<[MembersPush, string]> = [
+  ["off", "Off"],
+  ["review", "Review first"],
+  ["on", "On"],
+];
+
+/** "Members can push": Off, Review first or On, saved as it is chosen. */
+function MembersCanPush({ value }: { value: MembersPush }) {
+  const [chosen, setChosen] = useState<MembersPush>();
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  // The page's reading of strut has it now: it holds from here.
+  useEffect(() => setChosen(undefined), [value]);
+  const now = chosen ?? value;
+  const choose = (v: MembersPush) => {
+    if (v === now || pending) return;
+    start(async () => {
+      setError(undefined);
+      setChosen(v);
+      const r = await setMembersCanPush(v);
+      if (r.error === undefined) return;
+      setChosen(undefined);
+      setError(r.error);
+    });
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2.5">
+        <span id="members-push" className="text-[13.5px] text-ink-2">
+          Members can push
+        </span>
+        <div role="radiogroup" aria-labelledby="members-push" aria-busy={pending} className="inline-flex rounded-[10px] border border-rule-strong bg-surface p-0.5">
+          {PUSH_CHOICES.map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={now === v}
+              onClick={() => choose(v)}
+              className={`h-7 rounded-lg px-2.5 text-[13px] transition-colors duration-150 ${now === v ? "bg-raised font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-[13px] break-words text-warn">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** "1.3 · ana, 2 hours ago": a release, and who pushed it and when, when strut's record of pushes says. */
+function Pushed({ release: r, people, version = true }: { release: TeamRelease; people: Record<string, string>; version?: boolean }) {
+  const who = r.actor ? people[r.actor] : undefined;
+  const when = r.at ? (
+    <time dateTime={r.at} title={absoluteTime(r.at)} suppressHydrationWarning>
+      {relativeTime(r.at)}
+    </time>
+  ) : null;
+  const by = who || when ? (
+    <>
+      {who}
+      {who && when ? ", " : null}
+      {when}
+    </>
+  ) : null;
+  if (!version) return by;
+  return (
+    <>
+      <span className="text-ink">{r.version}</span>
+      {by && <span className="text-ink-3"> · {by}</span>}
+    </>
+  );
+}
+
+/** One line of a row: what it is, the release, and what can be done. */
+function Line({ label, children, actions }: { label: string; children: React.ReactNode; actions?: React.ReactNode }) {
+  return (
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <span className="flex min-w-0 items-baseline gap-3 text-[14px]">
+        <span className="w-[68px] shrink-0 text-[13px] text-ink-3">{label}</span>
+        <span className="min-w-0 break-words">{children}</span>
+      </span>
+      {actions && <span className="flex flex-wrap items-center gap-2 text-[13px]">{actions}</span>}
+    </div>
+  );
+}
+
+/**
+ * One package: Latest (what members' pushes brought in) with Release when
+ * it isn't what was released; Released, with Roll back to a release before
+ * it; and each push that waits, with Review. A push made before the latest
+ * moved is out of date: it can be declined, never merged.
+ */
+function TeamPackageRow({ row: r, people }: { row: TeamRow; people: Record<string, string> }) {
+  const [reviewing, setReviewing] = useState<TeamRow["waiting"][number]>();
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const release = (to: TeamRelease) =>
+    start(async () => {
+      setError(undefined);
+      const x = await releasePackage(r.package, to.digest);
+      if (x.error !== undefined) setError(x.error);
+    });
+  const same = !!r.latest && r.latest.digest === r.released?.digest;
+  const rollBack = r.released && r.earlier.length > 0 ? <RollBack to={r.earlier} disabled={pending} onPick={release} /> : null;
+
+  return (
+    <li className="flex flex-col gap-2 px-5 py-4 md:flex-row md:gap-6">
+      <code className="font-mono text-[14px] break-all text-ink md:w-48 md:shrink-0 md:pt-1">{r.package}</code>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {r.latest && (
+          <Line
+            label="Latest"
+            actions={
+              same ? (
+                <>
+                  <Dot tone="ok" label="Released" />
+                  {rollBack}
+                </>
+              ) : (
+                <button type="button" disabled={pending} onClick={() => release(r.latest!)} className={smallPrimary}>
+                  Release {r.latest.version}
+                </button>
+              )
+            }
+          >
+            <Pushed release={r.latest} people={people} />
+          </Line>
+        )}
+        {!same && (r.released || r.latest) && (
+          <Line label="Released" actions={rollBack}>
+            {r.released ? <Pushed release={r.released} people={people} /> : <span className="text-ink-3">None</span>}
+          </Line>
+        )}
+        {r.waiting.map((w) => (
+          <Line
+            key={w.digest}
+            label="Waiting"
+            actions={
+              <>
+                {w.behind && <Dot tone="attention" label="Out of date" />}
+                <button type="button" onClick={() => setReviewing(w)} className={small}>
+                  Review
+                </button>
+              </>
+            }
+          >
+            <Pushed release={w} people={people} />
+          </Line>
+        ))}
+        {error && (
+          <p role="alert" className="text-[13.5px] break-words text-warn">
+            {error}
+          </p>
+        )}
+      </div>
+      {reviewing && <ReviewDialog pkg={r.package} push={reviewing} people={people} onClose={() => setReviewing(undefined)} />}
+    </li>
+  );
+}
+
+/** Roll back ▾: the releases before the released one, newest first; one picked is released. */
+function RollBack({ to, disabled, onPick }: { to: TeamRelease[]; disabled: boolean; onPick: (r: TeamRelease) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((o) => !o)} className={`${small} gap-1`}>
+        Roll back <span aria-hidden>▾</span>
+      </button>
+      <div role="menu" aria-label="Roll back to" hidden={!open} className="menu-pop absolute top-full right-0 z-20 mt-1.5 flex min-w-32 origin-top-right flex-col rounded-[12px] border border-rule bg-surface p-1 shadow-soft">
+        {to.map((r) => (
+          <button
+            key={r.digest}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onPick(r);
+            }}
+            className="rounded-lg px-3 py-1.5 text-left text-[13.5px] text-ink hover:bg-raised"
+          >
+            {r.version}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Review: what the push changed since the release it was built on, with
+ * Merge and Decline. Out of date, Merge is closed: whoever pushed it pushes
+ * again from their own machine, and this one is declined.
+ */
+function ReviewDialog({ pkg, push, people, onClose }: { pkg: string; push: TeamRow["waiting"][number]; people: Record<string, string>; onClose: () => void }) {
+  const [changes, setChanges] = useState<PackagePushDiff | null>(null);
+  const [failed, setFailed] = useState<string>();
+  const [behind, setBehind] = useState(push.behind);
+  const [acting, setActing] = useState<"merge" | "decline">();
+  const [pending, start] = useTransition();
+  useEffect(() => {
+    let live = true;
+    void pushChanges(push.digest).then((c) => {
+      if (!live) return;
+      if (c.error !== undefined) setFailed(c.error);
+      else setChanges(c.diff);
+    });
+    return () => {
+      live = false;
+    };
+  }, [push.digest]);
+  const decide = (what: "merge" | "decline") =>
+    start(async () => {
+      setFailed(undefined);
+      setActing(what);
+      const r: { error?: string; behind?: true } = what === "merge" ? await mergePush(push.digest) : await declinePush(push.digest);
+      setActing(undefined);
+      if (r.behind) return setBehind(true);
+      if (r.error !== undefined) return setFailed(r.error);
+      onClose();
+    });
+
+  return (
+    <Modal label={`Review ${pkg} ${push.version}`} onClose={pending ? () => {} : onClose}>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-[19px] font-medium">
+          <span className="font-mono text-[17px] break-all">{pkg}</span> {push.version}
+        </h2>
+        <p className="text-[13.5px] text-ink-3">
+          <Pushed release={push} people={people} version={false} />
+        </p>
+      </div>
+
+      {changes === null ? !failed && <p className="text-[13.5px] text-ink-3">Reading the changes…</p> : <Changes diff={changes} none="No file changes." shown />}
+
+      {behind && (
+        <p className="text-[13.5px]">
+          <Dot tone="attention" label="Out of date" />
+        </p>
+      )}
+      {failed && (
+        <p role="alert" className="text-[13.5px] break-words text-warn">
+          {failed}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-1.5">
+        <button type="button" disabled={pending} onClick={onClose} className={buttonClass.quiet}>
+          Cancel
+        </button>
+        <button type="button" disabled={pending} onClick={() => decide("decline")} className={`${buttonClass.secondary} h-9 px-4 text-[14px]`}>
+          {acting === "decline" ? "Declining…" : "Decline"}
+        </button>
+        <button type="button" disabled={pending || behind} onClick={() => decide("merge")} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
+          {acting === "merge" ? "Merging…" : "Merge"}
         </button>
       </div>
     </Modal>

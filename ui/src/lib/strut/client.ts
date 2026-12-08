@@ -940,21 +940,25 @@ export async function listRepoForks(url: string, actor: string): Promise<RepoFor
     .map((f) => ({ name: f.name as string, url: f.url as string, ...(str(f.path) ? { path: f.path as string } : {}) }));
 }
 
+const DIFF_STATUSES = new Set(["added", "modified", "deleted"]);
+/** A diff as strut draws one (`RepoDiff`): a repo's edits, or a push's. */
+function readDiff(d: Record<string, unknown>): PackageRepoDiff {
+  return {
+    files: records(d.files)
+      .filter((f) => typeof f.path === "string")
+      .map((f) => ({ path: f.path as string, status: DIFF_STATUSES.has(f.status as string) ? (f.status as PackageRepoDiff["files"][number]["status"]) : "modified" })),
+    stat: String(d.stat ?? ""),
+    patch: String(d.patch ?? ""),
+    ...(d.truncated === true ? { truncated: true } : {}),
+  };
+}
+
 /** `GET /packages/repos/:publisher/:name/diff`: what a Commit would push. */
 export async function packageRepoDiff(pkg: string): Promise<PackageRepoDiff> {
   const path = `${repoPath(pkg)}/diff`;
   const res = await strutFetch("GET", path, undefined, PACKAGE_WRITE_TIMEOUT_MS);
   if (!res.ok) await fail("GET", path, res);
-  const d = (await res.json()) as Record<string, unknown>;
-  const STATUSES = ["added", "modified", "deleted"];
-  return {
-    files: records(d.files)
-      .filter((f) => typeof f.path === "string")
-      .map((f) => ({ path: f.path as string, status: STATUSES.includes(f.status as string) ? (f.status as PackageRepoDiff["files"][number]["status"]) : "modified" })),
-    stat: String(d.stat ?? ""),
-    patch: String(d.patch ?? ""),
-    ...(d.truncated === true ? { truncated: true } : {}),
-  };
+  return readDiff((await res.json()) as Record<string, unknown>);
 }
 
 /**
@@ -1023,7 +1027,12 @@ export interface PublisherInfo {
   public?: string;
   /** The channels in its public catalog. */
   publicChannels: string[];
+  /** What a member's push does here (strut `specs/API.md`, "Pushes"): waits for an admin, or goes straight in. Absent: refused. */
+  membersPush?: "review" | "on";
 }
+
+/** "Members can push packages": `off` (the default) refuses a member's push, `review` holds it for an admin, `on` takes it. */
+export type MembersPush = "off" | "review" | "on";
 
 /** A row on an index's card (strut `src/packages/card.ts`, `IndexRow`): `repos` the packages kept in git, name → `git+https://…` ref. */
 export interface ListingRow {
@@ -1077,6 +1086,7 @@ function readPublisher(d: Record<string, unknown>): PublisherInfo {
     ...(str(d.name) ? { name: d.name as string } : {}),
     ...(str(d.public) ? { public: d.public as string } : {}),
     publicChannels: strings(d.publicChannels),
+    ...(d.membersPush === "review" || d.membersPush === "on" ? { membersPush: d.membersPush } : {}),
   };
 }
 
@@ -1091,6 +1101,13 @@ export async function getPublisher(): Promise<PublisherInfo | null> {
 /** `PUT /publisher { name }`: the publisher's name, `[a-z][a-z0-9-]*`. Strut mints the key first when there is none. */
 export async function setPublisherName(name: string, actor: string): Promise<PublisherInfo> {
   const res = await strutFetch("PUT", "/publisher", { name }, STRUT_HTTP_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("PUT", "/publisher", res);
+  return readPublisher((await res.json()) as Record<string, unknown>);
+}
+
+/** `PUT /publisher { membersPush }`: what a member's push does here. Strut mints the key first when there is none. */
+export async function setMembersPush(membersPush: MembersPush, actor: string): Promise<PublisherInfo> {
+  const res = await strutFetch("PUT", "/publisher", { membersPush }, STRUT_HTTP_TIMEOUT_MS, actor);
   if (!res.ok) await fail("PUT", "/publisher", res);
   return readPublisher((await res.json()) as Record<string, unknown>);
 }
@@ -1177,6 +1194,136 @@ export async function withdrawPublisherListing(index: string, actor: string): Pr
   const path = `/publisher/listings/${encodeURIComponent(index)}`;
   const res = await strutFetch("DELETE", path, undefined, LISTING_TIMEOUT_MS, actor);
   if (!res.ok) await fail("DELETE", path, res);
+}
+
+// ── the box's catalog and the pushes to it (strut specs/API.md, "Publish" and "Pushes") ──
+
+/** One release in the box's catalog, newest first; `yanked` says why no reader of "newest" takes it (a push waiting, or declined). */
+export interface CatalogRelease {
+  version: string;
+  digest: string;
+  yanked?: string;
+}
+
+/** `GET /packages/catalog`, the box's own catalog as stadeum reads it: each package's releases, and what each channel holds. */
+export interface PackageCatalog {
+  packages: Record<string, { description?: string; releases: CatalogRelease[] }>;
+  /** Channel → package → the digest of the release it holds. */
+  channels: Record<string, Record<string, string>>;
+}
+
+/** A push another strut sent the box (strut `src/packages/pushes.ts`, `PushRecord`): who, when, on what, and where it stands. */
+export interface PackagePush {
+  package: string;
+  version: string;
+  digest: string;
+  /** The release `main` held that it was built on; none for a package new to the box. */
+  base?: string;
+  /** Who pushed it: their actor here. */
+  actor?: string;
+  at: string;
+  state: "main" | "waiting" | "merged" | "declined";
+  /** Who merged or declined it, and when. */
+  by?: string;
+  decidedAt?: string;
+}
+
+/** What a push changed since the release it was built on, drawn as a repo's diff is. */
+export interface PackagePushDiff extends PackageRepoDiff {
+  package: string;
+  version: string;
+  digest: string;
+  base?: string;
+}
+
+/** A package release's digest, as strut names one. */
+export const RELEASE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+const PUSH_STATES = new Set(["main", "waiting", "merged", "declined"]);
+function readPush(r: Record<string, unknown>): PackagePush {
+  return {
+    package: String(r.package),
+    version: String(r.version ?? ""),
+    digest: String(r.digest),
+    ...(str(r.base) ? { base: r.base as string } : {}),
+    ...(str(r.actor) ? { actor: r.actor as string } : {}),
+    at: String(r.at ?? ""),
+    state: r.state as PackagePush["state"],
+    ...(str(r.by) ? { by: r.by as string } : {}),
+    ...(str(r.decidedAt) ? { decidedAt: r.decidedAt as string } : {}),
+  };
+}
+
+/** `GET /packages/catalog`: the box's catalog with its own key, private channels included; `null` before its first release. */
+export async function getPackageCatalog(): Promise<PackageCatalog | null> {
+  const res = await strutFetch("GET", "/packages/catalog", undefined, PACKAGE_READ_TIMEOUT_MS);
+  if (res.status === 404) return null;
+  if (!res.ok) await fail("GET", "/packages/catalog", res);
+  const d = (await res.json()) as { packages?: unknown; channels?: unknown };
+  const packages: PackageCatalog["packages"] = {};
+  for (const [name, p] of Object.entries(d.packages && typeof d.packages === "object" ? (d.packages as Record<string, unknown>) : {})) {
+    if (!p || typeof p !== "object") continue;
+    const entry = p as { description?: unknown; releases?: unknown };
+    packages[name] = {
+      ...(str(entry.description) ? { description: entry.description as string } : {}),
+      releases: records(entry.releases)
+        .filter((r) => typeof r.digest === "string")
+        .map((r) => ({ version: String(r.version ?? ""), digest: r.digest as string, ...(str(r.yanked) ? { yanked: r.yanked as string } : {}) })),
+    };
+  }
+  const channels: PackageCatalog["channels"] = {};
+  for (const [name, held] of Object.entries(d.channels && typeof d.channels === "object" ? (d.channels as Record<string, unknown>) : {})) {
+    channels[name] = stringMap(held) ?? {};
+  }
+  return { packages, channels };
+}
+
+/** `PUT /packages/channels/:channel { package, digest }` as `actor`: the channel moved to a release the catalog lists (a rollback is moving it back). */
+export async function moveChannel(channel: string, pkg: string, digest: string, actor: string): Promise<void> {
+  const path = `/packages/channels/${encodeURIComponent(channel)}`;
+  const res = await strutFetch("PUT", path, { package: pkg, digest }, PACKAGE_WRITE_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("PUT", path, res);
+}
+
+/** `GET /packages/releases`: every push the box took, waiting ones first, then newest first; `null` from a strut that takes none (no route). */
+export async function listPackagePushes(): Promise<PackagePush[] | null> {
+  const res = await strutFetch("GET", "/packages/releases", undefined, PACKAGE_READ_TIMEOUT_MS);
+  if (res.status === 404) return null;
+  if (!res.ok) await fail("GET", "/packages/releases", res);
+  const { releases } = (await res.json()) as { releases?: unknown };
+  if (!Array.isArray(releases)) throw new Error("GET /packages/releases returned no releases list");
+  return records(releases)
+    .filter((r) => typeof r.package === "string" && typeof r.digest === "string" && PUSH_STATES.has(r.state as string))
+    .map(readPush);
+}
+
+const pushPath = (digest: string, rest = "") => `/packages/releases/${encodeURIComponent(digest)}${rest}`;
+
+/** `GET /packages/releases/:digest/diff`: what a push changed since the release it was built on. */
+export async function packagePushDiff(digest: string): Promise<PackagePushDiff> {
+  const path = pushPath(digest, "/diff");
+  const res = await strutFetch("GET", path, undefined, PACKAGE_WRITE_TIMEOUT_MS);
+  if (!res.ok) await fail("GET", path, res);
+  const d = (await res.json()) as Record<string, unknown>;
+  return {
+    ...readDiff(d),
+    package: String(d.package ?? ""),
+    version: String(d.version ?? ""),
+    digest: str(d.digest) ?? digest,
+    ...(str(d.base) ? { base: d.base as string } : {}),
+  };
+}
+
+/**
+ * `POST /packages/releases/:digest/merge` or `…/decline` as `actor`: a
+ * waiting push onto `main`, behind the same check as a push (409
+ * `release_behind` when `main` moved since), or left on no channel.
+ */
+export async function decidePackagePush(digest: string, decision: "merge" | "decline", actor: string): Promise<PackagePush> {
+  const path = pushPath(digest, `/${decision}`);
+  const res = await strutFetch("POST", path, undefined, PACKAGE_WRITE_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("POST", path, res);
+  return readPush((await res.json()) as Record<string, unknown>);
 }
 
 // ── apps (strut specs/API.md §14) ───────────────────────────────────────
