@@ -23,9 +23,10 @@ export const metadata: Metadata = { title: "Sign in" };
 const landing = (form: FormData) => safeNext(form.get("next")) ?? "/";
 
 /**
- * An unconfigured provider does nothing; the page just reloads. A
- * configured one goes to the provider, with this box's label on the state
- * when it signs in through a bounce (lib/signin-bounce.ts).
+ * The page offers only the providers set up here. One that is no longer set
+ * up (the page was open, or the form was sent by hand) does nothing; the
+ * page just reloads. A configured one goes to the provider, with this box's
+ * label on the state when it signs in through a bounce (lib/signin-bounce.ts).
  */
 async function microsoft(form: FormData) {
   "use server";
@@ -115,8 +116,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             </Link>
           )}
           <SignInChoices
-            microsoft={microsoft}
-            google={google}
+            microsoft={options.microsoft ? microsoft : undefined}
+            google={options.google ? google : undefined}
             password={(await passwordsInUse()) ? password : undefined}
             dev={dev}
             devAvailable={options.dev}
