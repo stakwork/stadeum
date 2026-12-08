@@ -568,6 +568,8 @@ export interface FakeOpened {
   deleted: Array<{ kind: "workflow" | "step" | "app" | "concept"; name: string }>;
   conflict?: string[];
   merge?: string;
+  /** The commit message an agent saved for the edits (a test sets it); a Commit, or a Pull that commits the edits, drops it. */
+  message?: string;
   /** The remote branch's commit the working copy has: a straight push needs the branch still there. */
   base: string;
   /** Commits made here that no push has taken yet (a pull's, a push refused). */
@@ -1840,8 +1842,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       deleted: o.deleted,
       ...(o.conflict ? { conflict: o.conflict } : {}),
       ...(o.merge ? { merge: o.merge } : {}),
+      ...(o.message ? { message: o.message } : {}),
     });
-    const installResult = (release: FakeRelease, ref: string, status: string) => ({
+    const installResult =(release: FakeRelease, ref: string, status: string) => ({
       package: release.package,
       digest: release.digest,
       packages: [{ package: release.package, version: release.version, digest: release.digest, source: { ref }, status, items: release.items.map((i) => ({ kind: i.kind, name: i.name, status })) }],
@@ -1959,6 +1962,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       state.pushes.push({ package: pkg, branch, message: body.message.trim(), ...(actor ? { actor } : {}), ...(pr ? { pr: pr.number } : {}) });
       const stamped = [...o.added, ...o.forked];
       Object.assign(o, { commit, added: [], forked: [], deleted: [], unpushed: false, ...(straight ? { base: commit } : {}) });
+      delete o.message;
       const installed = state.installed.find((p) => p.release.package === pkg);
       if (installed) installed.commit = commit;
       return send(res, 201, {
@@ -1978,6 +1982,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       // What was edited here is committed first: git has both sides.
       const local = !o.merge && edits(o).length ? sha() : undefined;
       if (local) o.unpushed = true;
+      // The edits committed here took the saved message: it goes.
+      if (local) delete o.message;
       if (state.pullConflict) {
         Object.assign(o, { conflict: [...state.pullConflict], merge: o.merge ?? local ?? sha() });
         return send(res, 409, {

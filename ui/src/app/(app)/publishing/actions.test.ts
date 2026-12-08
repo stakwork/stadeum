@@ -184,6 +184,26 @@ describe("a package edited here", () => {
     expect(html).not.toContain("No changes");
   });
 
+  it("reads the commit message the agents who made the edits saved, which Commit starts from, until the edits are committed", async () => {
+    connected();
+    await edit();
+    expect((await listPackageRepos())[0]!.message).toBeUndefined();
+
+    change();
+    opened().message = "Sticky notes\n\nA new app for notes on the canvas.";
+    expect((await listPackageRepos())[0]!.message).toBe("Sticky notes\n\nA new app for notes on the canvas.");
+
+    const done = await commitRepo(CANVAS, "Sticky notes", true);
+    if (done.error !== undefined) throw new Error(done.error);
+    expect((await listPackageRepos())[0]!.message).toBeUndefined();
+
+    // A pull commits the edits first, with the saved message: it goes then too.
+    change();
+    opened().message = "Darker theme";
+    expect((await pullRepo(CANVAS)).error).toBeUndefined();
+    expect((await listPackageRepos())[0]!.message).toBeUndefined();
+  });
+
   it("says what stops a push, offers the account to connect, and takes a pull before a branch that moved", async () => {
     Object.assign(process.env, { CONNECT_GITHUB_CLIENT_ID: "Iv23.test", CONNECT_GITHUB_CLIENT_SECRET: "test-secret" });
     const offers = await connectOffers();
