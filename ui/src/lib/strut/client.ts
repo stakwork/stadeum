@@ -1651,12 +1651,15 @@ const isAccountLink = (l: unknown): l is AccountLink =>
 
 /**
  * `GET /people/accounts` as `actor`: the accounts linked to them, newest
- * first. `"unsupported"` from a strut older than the route (404).
+ * first. `"unsupported"` from a strut older than the route: a 404, or its
+ * web UI's page (its catch-all `GET *`, a 200 that isn't JSON), as every
+ * box's strut answers.
  */
 export async function listAccounts(actor: string): Promise<AccountLink[] | "unsupported"> {
   const res = await strutFetch("GET", "/people/accounts", undefined, undefined, actor);
   if (res.status === 404) return "unsupported";
   if (!res.ok) await fail("GET", "/people/accounts", res);
+  if (!res.headers.get("content-type")?.includes("application/json")) return "unsupported";
   const { links } = (await res.json()) as { links?: unknown };
   if (!Array.isArray(links)) throw new Error("GET /people/accounts returned no links");
   return links.filter(isAccountLink);

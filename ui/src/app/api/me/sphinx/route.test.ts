@@ -21,7 +21,7 @@ afterAll(() => fake.close());
 beforeEach(() => {
   Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
   fake.state.accounts.clear();
-  fake.state.accountsMissing = false;
+  fake.state.accountsOld = null;
   fake.state.down.strut = false;
   who.user = { actor: "ada-0f3c" };
 });
@@ -55,10 +55,12 @@ describe("GET /api/me/sphinx", () => {
     expect(fake.state.requests).not.toContain("GET /strut/people/accounts");
   });
 
-  it("answers 404 on a strut from before the routes, and 503 when strut isn't answering", async () => {
-    fake.state.accountsMissing = true;
+  it("answers 404 on a strut from before the routes (a 404, or its web UI's page), and 503 when strut isn't answering", async () => {
+    fake.state.accountsOld = "404";
     expect((await GET()).status).toBe(404);
-    fake.state.accountsMissing = false;
+    fake.state.accountsOld = "page";
+    expect((await GET()).status).toBe(404);
+    fake.state.accountsOld = null;
     fake.state.down.strut = true;
     expect((await GET()).status).toBe(503);
   });

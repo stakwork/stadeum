@@ -907,7 +907,9 @@ checked".
   itself to open or copy, and its expiry, ten minutes. While it waits the
   page reads `GET /api/me/sphinx` every 3 s, the person's links through the
   same client, until one newer than the challenge shows. A strut from before
-  the routes answers 404, and the section isn't shown. `npm run fake-stack`
+  the routes answers 404, or its web UI's page (its catch-all `GET *`, a 200
+  that isn't JSON, as every box's strut answers), and the section isn't
+  shown. `npm run fake-stack`
   takes its own challenge at `POST /strut/people/link` with any key, so the
   link is made without Peel.
 - **The frame.** Per page load the server mints a sign-in ticket for the

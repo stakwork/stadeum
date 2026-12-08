@@ -34,7 +34,7 @@ afterAll(async () => {
 beforeEach(() => {
   Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
   fake.state.accounts.clear();
-  fake.state.accountsMissing = false;
+  fake.state.accountsOld = null;
   fake.state.down.strut = false;
   who.user = ADA;
 });
@@ -120,12 +120,15 @@ describe("the Sphinx section", () => {
     expect(await page()).toContain("Sphinx account");
   });
 
-  it("is hidden on a strut from before the routes (404)", async () => {
-    fake.state.accountsMissing = true;
-    const html = await page();
-    expect(html).not.toContain('id="sphinx"');
-    expect(html).toContain('id="profile"');
-    expect(html).toContain('id="access"');
+  it("is hidden on a strut from before the routes, whether it answers 404 or its web UI's page", async () => {
+    for (const old of ["404", "page"] as const) {
+      fake.state.accountsOld = old;
+      const html = await page();
+      expect(html).not.toContain('id="sphinx"');
+      expect(html).not.toContain("Strut isn’t answering");
+      expect(html).toContain('id="profile"');
+      expect(html).toContain('id="access"');
+    }
   });
 
   it("says strut isn't answering when the links can't be read", async () => {

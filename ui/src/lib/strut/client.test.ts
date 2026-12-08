@@ -378,7 +378,7 @@ describe("a person's linked accounts", () => {
   beforeEach(() => {
     configure();
     fake.state.accounts.clear();
-    fake.state.accountsMissing = false;
+    fake.state.accountsOld = null;
   });
 
   it("asks for a challenge naming the person, lists the link Peel made through it, and removes it, each as the person", async () => {
@@ -410,10 +410,12 @@ describe("a person's linked accounts", () => {
     expect(((await listAccounts(ada.actor)) as Array<{ key: string }>).map((l) => l.key)).toEqual([KEY_B, KEY_A]);
   });
 
-  it("reads a strut from before the routes (404) as unsupported, and throws on any other refusal", async () => {
-    fake.state.accountsMissing = true;
+  it("reads a strut from before the routes as unsupported: a 404, or its web UI's page in place of JSON; and throws on any other refusal", async () => {
+    fake.state.accountsOld = "404";
     expect(await listAccounts(ada.actor)).toBe("unsupported");
-    fake.state.accountsMissing = false;
+    fake.state.accountsOld = "page";
+    expect(await listAccounts(ada.actor)).toBe("unsupported");
+    fake.state.accountsOld = null;
 
     fake.state.down.strut = true;
     try {

@@ -448,8 +448,12 @@ export interface FakeState {
   accounts: Map<string, { actor: string; link: AccountLink }>;
   /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, until when (ms), whether Peel spent it. */
   linkChallenges: Map<string, { actor: string; exp: number; used: boolean }>;
-  /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
-  accountsMissing: boolean;
+  /**
+   * Set to answer `/people/accounts` as a strut from before stakwork/strut#1139:
+   * `"404"`, or `"page"`, as one that serves its own UI (every box's) answers
+   * a GET it doesn't know: 200 with its index.html (`GET *`), and 404 to the rest.
+   */
+  accountsOld: "404" | "page" | null;
   /** Set to make strut's /health report a drain. */
   drain: { since: string; reason: string; idle: boolean } | null;
   requests: string[];
@@ -659,7 +663,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     tickets: new Map(),
     accounts: new Map(),
     linkChallenges: new Map(),
-    accountsMissing: false,
+    accountsOld: null,
     drain: null,
     requests: [],
     down: { bifrost: false, strut: false, neo4j: false },
@@ -1341,7 +1345,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    * own (`removed: false` for anyone else's, which stays).
    */
   function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string) {
-    if (state.accountsMissing) return send(res, 404, { error: "not found" });
+    if (state.accountsOld === "page" && req.method === "GET") return html(res, "<!doctype html><title>strut</title><div id=\"root\"></div>");
+    if (state.accountsOld) return send(res, 404, { error: "not found" });
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
     if (!actor) return send(res, 400, { error: "a person's accounts need x-strut-actor beside the key" });
     const m = req.method;

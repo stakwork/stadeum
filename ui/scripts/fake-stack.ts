@@ -48,6 +48,9 @@
  * no Peel, link it by hand: post the challenge (its Open in Peel link's
  * `challenge`) with any key; the fake checks no signature.
  *   curl -s localhost:4555/strut/people/link -d '{"challenge":"strut-link.…","key":"02<64 hex>","sig":"x","name":"Ada"}'
+ * FAKE_ACCOUNTS=404 or page answers `/people/accounts` as a strut from
+ * before those routes does (`page`: its UI's index.html, as a box's strut
+ * answers), so /me shows no Sphinx section.
  *
  * A fake GitHub App answers the connect seam (`/api/connect/github`): it
  * prints the CONNECT_GITHUB_* lines for ui/.env. Its one callback URL is
@@ -82,6 +85,7 @@ if (FAKE_VOICE === "off") fake.state.voice.livekit = null;
 if (FAKE_VOICE === "402") fake.state.voice.refuse = { status: 402, body: { error: "your balance is below the minimum", balance: 120, minimum: 500 } };
 if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error: "the voice service is not answering" } };
 if (FAKE_READY_AFTER) fake.state.readyAfter = Number(FAKE_READY_AFTER);
+if (process.env.FAKE_ACCOUNTS === "404" || process.env.FAKE_ACCOUNTS === "page") fake.state.accountsOld = process.env.FAKE_ACCOUNTS;
 // Strut's Selling app (strut/selling), framed on Publishing, as a strut that ships it lists it.
 fake.state.apps.push({ name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view", "selling/save"], sqlite: false, automations: [] }, publisher: "strut", admin: true });
 fake.state.installMs = Number(process.env.FAKE_INSTALL_MS ?? 8000);
