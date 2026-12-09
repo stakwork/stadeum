@@ -1188,8 +1188,8 @@ export async function getPublisher(): Promise<PublisherInfo | null> {
   return readPublisher((await res.json()) as Record<string, unknown>);
 }
 
-/** `PUT /publisher { name }`: the publisher's name, `[a-z][a-z0-9-]*`. Strut mints the key first when there is none. */
-export async function setPublisherName(name: string, actor: string): Promise<PublisherInfo> {
+/** `PUT /publisher { name }`: the publisher's name, `[a-z][a-z0-9-]*`. Strut mints the key first when there is none. No actor: the box's own, from upkeep. */
+export async function setPublisherName(name: string, actor?: string): Promise<PublisherInfo> {
   const res = await strutFetch("PUT", "/publisher", { name }, STRUT_HTTP_TIMEOUT_MS, actor);
   if (!res.ok) await fail("PUT", "/publisher", res);
   return readPublisher((await res.json()) as Record<string, unknown>);

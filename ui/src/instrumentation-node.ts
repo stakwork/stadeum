@@ -4,6 +4,7 @@ import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
 import { sweepGrantKeys } from "@/lib/mothership/grant-key";
 import { renewAllDelegations } from "@/lib/mothership/renew";
 import { applyGivenBackup } from "@/lib/ops/store";
+import { namePublisher } from "@/lib/publisher-name";
 import { applyLimits } from "@/lib/spend/limits";
 import { renewLinks } from "@/lib/stadeums";
 
@@ -25,7 +26,12 @@ import { renewLinks } from "@/lib/stadeums";
  * - the backup destination the box's host gives (STADEUM_BACKUP_DESTINATION),
  *   so an edit to it is put right;
  * - grants' model keys past their expiry, which the gateway already
- *   refuses, deleted in case strut never released them.
+ *   refuses, deleted in case strut never released them;
+ * - the box's publisher name, its own name (`peel` for peel.stadeum.ai),
+ *   while strut has none (lib/publisher-name.ts): a new box is named in its
+ *   first minutes, one set up before once. Checked again each minute, for a
+ *   quarter of an hour, while strut doesn't answer: a new box's strut may
+ *   still be starting.
  * And every hour, the tokens this box holds on other Stadeums, which last
  * a day, renewed with half their life left (lib/stadeums.ts).
  * `STADEUM_RENEWAL=0` turns it off.
@@ -47,15 +53,21 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     await applyLimits().catch(warn("spending limits"));
     await applyGivenBackup().catch(warn("given backup destination"));
     await sweepGrantKeys().catch(warn("expired grant keys"));
+    await namePublisher().catch(warn("publisher name"));
   };
-  const recheck = (left: number) => {
+  /** Each minute until `check` says it is settled, at most `left` times. */
+  const recheck = (what: string, check: () => Promise<boolean>, left = RECHECKS) => {
     setTimeout(async () => {
-      const settled = await recheckGivenFederation().catch((err) => (warn("given federation")(err), false));
-      if (!settled && left > 1) recheck(left - 1);
+      const settled = await check().catch((err) => (warn(what)(err), false));
+      if (!settled && left > 1) recheck(what, check, left - 1);
     }, RECHECK_MS).unref?.();
   };
   const links = () => renewLinks().catch(warn("links to other Stadeums"));
-  setTimeout(() => tick().then(links).then(() => recheck(RECHECKS)), 60_000).unref?.();
+  const first = () => {
+    recheck("given federation", recheckGivenFederation);
+    recheck("publisher name", namePublisher);
+  };
+  setTimeout(() => tick().then(links).then(first), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
   setInterval(links, HOUR_MS).unref?.();
 }
