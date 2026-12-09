@@ -13,8 +13,11 @@ import { PackagesView } from "./view";
 export const metadata: Metadata = { title: "Packages" };
 export const dynamic = "force-dynamic";
 
-const warn = (what: string) => (err: unknown) => {
-  console.warn(`[packages] ${what} failed: ${err instanceof Error ? err.message : String(err)}`);
+/** Why each call that failed did, by call: logged, and shown when the page cannot draw without it. */
+const warn = (what: string, failures?: string[]) => (err: unknown) => {
+  const reason = err instanceof Error ? err.message : String(err);
+  console.warn(`[packages] ${what} failed: ${reason}`);
+  failures?.push(reason);
   return null;
 };
 
@@ -35,10 +38,11 @@ const warn = (what: string) => (err: unknown) => {
 export default async function PackagesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await requireAdmin();
   const link = parseInstallLink(await searchParams);
+  const failures: string[] = [];
   const [installs, installed, indexes, secretNames, found, subscriptions, repos, added, services] = await Promise.all([
     listPackageInstalls().catch(warn("GET /packages/installs")),
-    listPackages().catch(warn("GET /packages")),
-    listPackageIndexes().catch(warn("GET /packages/indexes")),
+    listPackages({ light: true }).catch(warn("GET /packages", failures)),
+    listPackageIndexes().catch(warn("GET /packages/indexes", failures)),
     listDeploymentSecretNames().catch(warn("GET /secrets")),
     // Find searches as the admin types; the store's link names its package, so that one is looked up now.
     link ? searchPackages(link.pkg).catch(warn("GET /packages/search")) : { hits: [], errors: [] },
@@ -59,6 +63,7 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
       {installed === null || indexes === null ? (
         <p className="rounded-xl border border-dashed border-dash px-5 py-8 text-[14px] text-ink-2">
           Strut isn’t answering.
+          {failures.length > 0 ? <span className="mt-1 block font-mono text-[12px] text-ink-3">{failures.join(" · ")}</span> : null}
         </p>
       ) : (
         <PackagesView

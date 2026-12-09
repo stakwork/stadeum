@@ -82,7 +82,23 @@ export function PackagesView(props: {
   indexes: PackageIndex[];
   initial: Found | null;
 }) {
-  const { link, installed, indexes, editing } = props;
+  const { link, indexes, editing } = props;
+  // The page drew from the light list; each package's full status is read here, in the background, and merged in.
+  const [needsNow, setNeedsNow] = useState<Record<string, string[]> | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch("/api/packages/status", { signal: ctl.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]> }>) : Promise.reject(new Error(String(r.status)))))
+      .then((r) => setNeedsNow(r.needs))
+      .catch((err) => {
+        if (!ctl.signal.aborted) setStatusFailed(true);
+        void err;
+      });
+    return () => ctl.abort();
+  }, []);
+  const installed = useMemo(() => (needsNow ? props.installed.map((p) => ({ ...p, needs: needsNow[p.package] ?? p.needs })) : props.installed), [props.installed, needsNow]);
+  const statusLoading = needsNow === null && !statusFailed;
   // Followed here and not yet in the page's reading of strut, each with the read it started;
   // stopped here, and gone from it; and the row the Software card asked to stop (`n`: which ask).
   const [followedNow, setFollowedNow] = useState<Started[]>([]);
@@ -149,7 +165,7 @@ export function PackagesView(props: {
         onDismiss={(id) => setDismissed((now) => new Set(now).add(id))}
       />
 
-      <InstalledList installed={installed} secretsKnown={props.secretsKnown} followed={props.followed ?? []} editing={editing} />
+      <InstalledList statusLoading={statusLoading} installed={installed} secretsKnown={props.secretsKnown} followed={props.followed ?? []} editing={editing} />
 
       {followed && <SoftwareCard software={softwareOf(followed)} onFollowed={onFollowed} onRemove={(id) => setStopAsk((now) => ({ id, n: (now?.n ?? 0) + 1 }))} />}
 
@@ -341,13 +357,18 @@ function cameFrom(p: Installed, followed: readonly Followed[]): string {
   return p.source?.url ? `From ${hostOf(p.source.url)}` : "Installed";
 }
 
-function InstalledList({ installed, secretsKnown, followed, editing }: { installed: Installed[]; secretsKnown: boolean; followed: Followed[]; editing: PackageRepo[] }) {
+function InstalledList({ installed, secretsKnown, followed, editing, statusLoading }: { statusLoading: boolean; installed: Installed[]; secretsKnown: boolean; followed: Followed[]; editing: PackageRepo[] }) {
   const [removing, setRemoving] = useState<Installed | null>(null);
   const repoOf = (pkg: string) => editing.find((r) => r.package === pkg);
   const [notice, setNotice] = useState<{ pkg: string; kept: UninstallResult["kept"] } | null>(null);
   return (
     <section aria-labelledby="installed" className="flex flex-col gap-3">
       <SectionLabel id="installed">Installed</SectionLabel>
+      {statusLoading ? (
+        <p role="status" className="text-[12.5px] text-ink-2">
+          Checking what each package still needs…
+        </p>
+      ) : null}
       {notice && (
         <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
           <span className="text-ok">Uninstalled {notice.pkg}.</span>{" "}
