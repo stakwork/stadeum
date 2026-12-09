@@ -43,7 +43,6 @@ import { Preview } from "./preview";
 export interface BrandApp {
   name: string;
   title: string;
-  assistant?: boolean;
 }
 
 const LIGHT = SWATCHES.map((s) => ({ name: s.name, hex: s.light }));
@@ -62,7 +61,6 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
   const [customOpen, setCustomOpen] = useState(false);
   const [pending, start] = useTransition();
 
-  const assistant = apps.find((a) => a.assistant)?.name;
   const dirty = !sameBrand(brand, saved);
   const set = (patch: StrutBrand, show?: Theme) => {
     setBrand((b) => cleanBrand({ ...b, ...patch }));
@@ -79,12 +77,13 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
       setConfirmReset(false);
       if (r.error !== undefined) return setNote({ error: r.error });
       const nextSaved = cleanBrand(r.brand);
-      const assistantChanged =
-        !!assistant && (saved.unbranded ?? []).includes(assistant) !== (nextSaved.unbranded ?? []).includes(assistant);
+      // The assistant's frame stays open behind every page and reads the
+      // brand once, when it loads: a saved change reloads it.
+      const changed = !sameBrand(saved, nextSaved);
       setSaved(nextSaved);
       setBrand(nextSaved);
       setNote({ ok: Object.keys(nextSaved).length ? "Saved." : "Reset to the default look." });
-      if (assistantChanged) window.dispatchEvent(new Event(RELOAD_HOME_EVENT));
+      if (changed) window.dispatchEvent(new Event(RELOAD_HOME_EVENT));
     });
 
   // A radius or font strut holds that is not one of ours stays a choice.
@@ -470,7 +469,7 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
           <Group
             id="brand-font"
             title="Font"
-            hint="Only fonts installed on each person’s computer show."
+            hint="Avenir Next shows on Apple devices only."
           >
             <div role="radiogroup" aria-labelledby="brand-font" className="grid gap-2 @md:grid-cols-2">
               {fonts.map((f) => {

@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+/* The fonts strut ships for a brand (src/lib/brand.ts FONTS), by the names a
+   brand gives them, for the branding page's choices and preview. SIL OFL:
+   public/fonts/LICENSES.txt. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/fonts/figtree.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/instrument-sans.woff2") format("woff2");
+}
+
 /* Warm paper and ink. Neutrals do the work; clay is the one accent.
    Moss = ready, ochre = needs attention. Red is kept for destructive actions. */
 :root {

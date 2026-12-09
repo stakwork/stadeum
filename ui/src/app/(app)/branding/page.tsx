@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { PageHeader } from "@/components/page-header";
-import { isAssistant, launcherOrder } from "@/lib/apps";
+import { launcherOrder } from "@/lib/apps";
 import { requireAdmin } from "@/lib/session";
 import { BrandUnsupportedError, getBrand, listApps, type StrutBrand } from "@/lib/strut/client";
 import { orgLogo } from "@/lib/org-logo";
@@ -28,11 +28,7 @@ export default async function BrandingPage() {
     }),
     listApps()
       .then((all) =>
-        launcherOrder(all).map((a) => ({
-          name: a.name,
-          title: a.title,
-          assistant: isAssistant(a.name),
-        })),
+        launcherOrder(all).map((a) => ({ name: a.name, title: a.title })),
       )
       .catch((err: unknown) => {
         console.warn(`[branding] GET /apps failed: ${err instanceof Error ? err.message : String(err)}`);
