@@ -469,7 +469,7 @@ export function BrandForm({ saved: initial, apps = [] }: { saved: StrutBrand; ap
           <Group
             id="brand-font"
             title="Font"
-            hint="Avenir Next shows on Apple devices only."
+            hint="Avenir Next and Rounded show on Apple devices only."
           >
             <div role="radiogroup" aria-labelledby="brand-font" className="grid gap-2 @md:grid-cols-2">
               {fonts.map((f) => {

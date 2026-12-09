@@ -289,15 +289,19 @@ export const RADII: ReadonlyArray<{ name: string; value: string | undefined; px:
  * The fonts a brand can pick. An app's page loads no font from the network:
  * strut ships Inter, Figtree and Instrument Sans and sends the one a brand
  * names with its styles (strut's src/brand.ts `SHIPPED_FONTS`; this page
- * draws them from public/fonts); Avenir Next is Apple's, so elsewhere the
- * system's sans shows. Default is the kit's: the system font.
+ * draws them from public/fonts); the rest are the viewer's own, and Avenir
+ * Next and Rounded are Apple's, so elsewhere the system's sans shows.
+ * Default is the kit's: the system font.
  */
 export const FONTS: ReadonlyArray<{ name: string; value: string | undefined }> = [
   { name: "Default", value: undefined },
+  { name: "System sans", value: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
   { name: "Avenir Next", value: '"Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif' },
   { name: "Inter", value: "Inter, ui-sans-serif, system-ui, sans-serif" },
   { name: "Figtree", value: "Figtree, ui-sans-serif, system-ui, sans-serif" },
   { name: "Instrument Sans", value: '"Instrument Sans", ui-sans-serif, system-ui, sans-serif' },
+  { name: "Rounded", value: 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif' },
+  { name: "Mono", value: 'ui-monospace, "SF Mono", Menlo, monospace' },
 ];
 
 // ── the page's colors ───────────────────────────────────────────────────
