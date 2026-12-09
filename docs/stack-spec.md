@@ -223,7 +223,7 @@ checked".
   the same release.
 - Volume `/app/data`.
 - Env: `BIFROST_ADMIN_USER=admin`, `BIFROST_ADMIN_PASS` (bcrypted on first
-  boot into `/app/data`), `BIFROST_PROVISIONING_TOKEN=${SHARED_API_TOKEN}`,
+  boot into `/app/data`), `BIFROST_PROVISIONING_TOKEN` ("The box's keys"),
   `BIFROST_PLUGIN_REDIS_URL`, `NEO4J_HTTP_URL`, `NEO4J_PASSWORD`. No
   provider key: an admin sets each on stadeum's Models page, which writes it
   to bifrost's config store, the only place it lives (`docs/models.md`).
@@ -280,7 +280,7 @@ checked".
   Evidence, Concept and its `Strut*` types, stakwork/strut#536) and agents
   and apps add theirs at runtime. Strut no longer carries Jarvis's library
   (stakwork/strut#543).
-- `STRUT_API_KEY=${SHARED_API_TOKEN}`: every route needs it, or a session
+- `STRUT_API_KEY` ("The box's keys"): every route needs it, or a session
   cookie. It never reaches a browser.
 - `STRUT_SECRET_KEY`, generated: encrypts strut's secret stores
   (`secrets.json`, and the delegations in `mothership.json`). Losing it loses
@@ -290,8 +290,10 @@ checked".
   bifrost's flags.
 - `STRUT_MOTHERSHIP_GRANTS_URL=http://stadeum-ui:3000/api/mothership/keys`:
   where strut asks for a grant's key, when a step grants model calls to a
-  machine outside strut (a pod), with the deployment key (`docs/models.md`,
-  "A grant's key"). A strut from before grants ignores it.
+  machine outside strut (a pod), with `STRUT_MOTHERSHIP_GRANTS_TOKEN`
+  (`docs/models.md`, "A grant's key"). A strut from before grants ignores
+  it; one from before the grants key sends `STRUT_API_KEY`, which
+  stadeum-ui takes only while the grants key is unset.
 - `CONNECT_URL=http://stadeum-ui:3000` and `CONNECT_TOKEN`, the secret
   strut and stadeum-ui share: strut refreshes a person's secret whose
   access token expires (`GOOGLE_TOKEN`) at stadeum-ui's
@@ -381,7 +383,8 @@ checked".
   `start_period` 180 s: the first boot seeds the schema and ontology and
   fetches the embedding model before it listens.
 - strut's default server empties its own `process.env` after boot
-  (`STRUT_ENV_SCRUB`), so a step cannot read the deployment key.
+  (`STRUT_ENV_SCRUB`), and its secrets answer a step nothing for strut's own
+  keys, so a step cannot read strut's key by name.
 
 ### voice
 - `sphinxlightning/sphinx-voice:${VOICE_TAG:-stable}` (Docker Hub), run as
@@ -411,8 +414,8 @@ checked".
   true, voice }`. Each turn runs strut's orchestrator as the person
   (`x-strut-actor`, on the session `<person>/voice/<call>`), so what is said
   lands in the assistant's conversation; speech goes through strut's
-  `/audio/transcribe` and `/audio/speak` with the deployment key
-  (`STRUT_API_KEY=${SHARED_API_TOKEN}`). strut posts a turn's end back to
+  `/audio/transcribe` and `/audio/speak` with strut's key
+  (`STRUT_API_KEY`). strut posts a turn's end back to
   `CALLBACK_URL_BASE=http://voice:8080`.
 - **End-to-end encrypted.** Both sides key the room with the key STRING's
   UTF-8 bytes (LiveKit's PBKDF2, salt `LKFrameEncryptionKey`), not its
@@ -567,7 +570,7 @@ checked".
   as Support (strut `plans/support-chat.md`, ruling 3 and §9). The host
   key is in strut's container too (`STRUT_HOST_KEYS`): with it a shell
   could hand strut a DM as any worker. That adds nothing: the same shell
-  holds the deployment key, which signs anyone in. So is the callback
+  holds strut's key, which signs anyone in. So is the callback
   token, in the address strut posts each turn's end to: with it a shell
   could make Jamie post in a linked tribe. That adds nothing either: what
   Jamie posts there is already an agent's words, and every post's price
@@ -608,7 +611,7 @@ checked".
 - `STRUT_URL=http://strut:3000` (every API call) and
   `STRUT_PUBLIC_URL=https://strut.${HOST}` (the frame).
 - One strut client, `ui/src/lib/strut/client.ts`, with
-  `Authorization: Bearer <SHARED_API_TOKEN>`: `GET /health` (Status),
+  `Authorization: Bearer <STRUT_API_KEY>`: `GET /health` (Status),
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
   connect seam's), `POST /auth/ticket` (the frame, and
@@ -1183,8 +1186,8 @@ checked".
   (`ops/Dockerfile.dockerignore`).
 - **No port.** It starts every connection itself: stadeum-ui
   (`STADEUM_UI_URL`) for its settings and to post back, strut (`STRUT_URL`)
-  for the health check, both with `SHARED_API_TOKEN` as
-  Bearer. Healthcheck: a heartbeat file its loop writes every 15 s.
+  for the health check, with `STADEUM_OPS_TOKEN` and `STRUT_API_KEY` as
+  Bearer ("The box's keys"). Healthcheck: a heartbeat file its loop writes every 15 s.
 - **The Docker socket**, mounted here and nowhere else. ops drives the
   containers with `docker compose`, run against the files and env file the
   stack was started with: compose's own labels on ops's container
@@ -1215,7 +1218,7 @@ restic's password are encrypted under `STADEUM_ENCRYPTION_KEY`, as the org
 key is.
 
 **The contract** (`ops/src/contract.ts`, copied in
-`ui/src/lib/ops/contract.ts`), every call by ops, with the deployment key:
+`ui/src/lib/ops/contract.ts`), every call by ops, with `STADEUM_OPS_TOKEN`:
 
 | Method | Path | |
 | --- | --- | --- |
@@ -1664,13 +1667,33 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   (`arn:aws:logs:REGION:ACCOUNT:log-group:stadeum:*`; CreateLogGroup on the
   group itself). Docker 20.10+ is not required.
 
-## The shared token
+## The box's keys
 
-`SHARED_API_TOKEN` is the deployment key: bifrost's
-`BIFROST_PROVISIONING_TOKEN` (Bearer on `/_plugin/*`) and strut's
-`STRUT_API_KEY`, which also signs strut's session cookies and tickets
-(rotating it ends every session). `scripts/init-env.sh` generates it. In
-sphinx-swarm it was boltwall's `stakwork_secret`.
+One key per door, so holding one opens nothing else. `scripts/init-env.sh`
+generates each; none reaches a browser.
+
+| Key | Opens | Held by |
+| --- | --- | --- |
+| `STRUT_API_KEY` | strut's every route; it also signs strut's session cookies, tickets, invites and file links (rotating it ends every session) | strut, voice, ops (strut's `/health`), stadeum-ui |
+| `BIFROST_PROVISIONING_TOKEN` | bifrost's `/_plugin/*`, which hands out bifrost's admin login | bifrost, bootstrap, stadeum-ui |
+| `STADEUM_OPS_TOKEN` | stadeum-ui's `/api/ops/*`, which hands ops the backup credentials | ops, stadeum-ui |
+| `STRUT_MOTHERSHIP_GRANTS_TOKEN` | stadeum-ui's `/api/mothership/keys`, a grant's model key | strut, stadeum-ui |
+
+strut holds neither bifrost's key nor ops's: a step that read strut's env
+(strut hides its own keys from steps, but a step is code in strut's
+process) could open strut, and ask for grants on a person's budget,
+never bifrost's admin or the backups. `scripts/install-test.sh` checks the
+stack file hands each key to its holders alone.
+
+Until 2026-12, one `SHARED_API_TOKEN` was all four (in sphinx-swarm it was
+boltwall's `stakwork_secret`). A box from then keeps it: the stack falls
+back to it for any key `.env` lacks, and `init-env.sh`, which a fleet
+Update runs (install.sh), gives the box the keys, `STRUT_API_KEY` with
+`SHARED_API_TOKEN`'s value, so the sessions and invites strut signed stay
+good, and the other three new. To rotate strut's key as well (it may have
+leaked), delete the `SHARED_API_TOKEN` line, set `STRUT_API_KEY` empty in
+`.env` and run `init-env.sh` again: everyone signs in again, and invite
+links are made again.
 
 ## Where it came from
 

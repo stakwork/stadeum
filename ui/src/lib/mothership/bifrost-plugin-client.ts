@@ -15,8 +15,8 @@ import type {
 } from "./types";
 
 /**
- * Client for the gateway plugin's `/_plugin/*` routes (Bearer provisioning
- * token = `SHARED_API_TOKEN`). Ported from Hive
+ * Client for the gateway plugin's `/_plugin/*` routes (Bearer
+ * `BIFROST_PROVISIONING_TOKEN`). Ported from Hive
  * `src/services/bifrost/BifrostPluginClient.ts`, minus the Hive callback;
  * `getAdminCredentials` comes from Hive `bootstrap.ts`.
  */

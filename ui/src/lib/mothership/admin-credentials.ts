@@ -13,14 +13,17 @@ import type { BifrostAdminCreds } from "./types";
 
 export class MothershipConfigError extends Error {}
 
-export function requireSharedToken(): string {
-  const token = env.sharedToken();
-  if (!token) throw new MothershipConfigError("SHARED_API_TOKEN is not set");
+/** strut's admin key, for the strut client (lib/strut/client.ts). */
+export function requireStrutKey(): string {
+  const token = env.strutApiKey();
+  if (!token) throw new MothershipConfigError("STRUT_API_KEY is not set");
   return token;
 }
 
 export function pluginClient(): BifrostPluginClient {
-  return new BifrostPluginClient({ baseUrl: env.bifrostUrl(), provisioningToken: requireSharedToken() });
+  const token = env.bifrostProvisioningToken();
+  if (!token) throw new MothershipConfigError("BIFROST_PROVISIONING_TOKEN is not set");
+  return new BifrostPluginClient({ baseUrl: env.bifrostUrl(), provisioningToken: token });
 }
 
 export async function bifrostAdminCreds(): Promise<BifrostAdminCreds> {

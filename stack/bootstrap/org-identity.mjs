@@ -26,7 +26,8 @@ const need = (name) => {
 
 const KEY_FILE = env("STADEUM_ORG_KEY_FILE", "/org/org-key.json");
 const BIFROST_URL = env("BIFROST_URL", "http://bifrost:8181").replace(/\/+$/, "");
-const TOKEN = need("SHARED_API_TOKEN");
+// bifrost's /_plugin/* key; SHARED_API_TOKEN is the one key a box had before it.
+const TOKEN = env("BIFROST_PROVISIONING_TOKEN") || env("SHARED_API_TOKEN") || need("BIFROST_PROVISIONING_TOKEN");
 const SLUG = env("STADEUM_ORG_SLUG", "org");
 const ORG_ID = `stadeum_${SLUG}`;
 const REALM_ID = SLUG;
@@ -114,7 +115,7 @@ function ensureOrgKey() {
   return { orgId: ORG_ID, pubkey };
 }
 
-// ── bifrost /_plugin/* (Bearer SHARED_API_TOKEN) ─────────────────────────
+// ── bifrost /_plugin/* (Bearer BIFROST_PROVISIONING_TOKEN) ─────────────────────────
 async function plugin(method, path, body) {
   const res = await fetch(`${BIFROST_URL}${path}`, {
     method,

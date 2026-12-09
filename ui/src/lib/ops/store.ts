@@ -15,7 +15,7 @@ import { ASKED, updatesNow, type Asked, type AskedRow, type UpdatesNow } from ".
  * status and history it posts back, and the admin's requests. The backup
  * credentials and restic's password are encrypted under
  * STADEUM_ENCRYPTION_KEY, as the org key is; ops gets them, decrypted,
- * only through `/api/ops/settings` with the deployment key.
+ * only through `/api/ops/settings` with ops's key (STADEUM_OPS_TOKEN).
  */
 
 const ID = "ops";

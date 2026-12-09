@@ -18,6 +18,8 @@ ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 PROJECT="${COMPOSE_PROJECT_NAME:-stadeum}"
 
 val() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
+# One of the box's keys, else SHARED_API_TOKEN: the one key a box had before them.
+key() { local v; v=$(val "$1"); [ -n "$v" ] || v=$(val SHARED_API_TOKEN); printf %s "$v"; }
 
 exec docker run --rm \
   --network "${PROJECT}_default" \
@@ -25,7 +27,8 @@ exec docker run --rm \
   -v "${PROJECT}_org:/org:ro" \
   -v "$ROOT/scripts/e2e:/e2e" \
   -w /e2e \
-  -e SHARED_API_TOKEN="$(val SHARED_API_TOKEN)" \
+  -e STRUT_API_KEY="$(key STRUT_API_KEY)" \
+  -e BIFROST_PROVISIONING_TOKEN="$(key BIFROST_PROVISIONING_TOKEN)" \
   -e BIFROST_ADMIN_PASS="$(val BIFROST_ADMIN_PASS)" \
   -e STADEUM_ENCRYPTION_KEY="$(val STADEUM_ENCRYPTION_KEY)" \
   -e HOST="$(val HOST)" \

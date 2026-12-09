@@ -5,7 +5,7 @@ import { startVoiceCall } from "@/lib/strut/client";
 /**
  * `POST /api/calls { key, voice?, artifacts? }`: a voice call with Jamie for the person
  * signed in (strut `specs/API.md` §15.2). The browser makes the call's key;
- * this hands it to strut `POST /voice/calls` with the deployment key and the
+ * this hands it to strut `POST /voice/calls` with strut's key and the
  * person as `x-strut-actor`, and answers with what strut answered: the
  * LiveKit room Jamie joined with the key (`lib/calls.ts`), or the refusal.
  *

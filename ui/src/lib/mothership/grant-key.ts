@@ -10,7 +10,7 @@ import { desiredGrants, ensureVirtualKey } from "./virtual-key";
 /**
  * A grant's key: a virtual key for a machine outside strut that strut has
  * granted model calls, such as a pod's apps (stakwork/pods PLAN.md §3.2).
- * Strut asks with the deployment key and the person's actor
+ * Strut asks with STRUT_MOTHERSHIP_GRANTS_TOKEN and the person's actor
  * (`/api/mothership/keys`). The key is made under that person's customer,
  * so their budget pays; it may call the org's models, as their own key
  * may; and the gateway refuses it past its own budget, the cap strut gives,

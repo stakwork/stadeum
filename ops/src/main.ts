@@ -52,12 +52,17 @@ const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 async function main(argv: string[]): Promise<number> {
   const [cmd = "run", arg] = argv;
   const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
-  const token = process.env.SHARED_API_TOKEN?.trim();
-  if (!token) throw new Error("SHARED_API_TOKEN is not set");
+  // One key per door (docs/stack-spec.md, "The box's keys"); SHARED_API_TOKEN
+  // is the one key a box had for both before them.
+  const key = (name: string) => {
+    const v = process.env[name]?.trim() || process.env.SHARED_API_TOKEN?.trim();
+    if (!v) throw new Error(`${name} is not set`);
+    return v;
+  };
   const project = await discover(run);
   const stack = new ComposeStack(project, run);
-  const strut = new Strut(process.env.STRUT_URL ?? "http://strut:3000", token);
-  const stadeum = new Stadeum(process.env.STADEUM_UI_URL ?? "http://stadeum-ui:3000", token);
+  const strut = new Strut(process.env.STRUT_URL ?? "http://strut:3000", key("STRUT_API_KEY"));
+  const stadeum = new Stadeum(process.env.STADEUM_UI_URL ?? "http://stadeum-ui:3000", key("STADEUM_OPS_TOKEN"));
   const version = process.env.STADEUM_VERSION ?? "dev";
   const ops = new Ops({
     stack,
