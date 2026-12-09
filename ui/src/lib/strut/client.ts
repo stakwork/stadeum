@@ -25,6 +25,28 @@ export class StrutHttpError extends Error {
   }
 }
 
+/** Strut never answered: the request timed out, was refused, or failed on the way. `reason` says which, in words a person can read. */
+export class StrutUnreachableError extends Error {
+  constructor(
+    method: string,
+    path: string,
+    public readonly reason: string,
+    cause?: unknown,
+  ) {
+    super(`${method} ${path} failed: ${reason}`, { cause });
+    this.name = "StrutUnreachableError";
+  }
+}
+
+/** A fetch failure's cause, plainly: a timeout, a refused connection, or the system's own code or message. */
+function reasonOf(err: unknown, timeoutMs: number): string {
+  const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return `timed out after ${timeoutMs / 1000}s`;
+  const code = e?.cause?.code;
+  if (code === "ECONNREFUSED") return "connection refused";
+  return code ?? e?.cause?.message ?? e?.message ?? String(err);
+}
+
 /** Strut answered 404 for `/llm/delegations`: it runs without `STRUT_MOTHERSHIP=1`. */
 export class DelegationsUnsupportedError extends Error {
   constructor(base: string) {
@@ -48,6 +70,8 @@ async function strutFetch(method: Method, path: string, body?: unknown, timeoutM
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
+  }).catch((err: unknown) => {
+    throw new StrutUnreachableError(method, path, reasonOf(err, timeoutMs), err);
   });
 }
 
@@ -248,6 +272,11 @@ export async function listDeploymentSecretNames(): Promise<string[]> {
  * than that, and then only when it is done, after building each app.
  */
 export const PACKAGE_WRITE_TIMEOUT_MS = 300_000;
+/**
+ * `GET /packages` folds every package's status (what it is missing, what is
+ * edited), slow work on a loaded box: it gets a minute, not the default ten seconds.
+ */
+export const PACKAGE_LIST_TIMEOUT_MS = 60_000;
 /** Strut gives each index 15 s to answer a search or a card read. */
 const PACKAGE_READ_TIMEOUT_MS = 30_000;
 
@@ -403,9 +432,13 @@ function readImages(v: unknown): DeclaredImage[] {
 }
 const packagePath = (pkg: string) => `/packages/${pkg.split("/").map(encodeURIComponent).join("/")}`;
 
-/** `GET /packages`: what is installed, a fold over strut's workspace. */
-export async function listPackages(): Promise<InstalledPackage[]> {
-  const res = await strutFetch("GET", "/packages");
+/**
+ * `GET /packages`: what is installed, a fold over strut's workspace.
+ * `light`: ask strut to leave out the slow per-package status (`?light=1`);
+ * a strut that doesn't know the flag answers in full, so it is always safe.
+ */
+export async function listPackages(opts: { light?: boolean } = {}): Promise<InstalledPackage[]> {
+  const res = await strutFetch("GET", opts.light ? "/packages?light=1" : "/packages", undefined, PACKAGE_LIST_TIMEOUT_MS);
   if (!res.ok) await fail("GET", "/packages", res);
   const { packages } = (await res.json()) as { packages?: unknown };
   if (!Array.isArray(packages)) throw new Error("GET /packages returned no packages list");
@@ -506,7 +539,7 @@ const readIndex = (i: Record<string, unknown>): PackageIndex => {
 
 /** `GET /packages/indexes`: the indexes strut follows, in order: a name resolves through the first whose card lists its publisher. */
 export async function listPackageIndexes(): Promise<PackageIndex[]> {
-  const res = await strutFetch("GET", "/packages/indexes");
+  const res = await strutFetch("GET", "/packages/indexes", undefined, PACKAGE_LIST_TIMEOUT_MS);
   if (!res.ok) await fail("GET", "/packages/indexes", res);
   const { indexes } = (await res.json()) as { indexes?: unknown };
   if (!Array.isArray(indexes)) throw new Error("GET /packages/indexes returned no indexes list");
