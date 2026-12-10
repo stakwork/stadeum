@@ -1037,9 +1037,15 @@ checked".
   `plans/index-listing.md`). What the box publishes, on its own page beside
   Apps and Packages; Packages keeps what the box takes from others. At the
   top, the box's **publisher name**, the first part of every package it
-  lists, in a field an admin saves (`PUT /publisher { name }`,
-  `nameBox`). With none saved the field holds the name the first listing
-  would save: the first segment most of the box's packages share. The name
+  lists and of everything made here that has a name of its own
+  (`peel/contract-review`), in a field an admin saves (`PUT /publisher
+  { name }`, `nameBox`). A box has one from its first minutes: its own
+  name, the first part of its address (`peel` for peel.stadeum.ai, made to
+  fit strut's rule), which upkeep gives a box whose strut has none, a new
+  one or one set up before (`ui/src/lib/publisher-name.ts`). It never
+  changes a name strut has. Until upkeep has run, or on a box with no name
+  to give (`localhost`, an IP address), the field holds the name the first
+  listing would save: the first segment most of the box's packages share. The name
   stays as it is while an index lists the box under it or holds its
   request, since the row would be left on the index under the old name:
   Take off, or Withdraw, comes first. A name none of the box's packages
