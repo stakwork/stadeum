@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { admit } from "@/lib/access";
@@ -7,6 +9,15 @@ import { ensureDelegation, isPastHalfLife } from "./delegation";
 import { ensureOrgTrust } from "./trust";
 
 let fake: FakeStack;
+
+/** An address nothing listens on: a port the system just handed out, then closed. */
+async function closedPortUrl(): Promise<string> {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return `http://127.0.0.1:${port}`;
+}
 
 beforeAll(async () => {
   fake = await startFakeStack();
@@ -97,18 +108,60 @@ describe("ensureDelegation", () => {
     expect(r.status).toBe("pushed");
   });
 
-  it("never throws: an unreachable strut is recorded as failed", async () => {
+  it("never throws: a strut that doesn't answer (5xx, refused) leaves the last result", async () => {
     const user = await db.user.findUniqueOrThrow({ where: { email: "ada@acme.test" } });
+    const before = await db.mothershipUser.findUniqueOrThrow({ where: { userId: user.id } });
+    expect(before.delegationStatus).toBe("pushed");
+
     fake.state.down.strut = true;
     try {
-      const r = await ensureDelegation(user);
-      expect(r.status).toBe("failed");
-      const row = await db.mothershipUser.findUniqueOrThrow({ where: { userId: user.id } });
-      expect(row.delegationStatus).toBe("failed");
-      expect(row.delegationError).toContain("503");
+      const r = await ensureDelegation(user, { force: true });
+      expect(r.status).toBe("unreachable");
+      expect(r.error).toContain("503");
     } finally {
       fake.state.down.strut = false;
     }
+
+    const saved = process.env.STRUT_URL;
+    process.env.STRUT_URL = await closedPortUrl();
+    try {
+      const r = await ensureDelegation(user);
+      expect(r.status).toBe("unreachable");
+      expect(r.error).toContain("connection refused");
+    } finally {
+      process.env.STRUT_URL = saved;
+    }
+
+    expect(await db.mothershipUser.findUniqueOrThrow({ where: { userId: user.id } })).toEqual(before);
+  });
+
+  it("a new person strut doesn't answer for gets no row: still setting up", async () => {
+    const user = await db.user.create({ data: { email: "bea@acme.test", actor: "bea-test" } });
+    const saved = process.env.STRUT_URL;
+    process.env.STRUT_URL = await closedPortUrl();
+    try {
+      expect((await ensureDelegation(user)).status).toBe("unreachable");
+    } finally {
+      process.env.STRUT_URL = saved;
+    }
+    const row = await db.mothershipUser.findUnique({ where: { userId: user.id } });
+    expect(row?.delegationStatus ?? null).toBeNull();
+  });
+
+  it("a delegation strut refuses is recorded as failed", async () => {
+    const user = await db.user.findUniqueOrThrow({ where: { email: "ada@acme.test" } });
+    const trusted = fake.state.trust.get("stadeum_acme")!;
+    fake.state.trust.delete("stadeum_acme");
+    try {
+      const r = await ensureDelegation(user, { force: true });
+      expect(r.status).toBe("failed");
+      const row = await db.mothershipUser.findUniqueOrThrow({ where: { userId: user.id } });
+      expect(row.delegationStatus).toBe("failed");
+      expect(row.delegationError).toContain("400");
+    } finally {
+      fake.state.trust.set("stadeum_acme", trusted);
+    }
+    expect((await ensureDelegation(user, { force: true })).status).toBe("pushed");
   });
 
   it("not-configured when there is no shared token", async () => {
