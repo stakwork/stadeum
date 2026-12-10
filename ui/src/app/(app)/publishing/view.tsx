@@ -387,6 +387,33 @@ function Mark({ mark }: { mark: keyof typeof MARKS }) {
   return <span className={`rounded-md px-1.5 py-px font-sans text-[12px] ${MARKS[mark]}`}>{mark}</span>;
 }
 
+/** How many changes a row shows before Show all. */
+const EDITS_SHOWN = 12;
+
+/** What changed here, the first few until Show all: a package can have dozens. */
+function Edits(props: { pkg: string; edits: ReturnType<typeof repoEdits> }) {
+  const [all, setAll] = useState(false);
+  const many = props.edits.length > EDITS_SHOWN;
+  const shown = many && !all ? props.edits.slice(0, EDITS_SHOWN) : props.edits;
+  return (
+    <ul aria-label="Changed here" className="flex flex-wrap gap-x-3 gap-y-1.5 text-[13px] text-ink-2">
+      {shown.map((e) => (
+        <li key={`${e.kind}:${e.name}`} className="inline-flex items-center gap-1.5" title={`${e.kind} ${e.name}`}>
+          <span className="font-mono">{shortName(props.pkg, e.name)}</span>
+          <Mark mark={e.mark} />
+        </li>
+      ))}
+      {many && (
+        <li className="inline-flex items-center">
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="text-ink-3 underline decoration-rule-strong underline-offset-2 hover:text-ink hover:decoration-ink-3">
+            {all ? "Show less" : `Show all ${props.edits.length}`}
+          </button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
 /**
  * One package: the repo and branch, the commit installed, what changed
  * here since, and Commit…, Pull and Close.
@@ -459,16 +486,7 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
         </span>
       </div>
 
-      {edits.length > 0 && (
-        <ul aria-label="Changed here" className="flex flex-wrap gap-x-3 gap-y-1.5 text-[13px] text-ink-2">
-          {edits.map((e) => (
-            <li key={`${e.kind}:${e.name}`} className="inline-flex items-center gap-1.5" title={`${e.kind} ${e.name}`}>
-              <span className="font-mono">{shortName(r.package, e.name)}</span>
-              <Mark mark={e.mark} />
-            </li>
-          ))}
-        </ul>
-      )}
+      {edits.length > 0 && <Edits pkg={r.package} edits={edits} />}
 
       {conflict ? (
         <div className="rounded-[12px] bg-warn-soft px-4 py-3 text-[13.5px] text-ink-2">

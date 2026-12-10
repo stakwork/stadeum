@@ -283,6 +283,22 @@ describe("a package edited here", () => {
     expect(repoWhere(r.repo)).toBe("github.com/acme/tools#package");
   });
 
+  it("shows the first dozen changes and Show all, and every change when there are few", async () => {
+    await edit();
+    const flows = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: "workflow", name: `${CANVAS}/flow-${String(i).padStart(2, "0")}` }));
+    Object.assign(opened(), { forked: flows(61) });
+    let html = await page();
+    expect(html).toContain("61 changes");
+    expect(html).toContain("flow-11");
+    expect(html).not.toContain("flow-12");
+    expect(html).toMatch(/<button [^>]*aria-expanded="false"[^>]*>Show all 61<\/button>/);
+
+    Object.assign(opened(), { forked: flows(12) });
+    html = await page();
+    expect(html).toContain("flow-11");
+    expect(html).not.toContain("Show all");
+  });
+
   it("closes it: what it installed stays, and can be uninstalled then", async () => {
     await edit();
     expect(await closeRepo(CANVAS)).toEqual({});
