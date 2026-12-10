@@ -1,6 +1,13 @@
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { DelegationsUnsupportedError, listDelegations, putDelegation, type DelegationSummary } from "@/lib/strut/client";
+import {
+  DelegationsUnsupportedError,
+  listDelegations,
+  putDelegation,
+  StrutHttpError,
+  StrutUnreachableError,
+  type DelegationSummary,
+} from "@/lib/strut/client";
 import { MothershipConfigError } from "./admin-credentials";
 import { STRUT_DELEGATION_TTL_SECONDS } from "./constants";
 import { ensureOrgKeys, ensureUserKeys } from "./keys";
@@ -26,7 +33,13 @@ export type DelegationStatus =
   /** SHARED_API_TOKEN (or similar) missing: nothing to talk to. */
   | "not-configured"
   /** Attempted and failed; the error is recorded. */
-  | "failed";
+  | "failed"
+  /**
+   * Strut didn't answer (refused, timed out, or a 5xx): that says nothing
+   * about this person's delegation, so nothing is recorded and the last
+   * result stands. Never stored.
+   */
+  | "unreachable";
 
 export interface DelegationResult {
   status: DelegationStatus;
@@ -67,7 +80,9 @@ export async function pushDelegation(user: DelegationUser): Promise<DelegationSu
  * One `GET /llm/delegations`; mint + push only when missing, past half
  * its life, or not a macaroon v2 (one minted before the cutover, which
  * the mothership gateway refuses). Never throws. The outcome is recorded on the person's
- * MothershipUser row for their page.
+ * MothershipUser row for their page, except when Strut didn't answer
+ * (`unreachable`): a box's update starts this UI before Strut is up, and a
+ * Strut that is restarting says nothing about anyone's delegation.
  */
 export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force?: boolean } = {}): Promise<DelegationResult> {
   return withLock(`delegation:${user.id}`, async () => {
@@ -86,6 +101,9 @@ export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force
         result = { status: "unsupported", actor: user.actor, error: err.message };
       } else if (err instanceof MothershipConfigError) {
         result = { status: "not-configured", actor: user.actor, error: err.message };
+      } else if (didNotAnswer(err)) {
+        console.warn(`[mothership] delegation for ${user.actor} not checked: ${err.message}`);
+        return { status: "unreachable", actor: user.actor, error: err.message };
       } else {
         const message = err instanceof Error ? err.message : String(err);
         console.warn(`[mothership] delegation for ${user.actor} failed: ${message}`);
@@ -97,6 +115,11 @@ export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force
     );
     return result;
   });
+}
+
+/** Strut never answered, or failed on its own side (5xx): it is restarting or slow. */
+function didNotAnswer(err: unknown): err is Error {
+  return err instanceof StrutUnreachableError || (err instanceof StrutHttpError && err.status >= 500);
 }
 
 async function record(userId: string, r: DelegationResult, now: Date) {

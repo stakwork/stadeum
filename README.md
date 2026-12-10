@@ -268,7 +268,9 @@ admins only) and strut's apps.
 - Mothership: `ui/src/lib/mothership/` (ported from Hive). It calls
   `ensureOrgTrust()` at install and `ensureDelegation(user)` per person;
   sign-in calls the latter too, and a 6-hourly pass renews every delegation.
-  The org key is made by the stack's `bootstrap` service, not the UI: see
+  Each check's result is what Members and Account show ("Ready", "Not
+  ready"); a check Strut doesn't answer (restarting, slow) records nothing,
+  so the last result stands. The org key is made by the stack's `bootstrap` service, not the UI: see
   "Org identity file" in `docs/mothership-spec.md` (the UI must import it).
 - Config: `ui/.env.example`. Local run without the stack:
 
