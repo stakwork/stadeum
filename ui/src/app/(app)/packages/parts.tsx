@@ -15,6 +15,27 @@ export const small =
   "inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-rule-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:border-ink-3 disabled:pointer-events-none disabled:opacity-50";
 export const empty = "rounded-xl border border-dashed border-dash px-5 py-6 text-[14px] text-ink-2";
 
+/** Each package's full status, read in the background (`/api/packages/status`): the keys it still needs, and how many changes were made here. */
+export type PackageStatus = { needs: Record<string, string[]>; changes: Record<string, number> };
+
+/** The full status, read after the page drew from the light list; `reload` reads it again (after a Commit…). Null while it is read, or when it failed. */
+export function usePackageStatus(): { status: PackageStatus | null; failed: boolean; reload: () => void } {
+  const [status, setStatus] = useState<PackageStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch("/api/packages/status", { signal: ctl.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]>; changes?: Record<string, number> }>) : Promise.reject(new Error(String(r.status)))))
+      .then((r) => setStatus({ needs: r.needs, changes: r.changes ?? {} }))
+      .catch(() => {
+        if (!ctl.signal.aborted) setFailed(true);
+      });
+    return () => ctl.abort();
+  }, [n]);
+  return { status, failed, reload: () => setN((x) => x + 1) };
+}
+
 /** One key a package reads: write-only, it goes to strut's store and is never shown again. */
 export function SecretField({ name, onSaved }: { name: string; onSaved?: () => void }) {
   const [value, setValue] = useState("");

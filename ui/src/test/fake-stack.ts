@@ -60,7 +60,7 @@ import { decodeToken, verify } from "gatekey";
 import { brandStyles } from "@/lib/brand";
 import type { AccountLink, StrutBrand } from "@/lib/strut/client";
 import { brandProblem, normalizeBrand } from "./strut-brand";
-import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, type FakeTeam } from "./strut-pushes";
+import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, releaseDigest, type FakeTeam } from "./strut-pushes";
 import {
   fakeIndexes,
   fakeRepos,
@@ -380,7 +380,13 @@ export interface FakeState {
   /** What each linked Stadeum keeps on its latest, by strut's peer id: what Find lists of it and a subscription through it installs. */
   peerCatalogs: Map<string, FakeRelease[]>;
   /** What is edited, made or set aside here, by package (strut `PackageChange`): the full `GET /packages` says it, never the light one. */
-  changesHere: Map<string, Array<{ kind: string; name: string; change: "edited" | "new" | "set-aside" }>>;
+  changesHere: Map<string, Array<{ kind: string; name: string; change: "edited" | "new" | "set-aside"; locked?: true; replaces?: true }>>;
+  /** Each linked Stadeum's own answer to a Commit… sent there: what it does with a change, or that it isn't answering. Absent: takes none ("off"). */
+  peerSettings: Map<string, { membersPush?: "off" | "review" | "on"; down?: boolean }>;
+  /** The commit message an agent saved for a package's edits (`package/commit-message`): a Commit… starts from it, and spends it. */
+  commitMessages: Map<string, string>;
+  /** Each `POST /packages/:publisher/:name/commit` as it came: who, and the body. */
+  commits: Array<{ package: string; actor?: string; body: unknown }>;
   /** The declared images that answer on strut's network (`requires.images` by name): the rest are `missing.images`. */
   imagesAnswering: Set<string>;
   customers: Array<{
@@ -649,6 +655,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     packagesOmitMissing: false,
     peerCatalogs: new Map(),
     changesHere: new Map(),
+    peerSettings: new Map(),
+    commitMessages: new Map(),
+    commits: [],
     imagesAnswering: new Set(),
     customers: [],
     calls: [],
@@ -1815,6 +1824,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (path === "/packages/subscriptions" && m === "GET") return send(res, 200, { subscriptions: state.subscriptions.map(subscriptionInfo) });
     const sub = path.match(/^\/packages\/subscriptions\/([^/]+)(\/sync)?$/);
     if (sub) return subscriptionRoute(res, m, decodeURIComponent(sub[1]!), !!sub[2], url, body, actor);
+    const commit = path.match(/^\/packages\/([^/]+)\/([^/]+)\/commit$/);
+    if (commit) return commitRoute(res, m, `${decodeURIComponent(commit[1]!)}/${decodeURIComponent(commit[2]!)}`, body, actor);
     const one = path.match(/^\/packages\/([^/]+)\/([^/]+)$/);
     if (one && m === "DELETE") {
       const pkg = `${decodeURIComponent(one[1]!)}/${decodeURIComponent(one[2]!)}`;
@@ -1835,6 +1846,88 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return send(res, 200, { ok: true, package: pkg, removed, kept });
     }
     send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * Commit… for a package whose home is a strut (strut
+   * `GET|POST /packages/:publisher/:name/commit`): kept here (the box runs
+   * it from its own catalog, or made it under its name and never released
+   * it), a release onto the box's latest; followed from a linked Stadeum,
+   * sent there, which takes it (`on`), holds it for review (`review`, a
+   * 202), takes none (`off`, its 403), or isn't answering (`down`). A
+   * locked edit the team changed since (`replaces`) goes only when named.
+   */
+  function commitRoute(res: ServerResponse, m: string | undefined, pkg: string, body: any, actor: string | undefined) {
+    if (!/^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/.test(pkg)) return send(res, 400, { error: "package is publisher/name" });
+    const nextPatch = (v?: string) => {
+      const x = /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? "");
+      return x ? `${x[1]}.${x[2]}.${Number(x[3]) + 1}` : undefined;
+    };
+    const rec = state.installed.find((p) => p.release.package === pkg);
+    const sub = rec?.source?.ref.startsWith("subscription:") ? state.subscriptions.find((x) => `subscription:${x.id}` === rec.source!.ref) : undefined;
+    const changes = state.changesHere.get(pkg) ?? [];
+    const opened = state.opened.find((o) => o.package === pkg);
+    let home: { here: true } | { peer: string };
+    if (opened) return send(res, 409, { error: `package_commit_repository: ${pkg} is opened from ${opened.url}: its Commit… is POST /packages/repos/${pkg}/commit` });
+    if (sub?.here || (!rec && state.publisher?.name === pkg.split("/")[0] && changes.length)) home = { here: true };
+    else if (sub?.peer) home = { peer: sub.peer };
+    else return send(res, 409, { error: `package_commit_no_home: ${pkg} is not kept here or followed from another strut server, so no Commit… here sends it anywhere` });
+    const base = rec ? { version: rec.release.version, digest: rec.release.digest } : undefined;
+    const message = state.commitMessages.get(pkg);
+
+    if (m === "GET") {
+      if ("here" in home) return send(res, 200, { package: pkg, home, version: base ? nextPatch(base.version) : "1.0.0", ...(base ? { base } : {}), changes, ...(message ? { message } : {}) });
+      const there = state.peerSettings.get(home.peer);
+      return send(res, 200, {
+        package: pkg,
+        home,
+        ...(base ? { base } : {}),
+        changes,
+        reachable: !there?.down,
+        ...(there?.down ? {} : { membersPush: there?.membersPush ?? "off" }),
+        ...(message ? { message } : {}),
+      });
+    }
+    if (m !== "POST") return send(res, 404, { error: "not found" });
+    state.commits.push({ package: pkg, ...(actor ? { actor } : {}), body });
+    if (typeof body?.message !== "string" || !body.message.trim()) return send(res, 400, { error: "message is what changed, in the person's words" });
+    const replace: string[] = Array.isArray(body.replace) ? body.replace : [];
+    if (!changes.some((c) => c.change !== "set-aside")) return send(res, 409, { error: `release_present: ${pkg} has nothing changed here` });
+    const version = (base ? nextPatch(base.version) : "1.0.0") ?? "1.0.0";
+    const digest = releaseDigest(pkg, version);
+    const spent = () => {
+      state.changesHere.delete(pkg);
+      state.commitMessages.delete(pkg);
+    };
+    if ("here" in home) {
+      // Onto the box's own latest, with the message on its record; the box's own subscription runs it.
+      const team = state.team;
+      const catalog = (team.catalog ??= { seq: 0, packages: {}, channels: {} });
+      (catalog.packages[pkg] ??= { releases: [] }).releases.unshift({ version, digest });
+      (catalog.channels.main ??= {})[pkg] = digest;
+      catalog.seq += 1;
+      team.pushes.push({ package: pkg, version, digest, ...(base ? { base: base.digest } : {}), ...(actor ? { actor } : {}), at: new Date().toISOString(), state: "main" });
+      if (rec) rec.release = { ...rec.release, version, digest };
+      spent();
+      return send(res, 201, { package: pkg, version, digest, state: "main", ...(base ? { base: base.digest } : {}) });
+    }
+    const peer = home.peer;
+    const there = state.peerSettings.get(peer);
+    if (there?.down) return send(res, 502, { error: `release_unreachable: the peer ${peer}: fetch failed` });
+    if ((there?.membersPush ?? "off") === "off") return send(res, 403, { error: `release_push_off: ${peer} takes no pushes from its members` });
+    const unnamed = changes.filter((c) => c.replaces && !replace.includes(c.name)).map((c) => c.name);
+    if (unnamed.length) return send(res, 409, { error: `release_conflict: the team changed ${unnamed.join(", ")} since your locked edit: name it in replace to send yours over it`, current: base?.digest ?? null });
+    const waiting = there!.membersPush === "review";
+    if (waiting) sub!.pushed = [...(sub!.pushed ?? []), digest];
+    else {
+      // In at once: the linked Stadeum's latest, which this box's subscription takes.
+      const kept = state.peerCatalogs.get(peer)!;
+      const at = kept.findIndex((r) => r.package === pkg);
+      if (at >= 0) kept[at] = { ...kept[at]!, version, digest };
+      rec!.release = { ...rec!.release, version, digest };
+    }
+    spent();
+    return send(res, waiting ? 202 : 201, { package: pkg, version, digest, state: waiting ? "waiting" : "main", ...(base ? { base: base.digest } : {}), to: peer });
   }
 
   /**

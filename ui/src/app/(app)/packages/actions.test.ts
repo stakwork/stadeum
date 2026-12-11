@@ -37,7 +37,7 @@ import {
   startPackageInstall,
 } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
-import { freshTeam, publishRelease } from "@/test/strut-pushes";
+import { freshTeam, publishRelease, releaseDigest } from "@/test/strut-pushes";
 import {
   ACME_TOOLS_REPO,
   BROWSER_IMAGE,
@@ -64,6 +64,8 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 const {
   addImage,
   checkFollowed,
+  commitHere,
+  commitPlan,
   findPackages,
   followedProgress,
   followFromStadeum,
@@ -1090,6 +1092,7 @@ describe("one list, by home; Find over the store and the linked Stadeums", () =>
     });
     fake.state.peerCatalogs = new Map([[PEER, [CITATIONS]]]);
     fake.state.changesHere = new Map();
+    Object.assign(fake.state, { peerSettings: new Map(), commitMessages: new Map(), commits: [] });
     fake.state.team = freshTeam();
     fake.state.publisher = null;
   });
@@ -1179,5 +1182,137 @@ describe("one list, by home; Find over the store and the linked Stadeums", () =>
     // A change this box sent home that the home hasn't taken yet.
     fake.state.subscriptions[0]!.pushed = [`sha256:${"cd".repeat(32)}`];
     expect(head(list(await page()), CITATIONS.package)).toBe("legal/citations Legal Benchmarks Waiting for review");
+  });
+});
+
+describe("Commit…, for a package kept here or followed from a linked Stadeum", () => {
+  const PEER = "legal-example-com";
+  const CITATIONS: FakeRelease = { package: "legal/citations", publisher: "legal", key: "l".repeat(52), urls: [], version: "1.3.0", digest: `sha256:${"ab".repeat(32)}`, items: [{ kind: "workflow", name: "cite" }] };
+  const NOTES = "acme/notes";
+  const edited = (pkg: string, more: Record<string, unknown> = {}) => ({ kind: "workflow", name: `${pkg}/cite`, change: "edited" as const, ...more });
+  const commitCalls = () => fake.state.requests.filter((r) => r.endsWith("/commit"));
+  async function followCitations() {
+    const r = await followFromStadeum(PEER, CITATIONS.package);
+    if (r.error !== undefined) throw new Error(r.error);
+    await readEnds(r.followed.id, r.before);
+    return fake.state.subscriptions.find((x) => x.id === r.followed.id)!;
+  }
+
+  beforeEach(() => {
+    Object.assign(fake.state, { peerCatalogs: new Map([[PEER, [structuredClone(CITATIONS)]]]), changesHere: new Map(), peerSettings: new Map(), commitMessages: new Map(), commits: [], team: freshTeam(), publisher: null });
+  });
+
+  it("makes the next release here for a package kept here, as this admin, starting from the message an agent saved", async () => {
+    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
+    publishRelease(fake.state.team, NOTES, "0.4.0");
+    expect(await runHere(NOTES)).toEqual({});
+    for (let looks = 0; looks < 50 && !fake.state.installed.length; looks++) await new Promise((r) => setTimeout(r, 20));
+    fake.state.changesHere.set(NOTES, [edited(NOTES), { kind: "app", name: `${NOTES}/board`, change: "new" }, { kind: "workflow", name: `${NOTES}/old`, change: "set-aside" }]);
+    fake.state.commitMessages.set(NOTES, "Cite the notes");
+
+    const p = await commitPlan(NOTES);
+    if (p.error !== undefined) throw new Error(p.error);
+    expect(p.plan).toEqual({
+      package: NOTES,
+      home: { here: true },
+      version: "0.4.1",
+      base: { version: "0.4.0", digest: releaseDigest(NOTES, "0.4.0") },
+      changes: [edited(NOTES), { kind: "app", name: `${NOTES}/board`, change: "new" }, { kind: "workflow", name: `${NOTES}/old`, change: "set-aside" }],
+      message: "Cite the notes",
+    });
+
+    const c = await commitHere(NOTES, "  Cite the notes  ");
+    if (c.error !== undefined) throw new Error(c.error);
+    expect(c.done).toEqual({ package: NOTES, version: "0.4.1", digest: releaseDigest(NOTES, "0.4.1"), state: "main" });
+    // As this admin, the message trimmed, nothing replaced.
+    expect(fake.state.commits).toEqual([{ package: NOTES, actor: adminActor, body: { message: "Cite the notes" } }]);
+    expect(fake.state.team.catalog!.channels.main![NOTES]).toBe(releaseDigest(NOTES, "0.4.1"));
+    // Committed: nothing changed here, and the saved message is spent.
+    expect(await (await packagesStatus()).json()).toMatchObject({ changes: {} });
+    const again = await commitPlan(NOTES);
+    expect(again.plan).toMatchObject({ version: "0.4.2", changes: [] });
+    expect(again.plan?.message).toBeUndefined();
+  });
+
+  it("sends a followed package's change to the Stadeum it comes from, which holds it for review or takes it", async () => {
+    const sub = await followCitations();
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    fake.state.peerSettings.set(PEER, { membersPush: "review" });
+
+    const p = await commitPlan(CITATIONS.package);
+    expect(p.plan).toEqual({
+      package: CITATIONS.package,
+      home: { peer: PEER },
+      base: { version: "1.3.0", digest: CITATIONS.digest },
+      changes: [edited(CITATIONS.package)],
+      reachable: true,
+      membersPush: "review",
+    });
+
+    // Held for review there: the row says so.
+    const held = await commitHere(CITATIONS.package, "Cite more courts");
+    expect(held.done).toMatchObject({ version: "1.3.1", state: "waiting", to: PEER });
+    expect(sub.pushed).toEqual([held.done!.digest]);
+    expect(await page()).toContain("Waiting for review");
+
+    // Taken at once by a Stadeum that takes changes.
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    const taken = await commitHere(CITATIONS.package, "Again");
+    expect(taken.done).toMatchObject({ state: "main", to: PEER });
+  });
+
+  it("sends a locked edit over the team's change only when the admin names it", async () => {
+    await followCitations();
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    const locked = edited(CITATIONS.package, { locked: true, replaces: true });
+    fake.state.changesHere.set(CITATIONS.package, [locked]);
+    expect((await commitPlan(CITATIONS.package)).plan?.changes).toEqual([locked]);
+
+    expect((await commitHere(CITATIONS.package, "Mine")).error).toMatch(/^The team changed something you changed here\. Strut says: /);
+    expect(fake.state.commits.at(-1)!.body).toEqual({ message: "Mine" });
+    const r = await commitHere(CITATIONS.package, "Mine", [locked.name]);
+    expect(r.done).toMatchObject({ state: "main", to: PEER });
+    expect(fake.state.commits.at(-1)!.body).toEqual({ message: "Mine", replace: [locked.name] });
+  });
+
+  it("says plainly what stops it: a Stadeum that takes no changes or isn't answering, nothing changed, a repository's, nothing here", async () => {
+    await followCitations();
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    // Takes no changes: off is what an answer without the setting means.
+    expect((await commitPlan(CITATIONS.package)).plan).toMatchObject({ reachable: true, membersPush: "off" });
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^That Stadeum takes no changes now\./);
+    // Not answering just now.
+    fake.state.peerSettings.set(PEER, { down: true });
+    const p = await commitPlan(CITATIONS.package);
+    expect(p.plan).toMatchObject({ reachable: false });
+    expect(p.plan?.membersPush).toBeUndefined();
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^That Stadeum isn’t answering\. Try again later\./);
+    // Nothing changed here.
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    fake.state.changesHere.delete(CITATIONS.package);
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^Nothing changed here\./);
+    // A repository's Commit… is Publishing's; one nothing here keeps or follows has none.
+    fake.state.opened.push({ package: CITATIONS.package, url: "https://github.com/legal/citations" } as never);
+    expect((await commitPlan(CITATIONS.package)).error).toMatch(/^It’s opened from a repository\. Commit it on Publishing\./);
+    fake.state.opened = [];
+    expect((await commitPlan("acme/nothing")).error).toMatch(/^Nothing here keeps or follows it\./);
+
+    // What isn't one is said before strut is asked.
+    fake.state.requests = [];
+    expect(await commitHere(CITATIONS.package, "  ")).toEqual({ error: "Say what changed first." });
+    expect(await commitHere("citations", "x")).toEqual({ error: "That isn’t a package name." });
+    expect(await commitHere(CITATIONS.package, "x", [""])).toEqual({ error: "That isn’t a change made here." });
+    expect(await commitPlan("citations")).toEqual({ error: "That isn’t a package name." });
+    expect(commitCalls()).toEqual([]);
+  });
+
+  it("refuses a member, sending them home, and strut sees nothing", async () => {
+    who.email = "ben@acme.test";
+    fake.state.requests = [];
+    const home = expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/;/) });
+    await expect(commitPlan(CITATIONS.package)).rejects.toEqual(home);
+    await expect(commitHere(CITATIONS.package, "x")).rejects.toEqual(home);
+    expect(commitCalls()).toEqual([]);
   });
 });

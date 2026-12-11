@@ -34,9 +34,11 @@ import {
 } from "@/lib/packages";
 import { requireAdmin } from "@/lib/session";
 import {
+  commitPackage,
   followPackageCatalog,
   followPackageIndex,
   followPackageRef,
+  getPackageCommit,
   getPackageInstall,
   listPackageIndexes,
   listPackageInstalls,
@@ -52,6 +54,8 @@ import {
   uninstallPackage,
   unfollowPackageIndex,
   unfollowPackageSubscription,
+  type PackageCommitDone,
+  type PackageCommitPlan,
   type PackageIndex,
   type PackageSearch,
   type PackageSubscription,
@@ -416,6 +420,51 @@ export async function unfollow(id: string): Promise<{ uninstalled: string[]; err
     await letGoOfImages(r?.uninstalled ?? []);
     changed();
     return r ?? { uninstalled: [] };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+// ── Commit… ─────────────────────────────────────────────────────────────
+
+export type CommitPlanOutcome = { plan: PackageCommitPlan; error?: never } | (Failed & { plan?: never });
+
+/**
+ * What Commit… would do for a package kept here or followed from a linked
+ * Stadeum: `GET /packages/:publisher/:name/commit` as this admin, so the
+ * linked Stadeum is read as they reach it. A repository's Commit… is
+ * Publishing's own.
+ */
+export async function commitPlan(pkg: string): Promise<CommitPlanOutcome> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  try {
+    return { plan: await getPackageCommit(pkg, me.actor) };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+export type CommitOutcome = { done: PackageCommitDone; error?: never } | (Failed & { done?: never });
+
+/**
+ * Commit…: `POST /packages/:publisher/:name/commit { message, replace? }`
+ * as this admin. Kept here, a release onto the box's latest; followed, sent
+ * to the Stadeum it comes from, which takes it or holds it for review.
+ * `replace`: the locked edits the admin chose to send over the team's
+ * change, never more than they confirmed.
+ */
+export async function commitHere(pkg: string, message: string, replace: string[] = []): Promise<CommitOutcome> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  message = typeof message === "string" ? message.trim() : "";
+  if (!message) return { error: "Say what changed first." };
+  if (message.length > 4000) return { error: "That message is too long." };
+  if (!Array.isArray(replace) || replace.length > 200 || !replace.every((n) => typeof n === "string" && n.length > 0 && n.length <= 300)) return { error: "That isn’t a change made here." };
+  try {
+    const done = await commitPackage(pkg, { message, ...(replace.length ? { replace } : {}) }, me.actor);
+    changed();
+    return { done };
   } catch (err) {
     return { error: refusal(err) };
   }

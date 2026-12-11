@@ -55,7 +55,8 @@ import {
   unfollow,
 } from "./actions";
 import { InstallBar, Installing, useInstallWatch } from "./install-progress";
-import { card, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small, ConnectLine } from "./parts";
+import { HomeCommitDialog } from "./commit";
+import { card, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small, ConnectLine, usePackageStatus } from "./parts";
 
 type Installed = InstalledPackage & { needs: string[]; imageNeeds: ImageNeed[] };
 /** Followed from this page: what strut answered, and the read it started (`n`: which follow it was). */
@@ -93,19 +94,7 @@ export function PackagesView(props: {
 }) {
   const { link, indexes, editing, peers } = props;
   // The page drew from the light list; each package's full status is read here, in the background, and merged in.
-  const [statusNow, setStatusNow] = useState<{ needs: Record<string, string[]>; changes: Record<string, number> } | null>(null);
-  const [statusFailed, setStatusFailed] = useState(false);
-  useEffect(() => {
-    const ctl = new AbortController();
-    fetch("/api/packages/status", { signal: ctl.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]>; changes?: Record<string, number> }>) : Promise.reject(new Error(String(r.status)))))
-      .then((r) => setStatusNow({ needs: r.needs, changes: r.changes ?? {} }))
-      .catch((err) => {
-        if (!ctl.signal.aborted) setStatusFailed(true);
-        void err;
-      });
-    return () => ctl.abort();
-  }, []);
+  const { status: statusNow, failed: statusFailed, reload } = usePackageStatus();
   const installed = useMemo(
     () => (statusNow ? props.installed.map((p) => ({ ...p, needs: statusNow.needs[p.package] ?? p.needs })) : props.installed),
     [props.installed, statusNow],
@@ -207,6 +196,7 @@ export function PackagesView(props: {
         connect={props.connect}
         onFollowed={onFollowed}
         onGone={(id) => setGone((now) => new Set(now).add(id))}
+        onCommitted={reload}
       />
 
       {adding && <FromRepository connect={props.connect} onFollowed={onFollowed} onClose={() => setAdding(false)} />}
@@ -409,8 +399,11 @@ function OnThisStadeum(props: {
   connect: ConnectOffer[];
   onFollowed: (f: Followed, before?: string) => void;
   onGone: (id: string) => void;
+  /** After a Commit…: what changed here read again (the action has the page read strut again). */
+  onCommitted: () => void;
 }) {
   const { installed, followed, peers, changes } = props;
+  const [committing, setCommitting] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>();
   const [removing, setRemoving] = useState<Installed | null>(null);
   const byName = useMemo(() => new Map(installed.map((p) => [p.package, p])), [installed]);
@@ -448,6 +441,8 @@ function OnThisStadeum(props: {
       secretsKnown={props.secretsKnown}
       read={reads.get(f.id) ?? (props.reading.includes(f.id) ? { ...(f.checkedAt ? { before: f.checkedAt } : {}) } : undefined)}
       connect={props.connect}
+      // Commit… on a linked Stadeum's package changed here (Decided 15): one from a repository isn't changed here.
+      {...(f.peer && f.package && (changes[f.package] ?? 0) > 0 ? { onCommit: () => setCommitting(f.package!) } : {})}
       onGone={(uninstalled) => {
         props.onGone(f.id);
         setNotice(`${isSoftware ? "Removed Software" : `Stopped following ${nameOf(f)}`}.${uninstalled.length ? ` Uninstalled ${uninstalled.join(", ")}.` : ""}`);
@@ -494,6 +489,16 @@ function OnThisStadeum(props: {
           ),
         )}
       </ul>
+      {committing && (
+        <HomeCommitDialog
+          pkg={committing}
+          peers={peers}
+          onClose={(done) => {
+            setCommitting(null);
+            if (done) props.onCommitted();
+          }}
+        />
+      )}
       {removing && (
         <UninstallDialog
           pkg={removing}
@@ -514,7 +519,7 @@ function OnThisStadeum(props: {
  * it holds and needs and what can be done. It opens by itself when it needs
  * the admin.
  */
-function Row(props: { id?: string; name: string; mono?: boolean; version?: string; home: string; state: RowState; open?: boolean; children: React.ReactNode }) {
+function Row(props: { id?: string; name: string; mono?: boolean; version?: string; home: string; state: RowState; open?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
   const [open] = useState(!!props.open);
   return (
     <li id={props.id} className="scroll-mt-6">
@@ -527,6 +532,7 @@ function Row(props: { id?: string; name: string; mono?: boolean; version?: strin
           <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] break-all text-ink-2">{props.home}</span>
           <span className="ml-auto flex shrink-0 items-center gap-3 text-[13px]">
             <Dot tone={props.state.tone} label={props.state.label} />
+            {props.action}
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden className="text-ink-3 transition-transform duration-150 group-open:rotate-180">
               <path d="M3 4.5l3 3 3-3" />
             </svg>
@@ -782,6 +788,8 @@ function FollowedRow(props: {
   read?: { before?: string };
   connect: ConnectOffer[];
   onGone: (uninstalled: string[]) => void;
+  /** Commit…, on a row with changes made here. */
+  onCommit?: () => void;
 }) {
   const { first, connect } = props;
   // While a read goes on: strut's record as the page last looked, and its install.
@@ -856,7 +864,28 @@ function FollowedRow(props: {
   const needsMe = state.tone === "attention";
 
   return (
-    <Row name={props.name} mono={!props.software} home={props.home} state={state} open={needsMe}>
+    <Row
+      name={props.name}
+      mono={!props.software}
+      home={props.home}
+      state={state}
+      open={needsMe}
+      action={
+        props.onCommit && (
+          <button
+            type="button"
+            onClick={(e) => {
+              // A button in the row's head: it opens the dialog, not the row.
+              e.preventDefault();
+              props.onCommit!();
+            }}
+            className={small}
+          >
+            Commit…
+          </button>
+        )
+      }
+    >
       {props.software && <p className="text-[14px] text-ink-2">{SOFTWARE_WORDS}</p>}
       <span className="text-[13px] text-ink-3">
         {bundle && (

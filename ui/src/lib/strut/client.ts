@@ -361,12 +361,30 @@ export interface InstalledPackage {
  */
 export type PackageHome = { here: true } | { repository: string } | { peer: string } | { publisher: string; url?: string };
 
-/** One item changed here (strut `PackageChange`): edited, made under the package's name, or an edit a release set aside. */
+/**
+ * One item changed here (strut `PackageChange`): edited, made under the
+ * package's name, or an edit a release set aside. `locked`: an edit that
+ * stays through a release; `replaces`: a locked one the team changed since,
+ * which a Commit… sends over the team's change only when named.
+ */
 export interface PackageChange {
   kind: string;
   name: string;
   change: "edited" | "new" | "set-aside";
   locked?: true;
+  replaces?: true;
+}
+
+function readChanges(v: unknown): PackageChange[] {
+  return records(v)
+    .filter((c) => typeof c.name === "string" && (c.change === "edited" || c.change === "new" || c.change === "set-aside"))
+    .map((c) => ({
+      kind: String(c.kind ?? ""),
+      name: c.name as string,
+      change: c.change as PackageChange["change"],
+      ...(c.locked === true ? { locked: true as const } : {}),
+      ...(c.replaces === true ? { replaces: true as const } : {}),
+    }));
 }
 
 function readHome(v: unknown): PackageHome | undefined {
@@ -509,13 +527,7 @@ export async function listPackages(opts: { light?: boolean } = {}): Promise<Inst
           })),
         ...(home ? { home } : {}),
         ...(team && str(team.peer) && str(team.subscription) ? { team: { peer: team.peer as string, subscription: team.subscription as string } } : {}),
-        ...(Array.isArray(p.changes)
-          ? {
-              changes: records(p.changes)
-                .filter((c) => typeof c.name === "string" && (c.change === "edited" || c.change === "new" || c.change === "set-aside"))
-                .map((c) => ({ kind: String(c.kind ?? ""), name: c.name as string, change: c.change as PackageChange["change"], ...(c.locked === true ? { locked: true as const } : {}) })),
-            }
-          : {}),
+        ...(Array.isArray(p.changes) ? { changes: readChanges(p.changes) } : {}),
       };
     });
 }
@@ -1194,6 +1206,69 @@ export async function closePackageRepo(pkg: string, actor: string): Promise<bool
   if (res.status === 404) return false;
   if (!res.ok) await fail("DELETE", path, res);
   return true;
+}
+
+/**
+ * What a Commit… would do for a package whose home is a strut (strut
+ * `GET /packages/:publisher/:name/commit`): kept here, a release onto the
+ * box's latest, `version` counted on from `base`; followed from a linked
+ * Stadeum (`peer`), sent there, which takes it at once, holds it for
+ * review, or takes no changes (`membersPush`; `reachable: false` when it
+ * didn't answer). `message`: one an agent saved for these edits.
+ */
+export interface PackageCommitPlan {
+  package: string;
+  home: { here: true } | { peer: string };
+  version?: string;
+  base?: { version?: string; digest: string };
+  changes: PackageChange[];
+  reachable?: boolean;
+  membersPush?: MembersPush;
+  message?: string;
+}
+
+/** A Commit… done: the release made, on the latest (`main`) or held for review on the linked Stadeum (`waiting`), and where it went (`to`). */
+export interface PackageCommitDone {
+  package: string;
+  version: string;
+  digest: string;
+  state: "main" | "waiting";
+  to?: string;
+}
+
+/** `GET /packages/:publisher/:name/commit` as `actor`: a linked Stadeum is read as they reach it. */
+export async function getPackageCommit(pkg: string, actor: string): Promise<PackageCommitPlan> {
+  const path = `${packagePath(pkg)}/commit`;
+  const res = await strutFetch("GET", path, undefined, PACKAGE_READ_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("GET", path, res);
+  const d = (await res.json()) as Record<string, unknown>;
+  const home = d.home as { here?: unknown; peer?: unknown } | undefined;
+  const base = d.base as { version?: unknown; digest?: unknown } | undefined;
+  return {
+    package: str(d.package) ?? pkg,
+    home: str(home?.peer) ? { peer: home!.peer as string } : { here: true },
+    ...(str(d.version) ? { version: d.version as string } : {}),
+    ...(base && str(base.digest) ? { base: { ...(str(base.version) ? { version: base.version as string } : {}), digest: base.digest as string } } : {}),
+    changes: readChanges(d.changes),
+    ...(typeof d.reachable === "boolean" ? { reachable: d.reachable } : {}),
+    ...(d.membersPush === "off" || d.membersPush === "review" || d.membersPush === "on" ? { membersPush: d.membersPush } : {}),
+    ...(str(d.message) ? { message: d.message as string } : {}),
+  };
+}
+
+/** `POST /packages/:publisher/:name/commit { message, replace? }` as `actor`: an admin's Commit…. 202 is held for review on the linked Stadeum. */
+export async function commitPackage(pkg: string, body: { message: string; replace?: string[] }, actor: string): Promise<PackageCommitDone> {
+  const path = `${packagePath(pkg)}/commit`;
+  const res = await strutFetch("POST", path, body, PACKAGE_WRITE_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("POST", path, res);
+  const d = (await res.json()) as Record<string, unknown>;
+  return {
+    package: str(d.package) ?? pkg,
+    version: String(d.version ?? ""),
+    digest: String(d.digest ?? ""),
+    state: res.status === 202 || d.state === "waiting" ? "waiting" : "main",
+    ...(str(d.to) ? { to: d.to as string } : {}),
+  };
 }
 
 // ── the publisher and its listings (strut specs/API.md §16, plans/index-listing.md) ──
