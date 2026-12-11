@@ -30,7 +30,7 @@ export type DelegationStatus =
   | "pushed"
   /** Strut has no `/llm/delegations` route. */
   | "unsupported"
-  /** SHARED_API_TOKEN (or similar) missing: nothing to talk to. */
+  /** STRUT_API_KEY or BIFROST_PROVISIONING_TOKEN missing: nothing to talk to. */
   | "not-configured"
   /** Attempted and failed; the error is recorded. */
   | "failed"

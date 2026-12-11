@@ -168,7 +168,11 @@ services:
     environment:
       BIFROST_ADMIN_USER: admin
       BIFROST_ADMIN_PASS: ${BIFROST_ADMIN_PASS:?run scripts/init-env.sh}
-      BIFROST_PROVISIONING_TOKEN: ${SHARED_API_TOKEN:?run scripts/init-env.sh}
+      # Bearer on /_plugin/*, which hands out the admin login: held by
+      # bifrost, stadeum-ui and bootstrap alone, never strut. A box from
+      # before the split falls back to SHARED_API_TOKEN until init-env.sh
+      # gives it its own.
+      BIFROST_PROVISIONING_TOKEN: ${BIFROST_PROVISIONING_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       BIFROST_PLUGIN_REDIS_URL: redis://redis:6379/0
       # Its agent catalog and evals, over Neo4j's HTTP Cypher endpoint.
       NEO4J_HTTP_URL: http://neo4j:7474
@@ -256,10 +260,10 @@ services:
       STRUT_MODEL_DIR: /data/models
       BROWSER_WS_URL: ws://strut-browser:3000
       BROWSER_WS_PATH: ${BROWSER_WS_PATH}
-      # The deployment key: every route needs it (or a session cookie). It
+      # strut's admin key: every route needs it (or a session cookie). It
       # never reaches a browser; stadeum-ui trades it for a per-person
-      # ticket.
-      STRUT_API_KEY: ${SHARED_API_TOKEN}
+      # ticket. strut holds no other service's key: not bifrost's, not ops's.
+      STRUT_API_KEY: ${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       # Encrypts strut's secret stores (secrets.json, mothership.json).
       # Losing it loses what they hold.
       STRUT_SECRET_KEY: ${STRUT_SECRET_KEY:?run scripts/init-env.sh}
@@ -270,11 +274,12 @@ services:
       STRUT_MOTHERSHIP: "1"
       STRUT_MOTHERSHIP_REQUIRED: "1"
       # A grant of model calls to a machine outside strut (a pod's apps):
-      # strut asks stadeum-ui here, with the deployment key, for a key of
-      # the grant's own on the person's budget, capped and expiring, and
-      # the machine calls the gateway's public route with it
+      # strut asks stadeum-ui here, with STRUT_MOTHERSHIP_GRANTS_TOKEN, for a
+      # key of the grant's own on the person's budget, capped and expiring,
+      # and the machine calls the gateway's public route with it
       # (mothership.HOST, the Caddyfile). docs/models.md, "A grant's key".
       STRUT_MOTHERSHIP_GRANTS_URL: http://stadeum-ui:3000/api/mothership/keys
+      STRUT_MOTHERSHIP_GRANTS_TOKEN: ${STRUT_MOTHERSHIP_GRANTS_TOKEN:-${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}}
       STRUT_PUBLIC_URL: https://strut.${HOST}
       # Optional: web search when a call is routed through the gateway.
       EXA_API_KEY: ${EXA_API_KEY:-}
@@ -385,7 +390,7 @@ services:
       # strut's address outside the box: Jamie names the app it shows a call
       # by its link there, so Peel can open it (plans/call-canvas.md §6.5).
       STRUT_PUBLIC_URL: https://strut.${HOST}
-      STRUT_API_KEY: ${SHARED_API_TOKEN}
+      STRUT_API_KEY: ${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       STRUT_VOICE_TOKEN: ${STRUT_VOICE_TOKEN:-}
       # It binds loopback unless told otherwise; strut calls it, and posts
       # a turn's end back, at http://voice:8080.
@@ -507,7 +512,7 @@ services:
       bifrost: { condition: service_healthy }
     environment:
       BIFROST_URL: http://bifrost:8181
-      SHARED_API_TOKEN: ${SHARED_API_TOKEN}
+      BIFROST_PROVISIONING_TOKEN: ${BIFROST_PROVISIONING_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       STADEUM_ENCRYPTION_KEY: ${STADEUM_ENCRYPTION_KEY:?run scripts/init-env.sh}
       STADEUM_ORG_SLUG: ${STADEUM_ORG_SLUG:-org}
       STADEUM_ISSUER_URL: ${STADEUM_ISSUER_URL:-}
@@ -540,7 +545,13 @@ services:
       BIFROST_ADMIN_USER: admin
       BIFROST_ADMIN_PASS: ${BIFROST_ADMIN_PASS}
       NEO4J_HTTP_URL: http://neo4j:7474
-      SHARED_API_TOKEN: ${SHARED_API_TOKEN}
+      # One key per door (docs/stack-spec.md, "The box's keys"): strut's
+      # admin key, bifrost's /_plugin/*, what ops sends to /api/ops/*, and
+      # what strut sends to /api/mothership/keys.
+      STRUT_API_KEY: ${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
+      BIFROST_PROVISIONING_TOKEN: ${BIFROST_PROVISIONING_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
+      STADEUM_OPS_TOKEN: ${STADEUM_OPS_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
+      STRUT_MOTHERSHIP_GRANTS_TOKEN: ${STRUT_MOTHERSHIP_GRANTS_TOKEN:-${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}}
       # Sign-in. AUTH_URL is stadeum-ui's public origin.
       AUTH_SECRET: ${AUTH_SECRET}
       AUTH_URL: https://${HOST}
@@ -600,7 +611,10 @@ services:
     labels:
       stadeum.ops.update: stadeum
     environment:
-      SHARED_API_TOKEN: ${SHARED_API_TOKEN}
+      # Its key to stadeum-ui's /api/ops/*, and strut's admin key for
+      # strut's /health.
+      STADEUM_OPS_TOKEN: ${STADEUM_OPS_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
+      STRUT_API_KEY: ${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       STRUT_URL: http://strut:3000
       STADEUM_UI_URL: http://stadeum-ui:3000
     volumes:

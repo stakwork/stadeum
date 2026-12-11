@@ -59,7 +59,7 @@ import {
 
 /**
  * The Packages page's writes and its search, each an admin's, each through
- * strut's API with the deployment key on the server (strut `specs/API.md`
+ * strut's API with strut's key on the server (strut `specs/API.md`
  * §16). A refusal comes back in plain words with strut's own after them;
  * nothing here installs without the admin's click on Install. A package
  * edited here is Publishing's (`../publishing/actions.ts`).

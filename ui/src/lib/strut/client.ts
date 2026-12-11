@@ -1,14 +1,13 @@
 import { PALETTE_FIELDS } from "@/lib/brand";
 import { env } from "@/lib/env";
-import { requireSharedToken } from "@/lib/mothership/admin-credentials";
+import { requireStrutKey } from "@/lib/mothership/admin-credentials";
 import { isAdmin } from "@/lib/roles";
 
 /**
  * The strut client: stadeum-ui reaches strut through its HTTP API (strut
- * `specs/API.md`) from here and nowhere else. Every call carries the
- * deployment key, `Authorization: Bearer <SHARED_API_TOKEN>` (strut's
- * `STRUT_API_KEY`), which never leaves the server: a browser gets a
- * per-person sign-in ticket instead.
+ * `specs/API.md`) from here and nowhere else. Every call carries strut's
+ * admin key, `Authorization: Bearer <STRUT_API_KEY>`, which never leaves
+ * the server: a browser gets a per-person sign-in ticket instead.
  */
 
 export const STRUT_HTTP_TIMEOUT_MS = 10_000;
@@ -59,7 +58,7 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 /** `actor`: who a write is for (`x-strut-actor`, beside the key): strut stamps it, e.g. as a release's `by`. */
 async function strutFetch(method: Method, path: string, body?: unknown, timeoutMs = STRUT_HTTP_TIMEOUT_MS, actor?: string): Promise<Response> {
-  const token = requireSharedToken();
+  const token = requireStrutKey();
   return fetch(`${env.strutUrl()}${path}`, {
     method,
     headers: {

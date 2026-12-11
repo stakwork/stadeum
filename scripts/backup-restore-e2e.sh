@@ -31,6 +31,8 @@ EMAIL="restore-e2e@example.test"
 compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f stack/stadeum.yml -f stack/dev.yml "$@"; }
 say() { printf '\n== %s\n' "$*"; }
 value() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2-; }
+# strut's admin key, else SHARED_API_TOKEN: the one key a box had before it.
+strut_key() { local v; v=$(value STRUT_API_KEY || true); [ -n "$v" ] || v=$(value SHARED_API_TOKEN || true); printf %s "$v"; }
 
 # A new .env, as scripts/init-env.sh makes one on a fresh box, on our port and tags.
 fresh_env() {
@@ -62,7 +64,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-strut() { curl -fsS -H "Host: strut.stadeum.localhost" -H "Authorization: Bearer $(value SHARED_API_TOKEN)" "$@"; }
+strut() { curl -fsS -H "Host: strut.stadeum.localhost" -H "Authorization: Bearer $(strut_key)" "$@"; }
 cypher() { compose exec -T neo4j cypher-shell -u neo4j -p "$(value NEO4J_PASSWORD)" --format plain "$1"; }
 # The treasury's account, by its public key (GET /me, the admin token).
 treasury_key() {

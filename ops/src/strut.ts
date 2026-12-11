@@ -1,6 +1,6 @@
 /**
- * ops's strut client: the health check (strut `specs/API.md` §8), with the
- * deployment key as Bearer. ops never drains strut: a restart cuts the runs
+ * ops's strut client: the health check (strut `specs/API.md` §8), with
+ * strut's admin key (STRUT_API_KEY) as Bearer. ops never drains strut: a restart cuts the runs
  * it has going, and strut resumes them when it starts.
  */
 

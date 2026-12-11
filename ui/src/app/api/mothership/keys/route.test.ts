@@ -85,12 +85,30 @@ describe("POST /api/mothership/keys", () => {
     expect(a.key).not.toBe(b.key);
   });
 
-  it("needs the deployment key, and makes nothing without it", async () => {
+  it("needs the grants key, and makes nothing without it", async () => {
     const before = grantKeys().length;
     expect((await post(grant(), { authorization: "" })).status).toBe(401);
     expect((await post(grant(), { authorization: "Bearer wrong" })).status).toBe(401);
     expect((await post(grant(), { authorization: fake.token })).status).toBe(401);
     expect(grantKeys()).toHaveLength(before);
+  });
+
+  it("answers the grants key alone: strut's admin key, bifrost's and ops's make nothing", async () => {
+    // fake.token is strut's key and bifrost's here (SHARED_API_TOKEN).
+    Object.assign(process.env, { STRUT_MOTHERSHIP_GRANTS_TOKEN: "grants-k", STADEUM_OPS_TOKEN: "ops-k" });
+    try {
+      const before = grantKeys().length;
+      for (const other of [fake.token, "ops-k"]) expect((await post(grant(), { authorization: `Bearer ${other}` })).status, other).toBe(401);
+      expect(grantKeys()).toHaveLength(before);
+      const res = await post(grant(), { authorization: "Bearer grants-k" });
+      expect(res.status).toBe(201);
+      const { id } = await res.json();
+      expect((await del(id, { authorization: `Bearer ${fake.token}` })).status).toBe(401);
+      expect((await del(id, { authorization: "Bearer grants-k" })).status).toBe(200);
+    } finally {
+      delete process.env.STRUT_MOTHERSHIP_GRANTS_TOKEN;
+      delete process.env.STADEUM_OPS_TOKEN;
+    }
   });
 
   it("refuses what it cannot make, and says why", async () => {
@@ -135,7 +153,7 @@ describe("DELETE /api/mothership/keys/:id", () => {
     expect((await del(id)).status).toBe(404);
   });
 
-  it("needs the deployment key, and nothing else", async () => {
+  it("needs the grants key, and nothing else", async () => {
     const { id } = await (await post(grant())).json();
     expect((await del(id, {})).status).toBe(401);
     expect((await del(id, { authorization: "Bearer wrong" })).status).toBe(401);
