@@ -9,7 +9,7 @@ export const buttonClass = {
   secondary: `${base} border border-rule-strong bg-surface text-ink hover:border-ink-3`,
   neutral: `${base} bg-neutral-soft text-ink hover:bg-raised`,
   quiet: `${base} h-9 px-3 text-ink-2 hover:text-ink hover:bg-raised`,
-  danger: `${base} h-9 px-3 text-danger hover:bg-raised`,
+  danger: `${base} h-9 px-3 text-warn hover:bg-raised`,
 };
 
 export function ButtonLink({

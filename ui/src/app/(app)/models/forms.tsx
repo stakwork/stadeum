@@ -120,7 +120,7 @@ function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null })
             {!p.given &&
               keyed(p) &&
               (confirming ? (
-                <button type="button" className={`${small} text-danger`} disabled={pending} onClick={() => run(() => removeKey(p.id))}>
+                <button type="button" className={`${small} text-warn`} disabled={pending} onClick={() => run(() => removeKey(p.id))}>
                   {p.kind === "builtin" ? <>Remove {p.label}&rsquo;s key?</> : <>Remove {p.label}?</>}
                 </button>
               ) : (
