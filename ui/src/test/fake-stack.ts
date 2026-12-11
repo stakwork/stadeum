@@ -16,10 +16,12 @@
  *               installed, search, install — with `wait: false` a record
  *               that walks strut's phases over `state.installMs`, read at
  *               /packages/installs[/:id] — uninstall, the indexes followed,
- *               over the indexes in `state.indexes`; `git+` installs and the
- *               subscriptions that follow a branch or a bundle's parts,
- *               over the repositories in `state.repos`, each read with the
- *               token for its host; a package opened as a repo, edited,
+ *               over the indexes in `state.indexes`, and what each linked
+ *               Stadeum keeps, `state.peerCatalogs`; each package's home;
+ *               `git+` installs and the subscriptions that follow a branch
+ *               or a bundle's parts, over the repositories in
+ *               `state.repos`, each read with the token for its host, a
+ *               linked Stadeum's package, or the box's own; a package opened as a repo, edited,
  *               committed and pushed, pulled and closed), /publisher and
  *               its listings on the indexes it follows (each index's desk
  *               decides as strut's does), the box's own catalog, its
@@ -74,6 +76,9 @@ import {
 } from "./strut-packages";
 import { baseProblem, decideListing, normalizeBase, PUBLISHER_NAME, reposProblem, type FakeIndexAnswer } from "./strut-listings";
 import { checkDelegationShape } from "./strut-shape";
+
+/** A key in z-base-32, as strut mints one (a publisher's, its public one). */
+const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
 
 /** Strut's answer to a `tokenSecret` in a request (`src/packages/git-source.ts`, gone 2026-11-20). */
 const TOKEN_SECRET_GONE =
@@ -372,6 +377,10 @@ export interface FakeState {
   strutEnv: Set<string>;
   /** Set to answer `GET /packages` as a strut from before stakwork/strut#829: no `missing`. */
   packagesOmitMissing: boolean;
+  /** What each linked Stadeum keeps on its latest, by strut's peer id: what Find lists of it and a subscription through it installs. */
+  peerCatalogs: Map<string, FakeRelease[]>;
+  /** What is edited, made or set aside here, by package (strut `PackageChange`): the full `GET /packages` says it, never the light one. */
+  changesHere: Map<string, Array<{ kind: string; name: string; change: "edited" | "new" | "set-aside" }>>;
   /** The declared images that answer on strut's network (`requires.images` by name): the rest are `missing.images`. */
   imagesAnswering: Set<string>;
   customers: Array<{
@@ -517,14 +526,24 @@ type FakePlan = ({ status: 201; result: unknown; error?: never } | { status: num
   commit?: () => void;
 };
 
-/** A subscription to a git branch (strut `src/packages/subscriptions.ts`): its record and what its last read left. */
+/**
+ * A subscription (strut `src/packages/subscriptions.ts`): to a git branch
+ * (`ref`), a linked Stadeum's package (`peer`, `package`, `channel`), or
+ * the box's own (`here`, `package`); its record and what its last read left.
+ */
 export interface FakeSubscription {
   id: string;
-  ref: string;
+  ref?: string;
+  peer?: string;
+  package?: string;
+  channel?: string;
+  here?: true;
+  /** Releases this box sent home and hasn't applied yet. */
+  pushed?: string[];
   actor?: string;
   applied?: {
-    ref: string;
-    commit: string;
+    ref?: string;
+    commit?: string;
     digest: string;
     at: string;
     packages: Array<{ package: string; version: string; digest: string }>;
@@ -628,6 +647,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
+    peerCatalogs: new Map(),
+    changesHere: new Map(),
     imagesAnswering: new Set(),
     customers: [],
     calls: [],
@@ -1661,7 +1682,37 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return !!r;
     };
 
-    if (path === "/packages" && m === "GET") return send(res, 200, { packages: state.installed.map(listed) });
+    if (path === "/packages" && m === "GET") {
+      // Each with its home (strut `homeOf`); a team's with what changed here, unless `light`.
+      const light = url.searchParams.get("light") === "1";
+      const subOf = (id: string) => state.subscriptions.flatMap((x) => [x, ...(x.parts ?? [])]).find((x) => x.id === id);
+      const repoOf = (ref: string) => ref.replace(/^git\+[a-z]+:\/\//i, "").replace(/[@#].*$/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+      return send(res, 200, {
+        packages: state.installed.map((rec) => {
+          const out = listed(rec);
+          const ref = out.source.ref;
+          const sub = ref.startsWith("subscription:") ? subOf(ref.slice("subscription:".length)) : undefined;
+          const home =
+            rec.door === "repo" || ref.startsWith("git+")
+              ? { repository: repoOf(ref) }
+              : sub?.here
+                ? { here: true }
+                : sub?.peer
+                  ? { peer: sub.peer }
+                  : sub?.ref
+                    ? { repository: repoOf(sub.ref) }
+                    : { publisher: rec.release.package.split("/")[0] };
+          const team = sub && (sub.peer || sub.here) ? sub : undefined;
+          const changes = state.changesHere.get(rec.release.package);
+          return {
+            ...out,
+            home,
+            ...(team?.peer ? { team: { peer: team.peer, subscription: team.id } } : {}),
+            ...(!light && (team || changes) ? { changes: changes ?? [] } : {}),
+          };
+        }),
+      });
+    }
     if (path === "/packages/indexes" && m === "GET") return send(res, 200, { indexes: state.followed.map(info) });
     const ix = path.match(/^\/packages\/indexes\/([^/]+)$/);
     if (ix && m === "PUT") {
@@ -1691,7 +1742,14 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         if (!card) errors.push({ index: sub.id, error: "package_index_unreachable: its card could not be read" });
         else for (const r of card.releases.filter((r) => matches(r, q))) packages.push({ ...r, items: undefined, index: sub.id });
       }
-      return send(res, 200, { packages: packages.slice(0, limit), peers: [], errors });
+      // What each linked Stadeum keeps (its latest), unless `peers=0`.
+      const peers =
+        url.searchParams.get("peers") === "0"
+          ? []
+          : [...state.peerCatalogs].flatMap(([peer, releases]) =>
+              releases.filter((r) => matches(r, q)).map((r) => ({ peer, package: r.package, version: r.version, digest: r.digest, ...(r.description ? { description: r.description } : {}) })),
+            );
+      return send(res, 200, { packages: packages.slice(0, limit), peers: peers.slice(0, limit), errors });
     }
     if (path === "/packages/install" && m === "POST") {
       const ref = body?.ref;
@@ -1722,7 +1780,22 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const key = () => state.publisher?.key ?? "";
     if (path === "/packages/catalog" && m === "GET") return answer(catalogCard(state.team, key()));
     const channel = path.match(/^\/packages\/channels\/([^/]+)$/);
-    if (channel && m === "PUT") return answer(moveChannel(state.team, key(), decodeURIComponent(channel[1]!), body));
+    if (channel && m === "PUT") {
+      // `public: true` marks the channel public first, for good; moving `stable` moves `public` for a package it holds (Decided 28).
+      const name = decodeURIComponent(channel[1]!);
+      const isPublic = !!state.publisher?.publicChannels.includes(name);
+      if (body?.public === false && isPublic) return send(res, 409, { error: `catalog_channel_public: ${name} is public — what was published stays published` });
+      const moved = moveChannel(state.team, key(), name, body);
+      if (moved.status !== 200) return answer(moved);
+      if (body?.public === true && !isPublic) {
+        const pub: FakePublisher = (state.publisher ??= { key: z32(), publicChannels: [] });
+        pub.publicChannels.push(name);
+        pub.public ??= z32();
+      }
+      const held = state.team.catalog!.channels.public;
+      if (name === "stable" && typeof body.digest === "string" && held?.[body.package]) held[body.package] = body.digest;
+      return send(res, 200, { ...moved.body, public: !!state.publisher?.publicChannels.includes(name) });
+    }
     if (state.team.unsupported && path.startsWith("/packages/releases")) return send(res, 404, { error: "not found" });
     if (path === "/packages/releases" && m === "GET") return send(res, 200, { releases: listPushes(state.team) });
     const pushed = path.match(/^\/packages\/releases\/([^/]+)\/(diff|merge|decline)$/);
@@ -1774,7 +1847,6 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
   function publisherRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
     const m = req.method;
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
-    const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
     const info = (p: FakePublisher) => ({
       key: p.key,
       ...(p.name ? { name: p.name } : {}),
@@ -2186,7 +2258,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    */
   function subscriptionInfo(s: FakeSubscription): any {
     const { parts, ...rest } = s;
-    const secret = secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, ""));
+    const secret = s.ref ? secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, "")) : undefined;
     const base = { ...rest, ...(secret ? { tokenSecret: secret } : {}) };
     const refs = s.applied?.bundle?.refs;
     if (!refs) {
@@ -2213,6 +2285,22 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
   };
 
   /**
+   * The release a catalog's subscription is at (strut `syncCatalog`): a
+   * linked Stadeum's latest of the package, or the box's own (`main`).
+   */
+  function catalogRelease(s: FakeSubscription): { release: FakeRelease; commit: undefined } | { error: string } {
+    if (s.peer) {
+      const release = state.peerCatalogs.get(s.peer)?.find((r) => r.package === s.package);
+      return release ? { release, commit: undefined } : { error: `package_not_published: ${s.peer} keeps no ${s.package} on its latest` };
+    }
+    const digest = state.team.catalog?.channels.main?.[s.package!];
+    const r = digest && state.team.catalog!.packages[s.package!]!.releases.find((x) => x.digest === digest);
+    if (!r) return { error: `package_not_published: this strut server's latest holds no ${s.package}` };
+    const publisher = s.package!.split("/")[0]!;
+    return { release: { package: s.package!, publisher, key: state.publisher?.key ?? "", urls: [], version: r.version, digest: r.digest, items: [] }, commit: undefined };
+  }
+
+  /**
    * One read of a subscription (strut `syncGit`): the branch read with its
    * person's own token for its host alone (nobody's: the deployment's),
    * then a package another subscription holds left to it, the secrets gate
@@ -2224,13 +2312,13 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const at = () => new Date().toISOString();
     const from = s.applied?.commit;
     const own = (name: string) => (s.actor ? state.secrets.get(`${s.actor}/${name}`) : state.deploymentSecrets.get(name));
-    const got = readRepo(s.ref, { token: own, branch: true });
+    const got = s.ref ? readRepo(s.ref, { token: own, branch: true }) : catalogRelease(s);
     const fail = (error: string, to?: string) => {
       Object.assign(s, { error, checkedAt: at() });
       return { id: s.id, status: "error", ...(from ? { from } : {}), ...(to ? { to } : {}), error };
     };
     if ("error" in got) {
-      const name = secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, ""));
+      const name = s.ref ? secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, "")) : undefined;
       return fail(
         s.actor && name && got.error.startsWith("package_repo_denied:")
           ? `${got.error} — this subscription is ${s.actor}'s, and is read with their own ${name} alone (never the deployment's), which they have not set: they set it (PUT /actors/${encodeURIComponent(s.actor)}/secrets/${name}), or a person who has one makes the subscription again (PUT /packages/subscriptions/${encodeURIComponent(s.id.split("/")[0]!)}) and it is theirs`
@@ -2240,7 +2328,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const { release, commit: to } = got;
     if (release.bundle) {
       if (s.id.includes("/")) return fail(`package_is_bundle: ${s.ref} holds the bundle ${release.package}, and a bundle lists packages, not bundles — list the packages it lists instead`, to);
-      return syncBundle(s, release, to);
+      return syncBundle(s, release, to!);
     }
     const mine = state.installed.filter((p) => p.source?.ref === `subscription:${s.id}`);
     // What its last read left stays until this one ends, as strut writes its state once done.
@@ -2360,11 +2448,28 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (body && typeof body === "object" && "actor" in body) return bad("a subscription's person is whoever makes the PUT (the request's actor), never a field of its body");
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) return bad(`id "${id}" is not a peer id (letters, digits, ". _ -" inside, a letter or digit first, at most 64)`);
       if (body && typeof body === "object" && body.tokenSecret !== undefined) return bad(TOKEN_SECRET_GONE);
-      if (typeof body?.ref !== "string" || !body.ref.startsWith("git+")) return bad("ref is git+https://host/org/repo[@<branch>][#<folder>] (the fake follows git branches only)");
-      if (/@[0-9a-f]{40}(#|$)/i.test(body.ref)) return bad(`ref ${body.ref}: names a commit, which does not move — a subscription follows a branch`);
-      const next: FakeSubscription = { id, ref: body.ref, ...(actor ? { actor } : {}), warnings: [] };
-      // The same ref keeps what its reads left; another starts over. A bundle's parts keep theirs.
-      if (s && s.ref === next.ref) Object.assign(next, { ...(s.applied ? { applied: s.applied } : {}), ...(s.checkedAt ? { checkedAt: s.checkedAt } : {}), ...(s.error ? { error: s.error } : {}), ...(s.waiting ? { waiting: s.waiting } : {}), ...(s.held ? { held: s.held } : {}), warnings: s.warnings });
+      const shapes = ["ref", "peer", "here", "url"].filter((k) => body?.[k] !== undefined);
+      if (shapes.length !== 1) return bad("a subscription is { key, url, channel?, package?, token? } (a catalog), { peer, channel?, package?, key? } (a catalog through a peer), { here: true, package } (this box's own) or { ref } (a git branch), not both");
+      const NAME = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/;
+      let next: FakeSubscription;
+      if (body.here !== undefined) {
+        if (body.here !== true || body.key !== undefined || body.token !== undefined) return bad("a subscription to this box's own catalog is { here: true, package }: it takes no key, url, peer or token");
+        if (typeof body.package !== "string" || !NAME.test(body.package)) return bad("package is the package of this box's catalog it runs (publisher/name)");
+        if (body.channel !== undefined && body.channel !== "main") return bad("a subscription to this box's own catalog follows its latest (main), no other channel");
+        next = { id, here: true, package: body.package, ...(actor ? { actor } : {}), warnings: [] };
+      } else if (body.peer !== undefined) {
+        if (body.token !== undefined) return bad("a subscription through a peer is { peer, channel?, package?, key? }: it takes no url or token");
+        if (typeof body.package !== "string" || !NAME.test(body.package)) return bad("package is publisher/name");
+        if (!state.peerCatalogs.has(body.peer)) return send(res, 404, { error: `peer_unknown: no token reaches the peer "${body.peer}" for this person` });
+        next = { id, peer: body.peer, package: body.package, ...(typeof body.channel === "string" ? { channel: body.channel } : {}), ...(actor ? { actor } : {}), warnings: [] };
+      } else {
+        if (typeof body?.ref !== "string" || !body.ref.startsWith("git+")) return bad("ref is git+https://host/org/repo[@<branch>][#<folder>] (the fake follows git branches, linked Stadeums and the box's own catalog)");
+        if (/@[0-9a-f]{40}(#|$)/i.test(body.ref)) return bad(`ref ${body.ref}: names a commit, which does not move — a subscription follows a branch`);
+        next = { id, ref: body.ref, ...(actor ? { actor } : {}), warnings: [] };
+      }
+      const source = (x: FakeSubscription) => JSON.stringify([x.ref, x.peer, x.package, x.here]);
+      // The same source keeps what its reads left; another starts over. A bundle's parts keep theirs.
+      if (s && source(s) === source(next)) Object.assign(next, { ...(s.applied ? { applied: s.applied } : {}), ...(s.checkedAt ? { checkedAt: s.checkedAt } : {}), ...(s.error ? { error: s.error } : {}), ...(s.waiting ? { waiting: s.waiting } : {}), ...(s.held ? { held: s.held } : {}), warnings: s.warnings });
       if (s?.parts) next.parts = s.parts;
       if (s) state.subscriptions[at] = next;
       else state.subscriptions.push(next);

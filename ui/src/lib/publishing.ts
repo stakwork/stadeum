@@ -1,22 +1,23 @@
 import { explainRefusal } from "@/lib/packages";
-import type { ListingAsk, ListingLine, PackageCatalog, PackagePush, PackageRepo } from "@/lib/strut/client";
+import type { ListingAsk, ListingAsked, ListingLine, PackageCatalog, PackagePush, PackageRepo } from "@/lib/strut/client";
 
 /**
  * The Publishing page's reading of strut's listings (strut
  * `plans/index-listing.md`). An index lists the box once, under its
- * publisher name, in one row: its description, and every package the box
- * keeps in git under that name (`repos`, the whole list, replaced by each
- * request). So the box is listed as a whole, never a package alone. The
- * name is the box's publisher name, which an admin sets on the page, or
- * which the first listing sets to its packages' first segment; the rest
- * nobody types: the repos are the branches the box follows, the address
- * the box's, the description its organisation's name.
+ * publisher name, in one row: its description, what the box made public,
+ * and the packages it keeps in git that were put on the store (`repos`,
+ * the whole list, replaced by each request). A package goes on the store
+ * one at a time, for good (package-homes Decided 29, 32). The name is the
+ * box's publisher name, from setup, which an admin may change while
+ * nothing is listed under it; the rest nobody types: the repos are the
+ * branches the box follows, the address the box's, the description its
+ * organisation's name.
  */
 
 /** A publisher's name as strut takes it (`PUBLISHER_NAME`). */
 export const PUBLISHER_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
-const prefixOf = (pkg: string) => pkg.split("/")[0] ?? "";
+export const prefixOf = (pkg: string) => pkg.split("/")[0] ?? "";
 
 /** The ref an index reads a package edited here from: the branch the box follows, in its folder. */
 export function listingRef(r: Pick<PackageRepo, "url" | "branch" | "path" | "ref">): string {
@@ -33,11 +34,6 @@ export function boxName(name: string | undefined, repos: ReadonlyArray<Pick<Pack
     if (PUBLISHER_NAME_RE.test(p)) counts.set(p, (counts.get(p) ?? 0) + 1);
   }
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
-/** Every package the box keeps in git under its name, by the ref an index reads it from. */
-export function boxRepos(name: string | undefined, repos: ReadonlyArray<Pick<PackageRepo, "package" | "url" | "branch" | "path" | "ref">>): Record<string, string> {
-  return Object.fromEntries(repos.filter((r) => name && prefixOf(r.package) === name).map((r) => [r.package, listingRef(r)]));
 }
 
 /** How the box stands on one index, and whether the row (or the request) lacks what the box has now. */
@@ -74,11 +70,37 @@ export function nameHeld(lines: ReadonlyArray<ListingLine>, name: string | undef
   return undefined;
 }
 
-/** List (or Update): the whole row, every package under the name; a row's own description and homepage kept, else the box's. */
+/**
+ * The packages in git the box is listed with on an index now: the row's,
+ * once listed, else a request's that waits. A request the index refused
+ * lists nothing, so a repository it couldn't read never goes again.
+ */
+export function listedRepos(line: ListingLine, name: string | undefined): Record<string, string> {
+  if (line.listed) return line.row?.repos ?? {};
+  const asked = askedAs(line, name);
+  return asked?.status === "pending" ? (asked.repos ?? {}) : {};
+}
+
+/**
+ * A repository opened here, on the store: listed, waiting for the index's
+ * operator, or refused because the index couldn't read it (a private
+ * repository); nothing while it isn't on the store.
+ */
+export function repoOnStore(lines: ReadonlyArray<ListingLine>, name: string | undefined, r: Pick<PackageRepo, "package" | "url">): "on" | "waiting" | "private" | undefined {
+  if (lines.some((l) => l.listed && l.row?.repos?.[r.package])) return "on";
+  const asks = lines.map((l) => askedAs(l, name));
+  if (asks.some((a) => a?.status === "pending" && a.repos?.[r.package])) return "waiting";
+  const where = r.url.replace(/^[a-z+]+:\/\//i, "").replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();
+  const unread = (a: ListingAsked | undefined) =>
+    (a?.status === "refused" || a?.status === "error") && /listing_repo_invalid/.test(a.reason ?? "") && (a.reason ?? "").toLowerCase().includes(where);
+  return asks.some(unread) ? "private" : undefined;
+}
+
+/** A listing request: the whole row, every repository on the store (none: the row lists what the box made public); a row's own description and homepage kept, else the box's. */
 export function listAsk(line: ListingLine, wanted: Record<string, string>, base: string, description: string): ListingAsk {
   const kept = line.listed ? line.row : undefined;
   const words = kept?.description ?? description;
-  return { index: line.index, base, ...(words ? { description: words } : {}), ...(kept?.url ? { url: kept.url } : {}), repos: wanted };
+  return { index: line.index, base, ...(words ? { description: words } : {}), ...(kept?.url ? { url: kept.url } : {}), ...(Object.keys(wanted).length ? { repos: wanted } : {}) };
 }
 
 // ── team packages ───────────────────────────────────────────────────────
@@ -93,6 +115,8 @@ export function listAsk(line: ListingLine, wanted: Record<string, string>, base:
  */
 export const PUSHED = "main";
 export const RELEASED = "stable";
+/** The box's public channel: what the store lists of a package kept here. Strut moves it with each Release once it holds the package. */
+export const STORE = "public";
 
 /** A release in a row: its version, and who pushed it and when, from strut's record of pushes. */
 export interface TeamRelease {
@@ -113,6 +137,8 @@ export interface TeamRow {
   waiting: Array<TeamRelease & { behind: boolean }>;
   /** What Roll back offers: the releases before the released one, newest first, none withdrawn. */
   earlier: TeamRelease[];
+  /** What the store lists: the release the box made public. */
+  store?: TeamRelease;
 }
 
 /** One row per package in the box's catalog, by name: what each holds, and what waits. */
@@ -133,6 +159,7 @@ export function teamRows(catalog: PackageCatalog | null, pushes: ReadonlyArray<P
       };
       const latest = pushed[pkg];
       const stable = released[pkg];
+      const store = catalog.channels[STORE]?.[pkg];
       const from = stable ? releases.findIndex((r) => r.digest === stable) : -1;
       return {
         package: pkg,
@@ -142,6 +169,7 @@ export function teamRows(catalog: PackageCatalog | null, pushes: ReadonlyArray<P
           .filter((p) => p.state === "waiting")
           .map((p) => ({ version: p.version, digest: p.digest, ...(p.actor ? { actor: p.actor } : {}), at: p.at, behind: p.base !== latest })),
         earlier: from < 0 ? [] : releases.slice(from + 1).filter((r) => !r.yanked).map((r) => at(r.digest)),
+        ...(store ? { store: at(store) } : {}),
       };
     });
 }

@@ -346,6 +346,37 @@ export interface InstalledPackage {
   /** `distro`: the box's distro wrote it, and only the distro updates or removes it. `repo`: a repository opened here wrote it (`listPackageRepos`). */
   door?: "install" | "distro" | "repo";
   items: InstalledPackageItem[];
+  /** Where it is kept, and where a change to it goes (strut `PackageHome`). Absent from a strut from before package homes. */
+  home?: PackageHome;
+  /** A team's (followed from a linked Stadeum's latest): that Stadeum, and the subscription. */
+  team?: { peer: string; subscription: string };
+  /** What is edited, made or set aside here, for a team's package or one kept here. Never in the light list. */
+  changes?: PackageChange[];
+}
+
+/**
+ * Where a package is kept (strut `src/packages/installed.ts`): this box's
+ * own catalog, a repository (`host/owner/name`), a linked Stadeum (its
+ * peer id), or its publisher (the store, or a catalog at `url`).
+ */
+export type PackageHome = { here: true } | { repository: string } | { peer: string } | { publisher: string; url?: string };
+
+/** One item changed here (strut `PackageChange`): edited, made under the package's name, or an edit a release set aside. */
+export interface PackageChange {
+  kind: string;
+  name: string;
+  change: "edited" | "new" | "set-aside";
+  locked?: true;
+}
+
+function readHome(v: unknown): PackageHome | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const h = v as Record<string, unknown>;
+  if (h.here === true) return { here: true };
+  if (str(h.repository)) return { repository: h.repository as string };
+  if (str(h.peer)) return { peer: h.peer as string };
+  if (str(h.publisher)) return { publisher: h.publisher as string, ...(str(h.url) ? { url: h.url as string } : {}) };
+  return undefined;
 }
 
 /** One hit of `GET /packages/search`: a package's newest release on an index this strut follows. */
@@ -400,6 +431,7 @@ export interface UninstallResult {
   kept: Array<{ kind: string; name: string; reason: string }>;
 }
 
+const records = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 const readCan = (v: unknown): PackageCan => {
@@ -449,6 +481,8 @@ export async function listPackages(opts: { light?: boolean } = {}): Promise<Inst
       const provides = p.provides as { secrets?: unknown } | undefined;
       const missing = p.missing as { secrets?: unknown; images?: unknown } | undefined;
       const images = readImages(p.images);
+      const home = readHome(p.home);
+      const team = p.team as { peer?: unknown; subscription?: unknown } | undefined;
       return {
         package: p.package as string,
         ...(str(p.version) ? { version: p.version as string } : {}),
@@ -473,21 +507,47 @@ export async function listPackages(opts: { light?: boolean } = {}): Promise<Inst
             ...(str(i.active) ? { active: i.active as string } : {}),
             ...(typeof i.modified === "boolean" ? { modified: i.modified } : {}),
           })),
+        ...(home ? { home } : {}),
+        ...(team && str(team.peer) && str(team.subscription) ? { team: { peer: team.peer as string, subscription: team.subscription as string } } : {}),
+        ...(Array.isArray(p.changes)
+          ? {
+              changes: records(p.changes)
+                .filter((c) => typeof c.name === "string" && (c.change === "edited" || c.change === "new" || c.change === "set-aside"))
+                .map((c) => ({ kind: String(c.kind ?? ""), name: c.name as string, change: c.change as PackageChange["change"], ...(c.locked === true ? { locked: true as const } : {}) })),
+            }
+          : {}),
       };
     });
 }
 
+/** One hit of `GET /packages/search` from a linked Stadeum: a package it keeps, on its latest. Followed, never installed by name. */
+export interface PeerHit {
+  /** The linked Stadeum: strut's peer id. */
+  peer: string;
+  package: string;
+  version: string;
+  digest: string;
+  description?: string;
+}
+
+/** What Find found: the store's hits (the indexes strut follows), the linked Stadeums', and what couldn't be read. */
+export interface PackageSearch {
+  hits: PackageHit[];
+  peers: PeerHit[];
+  errors: Array<{ index?: string; peer?: string; error: string }>;
+}
+
 /**
- * `GET /packages/search?q=&peers=0`: the indexes strut follows, each hit
- * with what it brings. Peers' installs are left out: a hit is installed by
- * its name, through an index, and a peer's is not one. `errors`: an index
- * that could not be read, and why.
+ * `GET /packages/search?q=`: the indexes strut follows, each hit with what
+ * it brings, and what each linked Stadeum keeps (its latest), read as the
+ * box reaches it. `errors`: an index or a Stadeum that could not be read,
+ * and why.
  */
-export async function searchPackages(q: string, limit = 50): Promise<{ hits: PackageHit[]; errors: Array<{ index: string; error: string }> }> {
-  const path = `/packages/search?${new URLSearchParams({ q, limit: String(limit), peers: "0" })}`;
+export async function searchPackages(q: string, limit = 50): Promise<PackageSearch> {
+  const path = `/packages/search?${new URLSearchParams({ q, limit: String(limit) })}`;
   const res = await strutFetch("GET", path, undefined, PACKAGE_READ_TIMEOUT_MS);
   if (!res.ok) await fail("GET", "/packages/search", res);
-  const data = (await res.json()) as { packages?: unknown; errors?: unknown };
+  const data = (await res.json()) as { packages?: unknown; peers?: unknown; errors?: unknown };
   const hits = (Array.isArray(data.packages) ? data.packages : [])
     .filter((h): h is Record<string, unknown> => !!h && typeof h === "object" && typeof (h as { package?: unknown }).package === "string")
     .map((h): PackageHit => {
@@ -519,10 +579,19 @@ export async function searchPackages(q: string, limit = 50): Promise<{ hits: Pac
         ...(str(h.source)?.startsWith("git+") ? { source: h.source as string } : {}),
       };
     });
-  const errors = (Array.isArray(data.errors) ? data.errors : [])
-    .filter((e): e is { index: string; error: unknown } => !!e && typeof e === "object" && typeof (e as { index?: unknown }).index === "string")
-    .map((e) => ({ index: e.index, error: String(e.error ?? "") }));
-  return { hits, errors };
+  const peers = records(data.peers)
+    .filter((h) => str(h.peer) && str(h.package) && str(h.digest))
+    .map((h): PeerHit => ({
+      peer: h.peer as string,
+      package: h.package as string,
+      version: str(h.version) ?? "",
+      digest: h.digest as string,
+      ...(str(h.description) ? { description: h.description as string } : {}),
+    }));
+  const errors = records(data.errors)
+    .filter((e) => str(e.index) || str(e.peer))
+    .map((e) => ({ ...(str(e.index) ? { index: e.index as string } : { peer: e.peer as string }), error: String(e.error ?? "") }));
+  return { hits, peers, errors };
 }
 
 const readIndex = (i: Record<string, unknown>): PackageIndex => {
@@ -729,6 +798,14 @@ export interface PackageSubscription {
   /** A publisher's catalog: the strut that serves it, and the channel. */
   url?: string;
   channel?: string;
+  /** A linked Stadeum's catalog (strut's peer id), in place of `url`. */
+  peer?: string;
+  /** The one package it follows of a catalog (a linked Stadeum's, or this box's own). */
+  package?: string;
+  /** This box's own catalog: the box runs a package it keeps. */
+  here?: true;
+  /** A team's: releases this box sent to the package's home that it hasn't applied yet (one held for review there). */
+  pushed?: string[];
   /** The person who made it: what it installs is theirs, and a private branch is read with their own secret. None: nobody's. A bundle's parts are its person's. */
   actor?: string;
   /**
@@ -769,7 +846,6 @@ export interface SubscriptionSync {
   waiting?: { secrets: string[] };
 }
 
-const records = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
 
 function readSubscription(s: Record<string, unknown>): PackageSubscription {
   const applied = s.applied as Record<string, unknown> | undefined;
@@ -782,6 +858,10 @@ function readSubscription(s: Record<string, unknown>): PackageSubscription {
     ...(str(s.tokenSecret) ? { tokenSecret: s.tokenSecret as string } : {}),
     ...(str(s.url) ? { url: s.url as string } : {}),
     ...(str(s.channel) ? { channel: s.channel as string } : {}),
+    ...(str(s.peer) ? { peer: s.peer as string } : {}),
+    ...(str(s.package) ? { package: s.package as string } : {}),
+    ...(s.here === true ? { here: true as const } : {}),
+    ...(strings(s.pushed).length ? { pushed: strings(s.pushed) } : {}),
     ...(str(s.actor) ? { actor: s.actor as string } : {}),
     ...(applied && typeof applied === "object"
       ? {
@@ -836,6 +916,20 @@ export async function followPackageRef(id: string, ref: string, actor: string): 
   const res = await strutFetch("PUT", path, { ref }, PACKAGE_READ_TIMEOUT_MS, actor);
   if (!res.ok) await fail("PUT", path, res);
   return readSubscription({ id, ref, ...((await res.json().catch(() => ({}))) as Record<string, unknown>) });
+}
+
+/**
+ * `PUT /packages/subscriptions/:id { peer, package, channel: "main" }` as
+ * `actor`: follow a package a linked Stadeum keeps, on its latest, read as
+ * `actor` reaches it (their own link, else the box's). Or
+ * `{ here: true, package }`: the box runs a package it keeps itself, on
+ * its latest. Strut answers at once and starts the first read behind it.
+ */
+export async function followPackageCatalog(id: string, body: { peer: string; package: string; channel: "main" } | { here: true; package: string }, actor: string): Promise<PackageSubscription> {
+  const path = subscriptionPath(id);
+  const res = await strutFetch("PUT", path, body, PACKAGE_READ_TIMEOUT_MS, actor);
+  if (!res.ok) await fail("PUT", path, res);
+  return readSubscription({ id, ...body, ...((await res.json().catch(() => ({}))) as Record<string, unknown>) });
 }
 
 /** `POST /packages/subscriptions/:id/sync`: one read now, answered when it is done (an install it makes included). `null`: strut follows no such thing. */
@@ -1279,13 +1373,6 @@ export async function askPublisherListing(body: ListingAsk, actor: string): Prom
   return { status: d.status === "listed" ? "listed" : "pending", ...(str(d.reason) ? { reason: d.reason as string } : {}) };
 }
 
-/** `DELETE /publisher/listings/:index` as `actor`: the box's row taken off that index, or its waiting request withdrawn. */
-export async function withdrawPublisherListing(index: string, actor: string): Promise<void> {
-  const path = `/publisher/listings/${encodeURIComponent(index)}`;
-  const res = await strutFetch("DELETE", path, undefined, LISTING_TIMEOUT_MS, actor);
-  if (!res.ok) await fail("DELETE", path, res);
-}
-
 // ── the box's catalog and the pushes to it (strut specs/API.md, "Publish" and "Pushes") ──
 
 /** One release in the box's catalog, newest first; `yanked` says why no reader of "newest" takes it (a push waiting, or declined). */
@@ -1368,10 +1455,14 @@ export async function getPackageCatalog(): Promise<PackageCatalog | null> {
   return { packages, channels };
 }
 
-/** `PUT /packages/channels/:channel { package, digest }` as `actor`: the channel moved to a release the catalog lists (a rollback is moving it back). */
-export async function moveChannel(channel: string, pkg: string, digest: string, actor: string): Promise<void> {
+/**
+ * `PUT /packages/channels/:channel { package, digest, public? }` as
+ * `actor`: the channel moved to a release the catalog lists (a rollback is
+ * moving it back). `public`: the channel made public first, for good.
+ */
+export async function moveChannel(channel: string, pkg: string, digest: string, actor: string, opts: { public?: true } = {}): Promise<void> {
   const path = `/packages/channels/${encodeURIComponent(channel)}`;
-  const res = await strutFetch("PUT", path, { package: pkg, digest }, PACKAGE_WRITE_TIMEOUT_MS, actor);
+  const res = await strutFetch("PUT", path, { package: pkg, digest, ...(opts.public ? { public: true } : {}) }, PACKAGE_WRITE_TIMEOUT_MS, actor);
   if (!res.ok) await fail("PUT", path, res);
 }
 

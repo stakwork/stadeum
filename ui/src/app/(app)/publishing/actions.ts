@@ -3,17 +3,20 @@
 import { revalidatePath } from "next/cache";
 
 import { env } from "@/lib/env";
-import { explainRefusal, INDEX_ID_RE, PACKAGE_NAME_RE, parseRepositoryRef, repoRefusal } from "@/lib/packages";
-import { boxName, boxRepos, listAsk, nameHeld, PUBLISHER_NAME_RE, RELEASED } from "@/lib/publishing";
+import { catalogSubscriptionId, explainRefusal, INDEX_ID_RE, PACKAGE_NAME_RE, parseRepositoryRef, repoRefusal } from "@/lib/packages";
+import { boxName, listAsk, listedRepos, listingRef, listingState, nameHeld, prefixOf, PUBLISHER_NAME_RE, RELEASED, STORE } from "@/lib/publishing";
 import { requireAdmin } from "@/lib/session";
 import {
   askPublisherListing,
   closePackageRepo,
   commitPackageRepo,
   decidePackagePush,
+  followPackageCatalog,
+  getPackageCatalog,
   getPackageRepo,
   getPublisher,
   listPackageRepos,
+  listPackageSubscriptions,
   listPublisherListings,
   moveChannel,
   openPackageRepo,
@@ -24,7 +27,7 @@ import {
   setMembersPush,
   setPublisherName,
   StrutHttpError,
-  withdrawPublisherListing,
+  type ListingLine,
   type MembersPush,
   type PackagePushDiff,
   type PackageRepo,
@@ -37,12 +40,12 @@ import {
  * with the deployment key on the server: a package opened here as a git
  * repo (strut `specs/API.md` §16, "Working on a repository"), changed here,
  * committed back, pulled and closed; the box's publisher name
- * (`/publisher`); and the box listed under it, with those packages, on an
- * index it follows (`/publisher/listings`, strut
- * `plans/index-listing.md`); and the packages the team pushes to the box
- * (strut `plans/private-registry.md` §2): whether members may push, and
- * an admin's release, rollback, merge and decline. A refusal comes back in
- * plain words with strut's own after them.
+ * (`/publisher`); a package put on the store, one at a time and for good,
+ * and the box listed under its name on each index it follows
+ * (`/publisher/listings`, strut `plans/index-listing.md`); and the packages
+ * kept here (strut `plans/private-registry.md` §2): whether others may send
+ * changes, Run here, and an admin's release, rollback, merge and decline.
+ * A refusal comes back in plain words with strut's own after them.
  */
 
 type Failed = { error: string };
@@ -180,8 +183,8 @@ function listingFailure(err: unknown): Failed {
 /**
  * The box's publisher name, set or changed: `PUT /publisher { name }` as
  * this admin. Not while an index lists the box under the name it has, or
- * holds its request: the row would stay there under the old name, with no
- * line here to take it off. Take off, or Withdraw, comes first.
+ * holds its request: the row would stay there under the old name. The
+ * store is one-way, so a name listed stays.
  */
 export async function nameBox(raw: string): Promise<{ error?: string }> {
   const me = await requireAdmin();
@@ -191,7 +194,7 @@ export async function nameBox(raw: string): Promise<{ error?: string }> {
     const [publisher, lines] = await Promise.all([getPublisher(), listPublisherListings()]);
     if (publisher?.name === name) return {};
     const held = nameHeld(lines, publisher?.name);
-    if (held) return { error: held.state === "listed" ? `It’s listed on ${held.on}. Take it off first.` : `A request waits on ${held.on}. Withdraw it first.` };
+    if (held) return { error: held.state === "listed" ? `It’s listed on ${held.on} under this name.` : `A request waits on ${held.on} under this name.` };
     await setPublisherName(name, me.actor);
   } catch (err) {
     return listingFailure(err);
@@ -200,47 +203,95 @@ export async function nameBox(raw: string): Promise<{ error?: string }> {
   return {};
 }
 
-export type ListOutcome = { status: "listed" | "pending"; error?: never } | (Failed & { status?: never });
+export type StoreOutcome = { error?: string; code?: string };
+
+/** The box listed on each index that takes requests and lists it nowhere yet, or (`with`) with one more repository: the whole list each time. */
+async function listTheBox(name: string, lines: ListingLine[], actor: string, extra: Record<string, string> = {}): Promise<void> {
+  const repos = Object.keys(extra).length > 0;
+  for (const line of lines.filter((l) => l.requests)) {
+    const had = listedRepos(line, name);
+    const asked = line.listed || listingState(line, had, name).state === "waiting";
+    if (asked && !repos) continue;
+    await askPublisherListing(listAsk(line, { ...had, ...extra }, env.strutPublicUrl(), env.orgName()), actor);
+  }
+}
 
 /**
- * List the box on an index, or Update its row: `POST /publisher/listings`
- * as this admin, with every package the box keeps in git under its name
- * (`repos`, the whole list). The address is the box's
- * (`STRUT_PUBLIC_URL`), each repo the branch the box follows, the name the
- * box's publisher name, and the description the row's own, else the
- * organisation's name. A box with no name yet takes the first segment most
- * of its packages share (`PUT /publisher`), which the page shows before
- * the admin lists. Listed at once, or waiting for the index's operator.
+ * Put on the store, one package at a time, for good. Kept on this Stadeum:
+ * its released version made public (`PUT /packages/channels/public
+ * { package, digest, public: true }`), which each later Release moves.
+ * A repository opened here: its branch, added to the box's row on each
+ * index, which reads it as anyone would, so a private one is refused. The
+ * box is listed the first time, under its publisher name (strut pings the
+ * index after each change to what is public).
  */
-export async function listBox(index: string): Promise<ListOutcome> {
+export async function putOnStore(pkg: string): Promise<StoreOutcome> {
   const me = await requireAdmin();
-  if (typeof index !== "string" || !INDEX_ID_RE.test(index)) return { error: "That isn’t an index you follow." };
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
   try {
-    const [repos, publisher, lines] = await Promise.all([listPackageRepos(), getPublisher(), listPublisherListings()]);
+    const [catalog, repos, publisher, lines] = await Promise.all([getPackageCatalog(), listPackageRepos(), getPublisher(), listPublisherListings()]);
     const name = boxName(publisher?.name, repos);
-    const wanted = boxRepos(name, repos);
-    if (!name || !Object.keys(wanted).length) return { error: "Add a package first." };
-    const line = lines.find((l) => l.index === index);
-    if (!line) return { error: "You don’t follow that index any more." };
+    if (!name || prefixOf(pkg) !== name) return { error: `Only a package under ${name ?? "your publisher name"}/ goes on the store from here.` };
+    const repo = repos.find((r) => r.package === pkg);
+    const kept = catalog?.packages[pkg];
+    if (!repo && !kept) return { error: "It isn’t kept or worked on here." };
+    if (!repo) {
+      const released = catalog!.channels[RELEASED]?.[pkg];
+      if (!released) return { error: "Release it first." };
+      if (catalog!.channels[STORE]?.[pkg] !== released) await moveChannel(STORE, pkg, released, me.actor, { public: true });
+    }
     if (!publisher?.name) await setPublisherName(name, me.actor);
-    const r = await askPublisherListing(listAsk(line, wanted, env.strutPublicUrl(), env.orgName()), me.actor);
-    revalidatePath("/publishing");
-    return { status: r.status };
+    if (repo && !lines.some((l) => l.requests)) return { error: "No store to put it on." };
+    try {
+      await listTheBox(name, lines, me.actor, repo ? { [pkg]: listingRef(repo) } : {});
+    } catch (err) {
+      const f = listingFailure(err);
+      return repo ? f : { error: `It’s on the store, but the box isn’t listed yet. ${f.error}` };
+    } finally {
+      revalidatePath("/publishing");
+    }
+    return {};
   } catch (err) {
     return listingFailure(err);
   }
 }
 
-/** Take off, or Withdraw a request that waits: `DELETE /publisher/listings/:index`. Boxes that installed a package keep it. */
-export async function unlistBox(index: string): Promise<{ error?: string }> {
+/** Try again: the box asked again on one index, with what it is listed with there. */
+export async function listAgain(index: string): Promise<{ error?: string }> {
   const me = await requireAdmin();
   if (typeof index !== "string" || !INDEX_ID_RE.test(index)) return { error: "That isn’t an index you follow." };
   try {
-    await withdrawPublisherListing(index, me.actor);
+    const [repos, publisher, lines] = await Promise.all([listPackageRepos(), getPublisher(), listPublisherListings()]);
+    const name = boxName(publisher?.name, repos);
+    const line = lines.find((l) => l.index === index);
+    if (!line) return { error: "You don’t follow that index any more." };
+    if (!name) return { error: "Name the box first." };
+    if (!publisher?.name) await setPublisherName(name, me.actor);
+    await askPublisherListing(listAsk(line, listedRepos(line, name), env.strutPublicUrl(), env.orgName()), me.actor);
   } catch (err) {
     return listingFailure(err);
   }
   revalidatePath("/publishing");
+  return {};
+}
+
+/**
+ * Run here: the box runs a package it keeps that was sent from elsewhere,
+ * on its latest, by the team's rules: `PUT /packages/subscriptions/:id
+ * { here: true, package }` as this admin. An admin's yes, once; each
+ * later change installs by itself.
+ */
+export async function runHere(pkg: string): Promise<{ error?: string }> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  try {
+    const [catalog, subs] = await Promise.all([getPackageCatalog(), listPackageSubscriptions()]);
+    if (!catalog?.packages[pkg]) return { error: "It isn’t kept here." };
+    await followPackageCatalog(catalogSubscriptionId("here", pkg, subs), { here: true, package: pkg }, me.actor);
+  } catch (err) {
+    return { error: teamFailure(err).error };
+  }
+  changed();
   return {};
 }
 
@@ -269,7 +320,7 @@ function teamFailure(err: unknown): TeamFailed {
   return { error: TEAM_LEADS[code] ?? explainRefusal(err.detail, err.status) };
 }
 
-/** "Members can push": `PUT /publisher { membersPush }` as this admin. Off refuses a member's push, Review first holds it for an admin, On takes it. */
+/** "Others can send changes": `PUT /publisher { membersPush }` as this admin. Off refuses a change another strut sends, Review first holds it for an admin, On takes it. */
 export async function setMembersCanPush(value: MembersPush): Promise<{ error?: string }> {
   const me = await requireAdmin();
   if (typeof value !== "string" || !MEMBERS_PUSH.has(value)) return { error: "Choose Off, Review first or On." };

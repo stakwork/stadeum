@@ -6,6 +6,7 @@ import { namesOf } from "@/lib/members";
 import { addedNames, releaseImages, savePackageImage, type PackageImageInput } from "@/lib/ops/added";
 import { stackServices } from "@/lib/ops/store";
 import {
+  catalogSubscriptionId,
   DIGEST_RE,
   explainRefusal,
   followedActors,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/packages";
 import { requireAdmin } from "@/lib/session";
 import {
+  followPackageCatalog,
   followPackageIndex,
   followPackageRef,
   getPackageInstall,
@@ -50,8 +52,8 @@ import {
   uninstallPackage,
   unfollowPackageIndex,
   unfollowPackageSubscription,
-  type PackageHit,
   type PackageIndex,
+  type PackageSearch,
   type PackageSubscription,
   type RepoFork,
   type UninstallResult,
@@ -75,9 +77,9 @@ function refusal(err: unknown): string {
 /** Every page: the rail lists the apps a package brings. */
 const changed = () => revalidatePath("/", "layout");
 
-export type FindResult = { hits: PackageHit[]; errors: Array<{ index: string; error: string }> } | Failed;
+export type FindResult = PackageSearch | Failed;
 
-/** `GET /packages/search`: the indexes the box follows. An empty query lists what they have. */
+/** `GET /packages/search`: the indexes the box follows (the store), and what each linked Stadeum keeps. An empty query lists what they have. */
 export async function findPackages(q: string): Promise<FindResult> {
   await requireAdmin();
   try {
@@ -310,6 +312,30 @@ export async function followRepository(raw: string): Promise<FollowRepoOutcome> 
     revalidatePath("/packages");
     const [followed] = await followedAs([sub], me);
     return { followed: followed!, ...(same?.ref === r.ref && same.checkedAt ? { before: same.checkedAt } : {}) };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+/**
+ * Follow a package a linked Stadeum keeps: `PUT /packages/subscriptions/:id
+ * { peer, package, channel: "main" }` as this admin, who is then its
+ * person, so it is read through their own link to that Stadeum, else the
+ * box's. Its latest installs, and each change after it. The same package
+ * already followed from there is the same subscription. Strut answers at
+ * once and reads it behind the answer.
+ */
+export async function followFromStadeum(peer: string, pkg: string): Promise<FollowRepoOutcome> {
+  const me = await requireAdmin();
+  if (typeof peer !== "string" || !SUBSCRIPTION_ID_RE.test(peer)) return { error: "That isn’t a Stadeum you’re linked to." };
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  try {
+    const subs = await listPackageSubscriptions();
+    const same = subs.find((s) => s.peer === peer && s.package === pkg);
+    const sub = await followPackageCatalog(catalogSubscriptionId(peer, pkg, subs), { peer, package: pkg, channel: "main" }, me.actor);
+    revalidatePath("/packages");
+    const [followed] = await followedAs([sub], me);
+    return { followed: followed!, ...(same?.checkedAt ? { before: same.checkedAt } : {}) };
   } catch (err) {
     return { error: refusal(err) };
   }

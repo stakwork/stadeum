@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { buttonClass } from "@/components/button";
@@ -10,7 +9,7 @@ import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { parseRepositoryRef, repoConnectFor, repoEdits, repoPushedUrl, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
-import { boxName, boxRepos, listingState, nameHeld, PUBLISHER_NAME_RE, type TeamRelease, type TeamRow } from "@/lib/publishing";
+import { boxName, listedRepos, listingState, nameHeld, prefixOf, PUBLISHER_NAME_RE, repoOnStore, type TeamRelease, type TeamRow } from "@/lib/publishing";
 import type { ListingLine, MembersPush, PackagePushDiff, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
 import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
 import {
@@ -18,29 +17,31 @@ import {
   commitRepo,
   declinePush,
   editRepository,
-  listBox,
+  listAgain,
   mergePush,
   nameBox,
   pullRepo,
   pushChanges,
+  putOnStore,
   releasePackage,
   repoChanges,
+  runHere,
   setMembersCanPush,
-  unlistBox,
 } from "./actions";
 
 /** Where the connect seam brings a person back. */
 const BACK = "/publishing";
 
 /**
- * The page: the box's publisher name and its listing, one line per index
- * it follows, then its sections: Packages, the repositories the box works
- * on (strut `specs/API.md` §16, "Working on a repository"), one more added
- * by its repository above them, each changed here by anyone, from any door
- * (the builder, Jamie, an app's own pages), and committed back by an
- * admin; Team packages, what the team pushes to the box from their own
- * machines (`team`); and last what anyone may run here, strut's Selling
- * app framed (`selling`).
+ * The page: one list, Kept or worked on here. A package kept on this
+ * Stadeum (its home: the box's own catalog), with its Latest, Released and
+ * Waiting lines; and a repository opened here (strut `specs/API.md` §16,
+ * "Working on a repository"), changed here by anyone, from any door (the
+ * builder, Jamie, an app's own pages), and committed back by an admin.
+ * Each has a Store line: what the store lists of it, or Put on the store.
+ * Above the list, whether others may send changes; below it, the Store:
+ * the box's publisher name and where it is listed. Last, what anyone may
+ * run here, strut's Selling app framed (`selling`).
  */
 export function PublishingView(props: {
   repos: PackageRepo[];
@@ -50,16 +51,19 @@ export function PublishingView(props: {
   listings: ListingLine[] | null;
   /** The accounts a person can connect here, for a repository strut couldn't read or push to. */
   connect: ConnectOffer[];
-  /** The packages the team pushes to the box; null from a strut that takes no pushes. */
+  /** The packages kept here; null from a strut that takes no pushes. */
   team?: TeamPackagesProps | null;
+  /** The packages the box runs from its own catalog; null when strut couldn't say. */
+  runs?: string[] | null;
   /** What anyone may run here and for how much: strut's Selling app, framed, when strut lists it. */
   selling?: React.ReactNode;
 }) {
-  const { connect } = props;
+  const { connect, team } = props;
   // Added here and not yet in the page's reading of strut; closed here, and gone from it.
   const [addedNow, setAddedNow] = useState<PackageRepo[]>([]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<string>();
+  const [adding, setAdding] = useState(false);
   const open = new Set(props.repos.map((r) => r.package));
   const repos = [...props.repos, ...addedNow.filter((r) => !open.has(r.package))].filter((r) => !closed.has(r.package));
   const onAdded = (r: PackageRepo) => {
@@ -73,61 +77,84 @@ export function PublishingView(props: {
   };
 
   const name = boxName(props.name, repos);
+  const lines = props.listings ?? [];
+  const store: StoreProps = { name, lines, known: props.listings !== null };
+  const rows = [
+    ...(team?.rows ?? []).filter((t) => !open.has(t.package)).map((t) => ({ name: t.package, t })),
+    ...repos.map((r) => ({ name: r.package, r })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <>
-      <PublisherName saved={props.name} suggested={name} held={props.listings ? nameHeld(props.listings, props.name) : undefined} />
-
-      {props.listings && <Listing name={name} wanted={boxRepos(name, repos)} lines={props.listings} packages={repos.length} />}
-
-      <section aria-labelledby="packages" className="flex flex-col gap-3">
-        <SectionLabel id="packages">Packages</SectionLabel>
-        <AddPackage connect={connect} onAdded={onAdded} />
+      <section aria-labelledby="kept" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <SectionLabel id="kept">Kept or worked on here</SectionLabel>
+          {team && <OthersCanSendChanges value={team.membersPush} />}
+        </div>
         {notice && (
           <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
             {notice}
           </p>
         )}
-        {repos.length === 0 ? (
+        {rows.length === 0 ? (
           <p className={empty}>No packages yet.</p>
         ) : (
           <ul className={`${card} divide-y divide-rule-soft`}>
-            {repos.map((r) => (
-              <PackageRow
-                key={r.package}
-                repo={r}
-                connect={connect}
-                onClosed={() => {
-                  setClosed((now) => new Set(now).add(r.package));
-                  setNotice(`Closed ${r.package}. It stays installed.`);
-                }}
-              />
-            ))}
+            {rows.map((row) =>
+              "t" in row ? (
+                <KeptRow key={row.name} row={row.t} people={team!.people} runs={props.runs ?? null} store={store} />
+              ) : (
+                <PackageRow
+                  key={row.name}
+                  repo={row.r}
+                  connect={connect}
+                  store={store}
+                  onClosed={() => {
+                    setClosed((now) => new Set(now).add(row.r.package));
+                    setNotice(`Closed ${row.r.package}. It stays installed.`);
+                  }}
+                />
+              ),
+            )}
           </ul>
         )}
+        <div>
+          <button type="button" onClick={() => setAdding(true)} className={small}>
+            Add a repository
+          </button>
+        </div>
+        {adding && <AddPackage connect={connect} onAdded={onAdded} onClose={() => setAdding(false)} />}
       </section>
 
-      {props.team && <TeamPackages {...props.team} />}
+      <Store saved={props.name} {...store} held={props.listings ? nameHeld(props.listings, props.name) : undefined} />
 
       {props.selling}
     </>
   );
 }
 
-// ── the box's name ──────────────────────────────────────────────────────
+// ── the store ───────────────────────────────────────────────────────────
+
+/** What a row's Store line reads: the box's name, its listing on each index it follows, and whether strut said. */
+interface StoreProps {
+  name: string | undefined;
+  lines: ListingLine[];
+  known: boolean;
+}
 
 /**
- * The box's publisher name: the first part of every package it lists. With
- * none saved the field holds the one List would save, the first part most
- * of the box's packages share. An admin's own takes Save. It stays as it
- * is while an index lists the box under it, or holds its request.
+ * The Store: the box's publisher name, the first part of every package it
+ * puts on the store, and where the box is listed, one line per index that
+ * takes requests. With none saved the field holds the name the box would
+ * take, the first part most of its packages share. It stays as it is
+ * while an index lists the box under it, or holds its request.
  */
-function PublisherName({ saved, suggested, held }: { saved: string | undefined; suggested: string | undefined; held: { on: string; state: "listed" | "waiting" } | undefined }) {
+function Store({ saved, name, lines, known, held }: StoreProps & { saved: string | undefined; held: { on: string; state: "listed" | "waiting" } | undefined }) {
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState<string>();
   const [done, setDone] = useState(false);
   const [pending, start] = useTransition();
-  const value = draft ?? saved ?? suggested ?? "";
+  const value = draft ?? saved ?? name ?? "";
   const typed = value.trim();
   const save = () =>
     start(async () => {
@@ -138,153 +165,105 @@ function PublisherName({ saved, suggested, held }: { saved: string | undefined; 
       setDraft(undefined);
       setDone(true);
     });
+  const shown = lines.filter((l) => l.requests && (l.listed || l.asked || l.heldBy));
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-      className={`${card} flex flex-col gap-3 p-5`}
-    >
-      <label htmlFor="publisher-name" className="text-[14px] text-ink-2">
-        Publisher name. Your packages are listed under it.
-      </label>
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          id="publisher-name"
-          placeholder="acme"
-          value={value}
-          disabled={!!held}
-          spellCheck={false}
-          autoComplete="off"
-          autoCapitalize="none"
-          maxLength={64}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setError(undefined);
-            setDone(false);
+    <section aria-labelledby="store" className="flex flex-col gap-3">
+      <SectionLabel id="store">Store</SectionLabel>
+      <div className={`${card} flex flex-col divide-y divide-rule-soft`}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
           }}
-          className={`${fieldClass} min-w-0 flex-1 font-mono text-[14px] disabled:text-ink-3`}
-        />
-        <button type="submit" disabled={pending || !!held || !PUBLISHER_NAME_RE.test(typed) || typed === saved} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
-          {pending ? "Saving…" : "Save"}
-        </button>
-      </div>
-      {(error || held || done) && (
-        <p aria-live="polite" className="text-[13px] break-words">
-          {error ? (
-            <span role="alert" className="text-warn">
-              {error}
-            </span>
-          ) : held ? (
-            <span className="text-ink-3">{held.state === "listed" ? `Take it off ${held.on} to change it.` : `Withdraw the request on ${held.on} to change it.`}</span>
-          ) : (
-            <span className="text-ink-2">Saved.</span>
+          className="flex flex-col gap-2 px-5 py-4"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="publisher-name" className="w-[120px] shrink-0 text-[14px] text-ink-2">
+              Publisher name
+            </label>
+            <input
+              id="publisher-name"
+              placeholder="acme"
+              value={value}
+              disabled={!!held}
+              spellCheck={false}
+              autoComplete="off"
+              autoCapitalize="none"
+              maxLength={64}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setError(undefined);
+                setDone(false);
+              }}
+              className={`${fieldClass} h-10 min-w-0 flex-1 font-mono text-[14px] disabled:text-ink-3`}
+            />
+            <button type="submit" disabled={pending || !!held || !PUBLISHER_NAME_RE.test(typed) || typed === saved} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
+              {pending ? "Saving…" : "Save"}
+            </button>
+          </div>
+          {(error || held || done) && (
+            <p aria-live="polite" className="text-[13px] break-words">
+              {error ? (
+                <span role="alert" className="text-warn">
+                  {error}
+                </span>
+              ) : held ? (
+                <span className="text-ink-3">{held.state === "listed" ? `Listed on ${held.on} under this name.` : `Waiting for approval on ${held.on} under this name.`}</span>
+              ) : (
+                <span className="text-ink-2">Saved.</span>
+              )}
+            </p>
           )}
-        </p>
-      )}
-    </form>
+        </form>
+        {shown.length === 0 ? (
+          known && <p className="px-5 py-4 text-[14px] text-ink-3">{lines.some((l) => l.requests) ? "Not listed yet." : "No store to list on."}</p>
+        ) : (
+          <ul aria-label="Listed on" className="divide-y divide-rule-soft">
+            {shown.map((l) => (
+              <ListingRow key={l.index} name={name} line={l} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 
-// ── the box's listing ───────────────────────────────────────────────────
-
-/**
- * One line per index the box follows (an index strut, which takes
- * requests): the box's name there and how it stands, with List, Update
- * (the box's packages changed since), Take off or Withdraw. A line shows
- * once there is something to list, or something listed.
- */
-function Listing({ name, wanted, lines, packages }: { name: string | undefined; wanted: Record<string, string>; lines: ListingLine[]; packages: number }) {
-  const some = Object.keys(wanted).length > 0;
-  const shown = lines.filter((l) => l.requests && (some || l.listed || l.asked?.status === "pending"));
-  if (!lines.length) {
-    return some ? (
-      <p className="text-[14px] text-ink-2">
-        To list your packages, follow an index on{" "}
-        <Link href="/packages#indexes" className="text-ink underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
-          Packages
-        </Link>
-        .
-      </p>
-    ) : null;
-  }
-  if (!shown.length || !name) {
-    // A name none of the box's packages has: nothing to list under it.
-    return name && packages > 0 && !some ? (
-      <p className="text-[14px] text-ink-2">
-        None of your packages start with <code className="font-mono">{name}/</code>.
-      </p>
-    ) : null;
-  }
-  return (
-    <ul aria-label="Listed on" className={`${card} divide-y divide-rule-soft`}>
-      {shown.map((l) => (
-        <ListingRow key={l.index} name={name} line={l} wanted={wanted} />
-      ))}
-    </ul>
-  );
-}
-
-function ListingRow({ name, line, wanted }: { name: string; line: ListingLine; wanted: Record<string, string> }) {
-  const s = listingState(line, wanted, name);
+/** Where the box is listed, and how it stands there, with Try again when the index refused or failed. */
+function ListingRow({ name, line }: { name: string | undefined; line: ListingLine }) {
+  const s = listingState(line, listedRepos(line, name), name);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
-  const run = (act: () => Promise<{ error?: string }>) =>
+  const again = () =>
     start(async () => {
       setError(undefined);
-      const r = await act();
+      const r = await listAgain(line.index);
       if (r.error !== undefined) setError(r.error);
     });
-  const list = () => run(() => listBox(line.index));
-  const off = () => run(() => unlistBox(line.index));
+  const on = line.label ?? line.index;
   const dot =
     s.state === "listed"
-      ? ({ tone: "ok", label: "Listed" } as const)
+      ? ({ tone: "ok", label: `Listed on ${on}` } as const)
       : s.state === "waiting"
-        ? ({ tone: "pending", label: "Waiting for approval" } as const)
+        ? ({ tone: "pending", label: `Waiting for approval on ${on}` } as const)
         : s.state === "held"
-          ? ({ tone: "attention", label: "Name held by another key" } as const)
+          ? ({ tone: "attention", label: `Name held by another key on ${on}` } as const)
           : s.state === "refused"
-            ? ({ tone: "attention", label: "Refused" } as const)
-            : null;
+            ? ({ tone: "attention", label: `Refused on ${on}` } as const)
+            : s.state === "failed"
+              ? ({ tone: "attention", label: `Not listed on ${on}` } as const)
+              : ({ tone: "muted", label: `Not listed on ${on}` } as const);
 
   return (
-    <li className="flex flex-col gap-1.5 px-5 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[14px]">
-          <span className="text-ink">
-            <code className="font-mono">{name}</code> <span className="text-ink-2">on {line.label ?? line.index}</span>
-          </span>
-          {dot && (
-            <span className="text-[13px]">
-              <Dot tone={dot.tone} label={dot.label} />
-            </span>
-          )}
-        </span>
-        <span className="flex items-center gap-2">
-          {(s.state === "listed" || s.state === "waiting") && s.stale && (
-            <button type="button" disabled={pending} onClick={list} className={small}>
-              Update
-            </button>
-          )}
-          {s.state === "listed" && (
-            <button type="button" disabled={pending} onClick={off} className={small}>
-              Take off
-            </button>
-          )}
-          {s.state === "waiting" && (
-            <button type="button" disabled={pending} onClick={off} className={small}>
-              Withdraw
-            </button>
-          )}
-          {(s.state === "none" || s.state === "refused" || s.state === "failed") && (
-            <button type="button" disabled={pending} onClick={list} className={`${buttonClass.primary} h-8 px-3 text-[13px]`}>
-              {pending ? "Listing…" : "List"}
-            </button>
-          )}
-        </span>
+    <li className="flex flex-col gap-1.5 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-[13.5px]">
+        <Dot tone={dot.tone} label={dot.label} />
+        {(s.state === "refused" || s.state === "failed") && (
+          <button type="button" disabled={pending} onClick={again} className={small}>
+            {pending ? "Listing…" : "Try again"}
+          </button>
+        )}
       </div>
       {(s.state === "refused" || s.state === "failed") && s.words && <p className={`text-[13px] break-words ${s.state === "failed" ? "text-warn" : "text-ink-3"}`}>{s.words}</p>}
       {error && (
@@ -296,14 +275,83 @@ function ListingRow({ name, line, wanted }: { name: string; line: ListingLine; w
   );
 }
 
+/** Put on the store, asked once: it can't be undone. */
+function PutOnStore({ pkg, disabled }: { pkg: string; disabled?: boolean }) {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const put = () =>
+    start(async () => {
+      setError(undefined);
+      const r = await putOnStore(pkg);
+      if (r.error !== undefined) setError(r.error);
+      setAsking(false);
+    });
+  return (
+    <span className="flex flex-col items-end gap-1.5">
+      {asking ? (
+        <span className="flex flex-wrap items-center justify-end gap-2">
+          <span className="text-[13px] text-ink-2">Anyone can install it from now on. This can’t be undone.</span>
+          <button type="button" disabled={pending} onClick={() => setAsking(false)} className={buttonClass.quiet}>
+            Cancel
+          </button>
+          <button type="button" disabled={pending} onClick={put} className={smallPrimary}>
+            {pending ? "Putting it on…" : "Put on the store"}
+          </button>
+        </span>
+      ) : (
+        <button type="button" disabled={disabled || pending} onClick={() => setAsking(true)} className={small}>
+          Put on the store
+        </button>
+      )}
+      {error && (
+        <span role="alert" className="text-[13px] break-words text-warn">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The name the box goes on the store under: a package under another can't go from here. */
+const underName = (pkg: string, name: string | undefined) => !!name && prefixOf(pkg) === name;
+
+/**
+ * A repository's Store line: on the store, waiting for the index's
+ * operator, private (the index couldn't read it), or Put on the store.
+ */
+function RepoStoreLine({ repo, store }: { repo: PackageRepo; store: StoreProps }) {
+  const at = repoOnStore(store.lines, store.name, repo);
+  return (
+    <Line
+      label="Store"
+      actions={
+        at === "on" ? (
+          <Dot tone="ok" label="On the store" />
+        ) : at === "waiting" ? (
+          <Dot tone="pending" label="Waiting for approval" />
+        ) : at === "private" ? (
+          <span className="text-ink-3">Private repository</span>
+        ) : !underName(repo.package, store.name) ? (
+          <span className="text-ink-3">Not under {store.name ?? "your publisher name"}/</span>
+        ) : (
+          <PutOnStore pkg={repo.package} />
+        )
+      }
+    >
+      {at === "on" || at === "waiting" ? <span className="text-ink-2">From {repo.branch}</span> : <span className="text-ink-3">Not on the store</span>}
+    </Line>
+  );
+}
+
 // ── add one ─────────────────────────────────────────────────────────────
 
 /**
- * Add a package by its repository: strut opens the branch, installs it,
- * and takes changes to it for a commit back. What is wrong with the
- * address is said before anything is sent.
+ * Add a repository: strut opens the branch, installs it, and takes changes
+ * to it for a commit back. What is wrong with the address is said before
+ * anything is sent.
  */
-function AddPackage({ connect, onAdded }: { connect: ConnectOffer[]; onAdded: (r: PackageRepo) => void }) {
+function AddPackage({ connect, onAdded, onClose }: { connect: ConnectOffer[]; onAdded: (r: PackageRepo) => void; onClose: () => void }) {
   const [ref, setRef] = useState("");
   const [error, setError] = useState<{ text: string; offer?: ConnectOffer }>();
   const [added, setAdded] = useState<{ pkg: string; missingSecrets: string[] }>();
@@ -324,29 +372,30 @@ function AddPackage({ connect, onAdded }: { connect: ConnectOffer[]; onAdded: (r
   };
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-      className={`${card} flex flex-col gap-3 p-5`}
-    >
-      <label htmlFor="repository" className="text-[14px] text-ink-2">
-        A git repo’s address. Add @branch or #folder if needed.
-      </label>
-      <input
-        id="repository"
-        placeholder="git+https://host/owner/repo@branch#folder"
-        value={ref}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => {
-          setRef(e.target.value);
-          setError(undefined);
+    <Modal label="Add a repository" onClose={pending ? () => {} : onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
         }}
-        className={`${fieldClass} font-mono text-[14px]`}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-3">
+        className="flex flex-col gap-3"
+      >
+        <h2 className="text-[19px] font-medium">Add a repository</h2>
+        <label htmlFor="repository" className="text-[14px] text-ink-2">
+          A git repo’s address. Add @branch or #folder if needed.
+        </label>
+        <input
+          id="repository"
+          placeholder="git+https://host/owner/repo@branch#folder"
+          value={ref}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => {
+            setRef(e.target.value);
+            setError(undefined);
+          }}
+          className={`${fieldClass} font-mono text-[14px]`}
+        />
         <p aria-live="polite" className="min-w-0 text-[13px] break-words">
           {error ? (
             <span role="alert" className="text-warn">
@@ -360,13 +409,18 @@ function AddPackage({ connect, onAdded }: { connect: ConnectOffer[]; onAdded: (r
             </span>
           ) : null}
         </p>
-        <button type="submit" disabled={pending || !ref.trim()} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
-          {pending ? "Adding…" : "Add"}
-        </button>
-      </div>
-      {error?.offer && <ConnectLine offer={error.offer} then="try again" back={BACK} />}
-      {added && <KeysNeeded names={added.missingSecrets} />}
-    </form>
+        {error?.offer && <ConnectLine offer={error.offer} then="try again" back={BACK} />}
+        {added && <KeysNeeded names={added.missingSecrets} />}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <button type="button" disabled={pending} onClick={onClose} className={buttonClass.quiet}>
+            {added ? "Done" : "Cancel"}
+          </button>
+          <button type="submit" disabled={pending || !ref.trim()} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
+            {pending ? "Adding…" : "Add"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -418,7 +472,7 @@ function Edits(props: { pkg: string; edits: ReturnType<typeof repoEdits> }) {
  * One package: the repo and branch, the commit installed, what changed
  * here since, and Commit…, Pull and Close.
  */
-function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClosed: () => void }) {
+function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; store: StoreProps; onClosed: () => void }) {
   const { repo: r, connect } = props;
   const [committing, setCommitting] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -455,14 +509,14 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
 
   return (
     <li className="flex flex-col gap-3 px-5 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <code className="font-mono text-[14px] break-all text-ink">{r.package}</code>
-          <span className="text-[13px] break-all text-ink-3">
+      <RowHead
+        name={r.package}
+        home={
+          <>
             {repoWhere(r)} @ {r.branch} · at <span className="font-mono text-[12.5px]">{short(r.commit)}</span>
-          </span>
-        </div>
-        <span className="text-[13px]">
+          </>
+        }
+      >
           {conflict ? (
             <Dot tone="attention" label="Conflict" />
           ) : edits.length ? (
@@ -483,8 +537,7 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
           ) : (
             <Dot tone="ok" label="No changes" />
           )}
-        </span>
-      </div>
+      </RowHead>
 
       {edits.length > 0 && <Edits pkg={r.package} edits={edits} />}
 
@@ -505,6 +558,8 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; onClose
         </p>
       )}
       {offer && <ConnectLine offer={offer} then="try again" back={BACK} />}
+
+      <RepoStoreLine repo={r} store={props.store} />
 
       {asking && <p className="text-[13.5px] text-ink-2">Close it? It stays installed. A commit made here and not pushed is lost.</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -691,7 +746,7 @@ function CommitDialog({ repo: r, connect, onClose }: { repo: PackageRepo; connec
   );
 }
 
-// ── team packages ───────────────────────────────────────────────────────
+// ── kept here ───────────────────────────────────────────────────────────
 
 export interface TeamPackagesProps {
   membersPush: MembersPush;
@@ -700,30 +755,14 @@ export interface TeamPackagesProps {
   people: Record<string, string>;
 }
 
-/**
- * What the team pushes to the box from their own machines (strut
- * `plans/private-registry.md` §2.5): whether members may push, and one row
- * per package in the box's catalog with its latest, what was released,
- * and each push that waits for review. Release, Roll back, Merge and
- * Decline are an admin's.
- */
-function TeamPackages({ membersPush, rows, people }: TeamPackagesProps) {
+/** A row's head: the package, where it is kept, and how it stands. */
+function RowHead({ name, home, children }: { name: string; home: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <section aria-labelledby="team-packages" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <SectionLabel id="team-packages">Team packages</SectionLabel>
-        <MembersCanPush value={membersPush} />
-      </div>
-      {rows.length === 0 ? (
-        <p className={empty}>No team packages yet.</p>
-      ) : (
-        <ul className={`${card} divide-y divide-rule-soft`}>
-          {rows.map((r) => (
-            <TeamPackageRow key={r.package} row={r} people={people} />
-          ))}
-        </ul>
-      )}
-    </section>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <code className="min-w-0 flex-[2_1_14rem] font-mono text-[14px] break-all text-ink">{name}</code>
+      <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] break-all text-ink-2">{home}</span>
+      <span className="ml-auto flex shrink-0 items-center gap-2 text-[13px]">{children}</span>
+    </div>
   );
 }
 
@@ -737,8 +776,8 @@ const PUSH_CHOICES: ReadonlyArray<[MembersPush, string]> = [
   ["on", "On"],
 ];
 
-/** "Members can push": Off, Review first or On, saved as it is chosen. */
-function MembersCanPush({ value }: { value: MembersPush }) {
+/** "Others can send changes": Off, Review first or On, saved as it is chosen. */
+function OthersCanSendChanges({ value }: { value: MembersPush }) {
   const [chosen, setChosen] = useState<MembersPush>();
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -759,10 +798,10 @@ function MembersCanPush({ value }: { value: MembersPush }) {
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-2.5">
-        <span id="members-push" className="text-[13.5px] text-ink-2">
-          Members can push
+        <span id="others-send" className="text-[13.5px] text-ink-2">
+          Others can send changes
         </span>
-        <div role="radiogroup" aria-labelledby="members-push" aria-busy={pending} className="inline-flex rounded-[10px] border border-rule-strong bg-surface p-0.5">
+        <div role="radiogroup" aria-labelledby="others-send" aria-busy={pending} className="inline-flex rounded-[10px] border border-rule-strong bg-surface p-0.5">
           {PUSH_CHOICES.map(([v, label]) => (
             <button
               key={v}
@@ -824,13 +863,17 @@ function Line({ label, children, actions }: { label: string; children: React.Rea
 }
 
 /**
- * One package: Latest (what members' pushes brought in) with Release when
- * it isn't what was released; Released, with Roll back to a release before
- * it; and each push that waits, with Review. A push made before the latest
- * moved is out of date: it can be declined, never merged.
+ * A package kept on this Stadeum: Latest (what Commit… and others' changes
+ * brought in) with Release when it isn't what was released; Released, with
+ * Roll back to a release before it; each change that waits, with Review;
+ * and Store, what the store lists of it, or Put on the store once
+ * something is released. A package sent from elsewhere that the box
+ * doesn't run yet has Run here: an admin's yes, once. A change made before
+ * the latest moved is out of date: it can be declined, never merged.
  */
-function TeamPackageRow({ row: r, people }: { row: TeamRow; people: Record<string, string> }) {
+function KeptRow({ row: r, people, runs, store }: { row: TeamRow; people: Record<string, string>; runs: string[] | null; store: StoreProps }) {
   const [reviewing, setReviewing] = useState<TeamRow["waiting"][number]>();
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const release = (to: TeamRelease) =>
@@ -839,13 +882,41 @@ function TeamPackageRow({ row: r, people }: { row: TeamRow; people: Record<strin
       const x = await releasePackage(r.package, to.digest);
       if (x.error !== undefined) setError(x.error);
     });
+  const run = () =>
+    start(async () => {
+      setError(undefined);
+      const x = await runHere(r.package);
+      if (x.error !== undefined) setError(x.error);
+      setAsking(false);
+    });
   const same = !!r.latest && r.latest.digest === r.released?.digest;
   const rollBack = r.released && r.earlier.length > 0 ? <RollBack to={r.earlier} disabled={pending} onPick={release} /> : null;
+  const notRun = runs !== null && !runs.includes(r.package);
 
   return (
-    <li className="flex flex-col gap-2 px-5 py-4 md:flex-row md:gap-6">
-      <code className="font-mono text-[14px] break-all text-ink md:w-48 md:shrink-0 md:pt-1">{r.package}</code>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <li className="flex flex-col gap-2 px-5 py-4">
+      <RowHead name={r.package} home="This Stadeum">
+        {notRun &&
+          (asking ? (
+            <>
+              <span className="text-ink-2">Run it here? It updates by itself from then on.</span>
+              <button type="button" disabled={pending} onClick={() => setAsking(false)} className={buttonClass.quiet}>
+                Cancel
+              </button>
+              <button type="button" disabled={pending} onClick={run} className={smallPrimary}>
+                {pending ? "Starting…" : "Run here"}
+              </button>
+            </>
+          ) : (
+            <>
+              <Dot tone="muted" label="Not run here" />
+              <button type="button" onClick={() => setAsking(true)} className={small}>
+                Run here
+              </button>
+            </>
+          ))}
+      </RowHead>
+      <div className="flex min-w-0 flex-col gap-1">
         {r.latest && (
           <Line
             label="Latest"
@@ -886,6 +957,18 @@ function TeamPackageRow({ row: r, people }: { row: TeamRow; people: Record<strin
             <Pushed release={w} people={people} />
           </Line>
         ))}
+        <Line
+          label="Store"
+          actions={
+            r.store ? undefined : !underName(r.package, store.name) ? (
+              <span className="text-ink-3">Not under {store.name ?? "your publisher name"}/</span>
+            ) : (
+              <PutOnStore pkg={r.package} disabled={!r.released} />
+            )
+          }
+        >
+          {r.store ? <span className="text-ink">{r.store.version}</span> : <span className="text-ink-3">{r.released ? "Not on the store" : "Not on the store. Release it first."}</span>}
+        </Line>
         {error && (
           <p role="alert" className="text-[13.5px] break-words text-warn">
             {error}

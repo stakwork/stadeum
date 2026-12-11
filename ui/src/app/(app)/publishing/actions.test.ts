@@ -5,7 +5,7 @@ import { admit } from "@/lib/access";
 import { connectOffers } from "@/lib/connect";
 import { db } from "@/lib/db";
 import { repoConnectFor, repoEdits, repoWhere } from "@/lib/packages";
-import { listApps, listPackageRepos, listPackages, listPublisherListings } from "@/lib/strut/client";
+import { listApps, listPackageRepos, listPackages } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 import { approveListing, refuseListing } from "@/test/strut-listings";
 import { freshTeam, publishRelease, pushRelease, releaseDigest } from "@/test/strut-pushes";
@@ -18,7 +18,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Strut's Selling frame asks for the app router, which a static render has none of.
 vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ push: () => undefined, replace: () => undefined }) }));
 
-const { closeRepo, commitRepo, declinePush, editRepository, listBox, mergePush, nameBox, pullRepo, pushChanges, releasePackage, repoChanges, setMembersCanPush, unlistBox } = await import("./actions");
+const { closeRepo, commitRepo, declinePush, editRepository, listAgain, mergePush, nameBox, pullRepo, pushChanges, putOnStore, releasePackage, repoChanges, runHere, setMembersCanPush } = await import("./actions");
 const { followIndex, installFromRepository, installProgress, uninstall } = await import("../packages/actions");
 const { default: PublishingPage } = await import("./page");
 const { default: PackagesPage } = await import("../packages/page");
@@ -93,18 +93,17 @@ describe("a package edited here", () => {
     expect(repoWhere(repo)).toBe("github.com/stakwork/strut-canvas");
 
     const html = await page();
-    expect(html).toContain('id="packages"');
+    expect(html).toContain('id="kept"');
     expect(html).toContain("Commit…");
     expect(html).toMatch(/github\.com\/stakwork\/strut-canvas @ main · at <span[^>]*>c3c3c3c<\/span>/);
     expect(html).toContain("No changes");
 
-    // Packages keeps what the box takes from others: the mark links here, and there is no Edit here, no Commit.
+    // Packages keeps what the box takes from others: a package worked on here is on one tab, this one.
+    expect((await listPackages())[0]!.home).toEqual({ repository: "github.com/stakwork/strut-canvas" });
     const pkgs = await packagesPage();
-    expect(pkgs).toMatch(/<a [^>]*href="\/publishing"[^>]*>Edited here<\/a>, from github\.com\/stakwork\/strut-canvas @ main/);
-    expect(pkgs).not.toContain('value="edit"');
+    expect(pkgs).not.toContain(CANVAS);
     expect(pkgs).not.toContain("Commit…");
-    expect(pkgs).toContain('value="follow"');
-    expect(pkgs).toContain('value="once"');
+    expect(pkgs).toContain("Add from a repository");
 
     // While it's open, nothing else writes it: not an uninstall, not an install of the same name.
     expect((await uninstall(CANVAS)).error).toMatch(/^It’s open for editing here\. Close it on the Publishing page first\./);
@@ -310,13 +309,19 @@ describe("a package edited here", () => {
   });
 });
 
-describe("the box listed on an index", () => {
+describe("the store", () => {
   const INDEX = "index-stakwork-ai";
   /** This box at a swarm's address: Stakwork's index lists it with no person. */
   const SWARM = "https://strut-acme.sphinx.chat";
   const CODE = "stadeum/code";
   const desk = () => fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk!;
   const asks = () => fake.state.listingAsks;
+  /** A row's Store line, as it reads. */
+  const storeLine = (html: string, pkg: string) => {
+    const at = html.indexOf(`>${pkg}</code>`);
+    const li = html.slice(at, html.indexOf("</li>", at)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    return li.slice(li.indexOf(" Store ") + 1).replace(/ (Commit…|Pull|Close).*$/, "").trim();
+  };
   async function followStakwork() {
     const r = await followIndex(STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL);
     if (r.error !== undefined) throw new Error(r.error);
@@ -326,59 +331,58 @@ describe("the box listed on an index", () => {
     await followStakwork();
   });
 
-  it("lists the whole box, every package under its name together, with nothing typed, and packages rows have no List of their own", async () => {
-    // Nothing to list yet: no line.
-    expect(await page()).not.toContain(" on index.stakwork.ai");
+  it("puts a repository on the store one at a time, listing the box under its name the first time, and never takes one off", async () => {
     await edit();
     await edit(`${STRUT_CODE_REPO}@main`);
     let html = await page();
-    expect(html).toMatch(/<code[^>]*>stadeum<\/code> <span[^>]*>on index\.stakwork\.ai<\/span>/);
-    expect(html.match(/>List</g)).toHaveLength(1);
-    expect(html).toContain('id="packages"');
+    expect(storeLine(html, CANVAS)).toBe("Store Not on the store Put on the store");
+    expect(storeLine(html, CODE)).toBe("Store Not on the store Put on the store");
+    expect(html).not.toContain(">List<");
+    expect(html).toContain("Not listed yet.");
     expect(fake.state.publisher).toBeNull();
 
-    expect(await listBox(INDEX)).toEqual({ status: "listed" });
-    // The name is the packages' first segment, set as this admin; one ask names them all, the box's address and its organisation.
+    expect(await putOnStore(CANVAS)).toEqual({});
+    // The name is the packages' first segment, set as this admin; the ask names this repository, the box's address and its organisation.
     expect(fake.state.publisher).toMatchObject({ name: "stadeum", public: expect.any(String) });
-    const repos = { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main`, [CODE]: `git+${STRUT_CODE_REPO}@main` };
-    expect(asks()).toEqual([{ actor: adminActor, body: { index: INDEX, base: SWARM, description: "Acme", repos } }]);
-    expect(desk().rows.stadeum).toEqual({ key: fake.state.publisher!.public, urls: [`${SWARM}/packages/catalog?public=1`], description: "Acme", repos });
-
+    expect(asks()).toEqual([{ actor: adminActor, body: { index: INDEX, base: SWARM, description: "Acme", repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } } }]);
+    expect(desk().rows.stadeum).toEqual({ key: fake.state.publisher!.public, urls: [`${SWARM}/packages/catalog?public=1`], description: "Acme", repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
     html = await page();
-    expect(html).toContain("Listed");
-    expect(html).toContain("Take off");
-    expect(html).not.toContain("Update");
-    expect(html).not.toContain(">List<");
+    expect(storeLine(html, CANVAS)).toBe("Store From main On the store");
+    expect(storeLine(html, CODE)).toBe("Store Not on the store Put on the store");
+    expect(html).toContain("Listed on index.stakwork.ai");
 
-    // A package closed here: the row is behind until Update sends the box as it is now.
+    // The next one joins it: the whole list each time.
+    expect(await putOnStore(CODE)).toEqual({});
+    const both = { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main`, [CODE]: `git+${STRUT_CODE_REPO}@main` };
+    expect(asks().at(-1)).toEqual({ actor: adminActor, body: { index: INDEX, base: SWARM, description: "Acme", repos: both } });
+    expect(desk().rows.stadeum!.repos).toEqual(both);
+
+    // One-way: closing a repository here leaves it on the store, and nothing on the page takes one off.
     await closeRepo(CODE);
-    expect(await page()).toContain("Update");
-    expect(await listBox(INDEX)).toEqual({ status: "listed" });
-    expect(desk().rows.stadeum!.repos).toEqual({ [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` });
-    expect(await page()).not.toContain("Update");
-
-    // Take off: the box's row goes.
-    expect(await unlistBox(INDEX)).toEqual({});
-    expect(asks().at(-1)!.body).toEqual({ remove: INDEX });
-    expect(desk().rows.stadeum).toBeUndefined();
-    expect((await listPublisherListings())[0]).toMatchObject({ listed: false, asked: { status: "removed" } });
-    expect(await page()).toContain(">List<");
+    html = await page();
+    expect(desk().rows.stadeum!.repos).toEqual(both);
+    expect(html).not.toMatch(/Take off|Withdraw|Remove from/);
+    expect(asks().map((a) => a.body)).not.toContainEqual({ remove: INDEX });
   });
 
-  it("keeps the row's own words, and lists only packages under the box's name", async () => {
+  it("keeps the row's own words, and puts only a package under the box's name on the store", async () => {
     await edit();
     connected(); // acme/tools is private: opened with the admin's own account
     await edit(`git+${ACME_TOOLS_REPO}#package`);
     fake.state.publisher = { key: "k".repeat(52), name: "stadeum", publicChannels: [] };
     desk().rows.stadeum = { key: "p".repeat(52), urls: [`${SWARM}/packages/catalog?public=1`], description: "Canvases", url: "https://canvas.example.com" };
     fake.state.publisher.public = "p".repeat(52);
-    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    expect(await putOnStore(CANVAS)).toEqual({});
     expect(asks().at(-1)!.body).toEqual({ index: INDEX, base: SWARM, description: "Canvases", url: "https://canvas.example.com", repos: { [CANVAS]: `git+${STRUT_CANVAS_REPO}@main` } });
+
+    fake.state.requests = [];
+    expect(await putOnStore("acme/tools")).toEqual({ error: "Only a package under stadeum/ goes on the store from here." });
+    expect(storeLine(await page(), "acme/tools")).toBe("Store Not on the store Not under stadeum/");
+    expect(packageCalls().filter((r) => r.startsWith("POST"))).toEqual([]);
   });
 
-  it("takes an admin's own name for the box: the field holds the one List would save, and a name listed or waiting stays", async () => {
+  it("takes an admin's own name for the box while nothing is listed under it: a name listed or waiting stays", async () => {
     const field = (html: string) => html.match(/<input[^>]*id="publisher-name"[^>]*>/)![0];
-    const line = (name: string) => new RegExp(`<code[^>]*>${name}</code> <span[^>]*>on index\\.stakwork\\.ai</span>`);
     expect(field(await page())).toContain('value=""');
     await edit();
     fake.state.repos.get(ACME_TOOLS_REPO)!.private = false;
@@ -393,118 +397,81 @@ describe("the box listed on an index", () => {
     }
     expect(fake.state.publisher).toBeNull();
 
-    // The admin's own: saved, and the box is listed under it, with its packages alone.
+    // The admin's own: saved, and a package under it goes on the store.
     expect(await nameBox(" acme ")).toEqual({});
     expect(fake.state.publisher).toMatchObject({ name: "acme" });
     let html = await page();
     expect(field(html)).toContain('value="acme"');
     expect(field(html)).not.toContain('disabled=""');
-    expect(html).toMatch(line("acme"));
-    expect(await listBox(INDEX)).toEqual({ status: "listed" });
+    expect(storeLine(html, CANVAS)).toBe("Store Not on the store Not under acme/");
+    expect(await putOnStore("acme/tools")).toEqual({});
     expect(desk().rows).toEqual({ acme: expect.objectContaining({ repos: { "acme/tools": `git+${ACME_TOOLS_REPO}@main#package` } }) });
 
     // Listed: the name stays, and the field is closed. The same name again is no change.
-    expect(await nameBox("stadeum")).toEqual({ error: "It’s listed on index.stakwork.ai. Take it off first." });
+    expect(await nameBox("stadeum")).toEqual({ error: "It’s listed on index.stakwork.ai under this name." });
     expect(await nameBox("acme")).toEqual({});
     expect(fake.state.publisher!.name).toBe("acme");
     html = await page();
     expect(field(html)).toContain('disabled=""');
-    expect(html).toContain("Take it off index.stakwork.ai to change it.");
-
-    // Taken off: it changes, and the box's other package is the one to list.
-    expect(await unlistBox(INDEX)).toEqual({});
-    expect(await nameBox("stadeum")).toEqual({});
-    html = await page();
-    expect(field(html)).not.toContain('disabled=""');
-    expect(html).toMatch(line("stadeum"));
-    expect(html).not.toMatch(line("acme"));
-
-    // A request that waits holds the name too, until it is withdrawn.
-    process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
-    expect(await listBox(INDEX)).toEqual({ status: "pending" });
-    expect(await nameBox("acme")).toEqual({ error: "A request waits on index.stakwork.ai. Withdraw it first." });
-    html = await page();
-    expect(field(html)).toContain('disabled=""');
-    expect(html).toContain("Withdraw the request on index.stakwork.ai to change it.");
-
-    // Refused under one name, the box takes another: the refusal is the old name's, and the new one can be listed.
-    refuseListing(desk(), "stadeum", "Not a package we list");
-    expect((await listBox(INDEX)).error).toMatch(/^The index refused it\./);
-    expect(await page()).toContain("Refused");
-    expect(await nameBox("acme")).toEqual({});
-    html = await page();
-    expect(html).toMatch(line("acme"));
-    expect(html).not.toContain("Refused");
-    expect(html.match(/>List</g)).toHaveLength(1);
-
-    // A name none of its packages has: nothing to list, and the page says so.
-    expect(await nameBox("other")).toEqual({});
-    html = await page();
-    expect(html).toMatch(/None of your packages start with <code[^>]*>other\/<\/code>\./);
-    expect(html).not.toContain(" on index.stakwork.ai");
-    expect(await listBox(INDEX)).toEqual({ error: "Add a package first." });
+    expect(html).toContain("Listed on index.stakwork.ai under this name.");
   });
 
-  it("waits for the index's operator on an address it doesn't list by itself, withdraws, and shows the operator's answer", async () => {
+  it("waits for the index's operator on an address it doesn't list by itself, and shows the operator's answer, with Try again", async () => {
     process.env.STRUT_PUBLIC_URL = "https://strut.acme.example.com";
     await edit();
-    expect(await listBox(INDEX)).toEqual({ status: "pending" });
+    expect(await putOnStore(CANVAS)).toEqual({});
     expect(desk().pending).toMatchObject([{ prefix: "stadeum", reason: "host" }]);
     let html = await page();
-    expect(html).toContain("Waiting for approval");
-    expect(html).toContain("Withdraw");
+    expect(storeLine(html, CANVAS)).toBe("Store From main Waiting for approval");
+    expect(html).toContain("Waiting for approval on index.stakwork.ai");
+    expect(html).not.toContain("Try again");
 
-    // Withdraw: the request goes.
-    expect(await unlistBox(INDEX)).toEqual({});
-    expect(desk().pending).toEqual([]);
-    expect(await page()).toContain(">List<");
-
-    // Asked again and approved: listed, read off the index's card.
-    await listBox(INDEX);
+    // Approved: listed, read off the index's card.
     approveListing(desk(), "stadeum");
     html = await page();
-    expect(html).toContain("Listed");
-    expect(html).not.toContain("Waiting for approval");
-    await unlistBox(INDEX);
+    expect(storeLine(html, CANVAS)).toBe("Store From main On the store");
+    expect(html).toContain("Listed on index.stakwork.ai");
 
-    // Asked again and refused: the next ask says so, and the line shows it.
-    await listBox(INDEX);
+    // Refused: the line shows the operator's words and Try again, which asks with what the box is listed with.
+    desk().rows = {};
+    await edit(`${STRUT_CODE_REPO}@main`);
+    expect(await putOnStore(CODE)).toEqual({});
     refuseListing(desk(), "stadeum", "Not a package we list");
-    expect((await listBox(INDEX)).error).toMatch(/^The index refused it\. Strut says: Not a package we list/);
+    expect((await listAgain(INDEX)).error).toMatch(/^The index refused it\. Strut says: Not a package we list/);
     html = await page();
-    expect(html).toContain("Refused");
+    expect(html).toContain("Refused on index.stakwork.ai");
     expect(html).toContain("Not a package we list");
+    expect(html).toContain("Try again");
+    expect(storeLine(html, CODE)).toBe("Store Not on the store Put on the store");
   });
 
-  it("says plainly when the box isn't at a public https address, and when the index can't read a repo", async () => {
+  it("says plainly when the box isn't at a public https address, and says a private repository in place of the button", async () => {
     await edit();
     // No STRUT_PUBLIC_URL: the box's strut is reached at its address on the network alone.
     delete process.env.STRUT_PUBLIC_URL;
-    expect((await listBox(INDEX)).error).toMatch(/^This box isn’t at a public https address, so an index can’t read it\. Strut says: base "http:\/\/127\.0\.0\.1:\d+\/strut" is not https/);
+    expect((await putOnStore(CANVAS)).error).toMatch(/^This box isn’t at a public https address, so an index can’t read it\. Strut says: base "http:\/\/127\.0\.0\.1:\d+\/strut" is not https/);
     expect(desk().rows).toEqual({});
 
     process.env.STRUT_PUBLIC_URL = SWARM;
     fake.state.repos.get(STRUT_CANVAS_REPO)!.private = true;
-    expect((await listBox(INDEX)).error).toMatch(/^The index can’t read that repo\. It must be public\. Strut says: /);
+    expect((await putOnStore(CANVAS)).error).toMatch(/^The index can’t read that repo\. It must be public\. Strut says: /);
     expect(desk().rows).toEqual({});
-    expect(await page()).toContain("The index can’t read that repo.");
+    const html = await page();
+    expect(storeLine(html, CANVAS)).toBe("Store Not on the store Private repository");
+    expect(html).toContain("The index can’t read that repo.");
   });
 
-  it("shows a name another key holds, says where to follow an index, and asks nothing of one whose card is a file", async () => {
-    expect(await listBox(INDEX)).toEqual({ error: "Add a package first." });
+  it("shows a name another key holds, and says when the box follows no store", async () => {
     await edit();
     desk().rows.stadeum = { key: "o".repeat(52), urls: ["https://other.example.com/packages/catalog?public=1"] };
     fake.state.publisher = { key: "k".repeat(52), name: "stadeum", public: "p".repeat(52), publicChannels: [] };
-    let html = await page();
-    expect(html).toContain("Name held by another key");
-    expect(html).not.toContain(">List<");
-
-    delete fake.state.indexes.get(STAKWORK_INDEX_KEY)!.desk;
-    expect(await page()).not.toContain(" on index.stakwork.ai");
+    expect(await page()).toContain("Name held by another key on index.stakwork.ai");
 
     fake.state.followed = [];
-    html = await page();
-    expect(html).toMatch(/To list your packages, follow an index on <a [^>]*href="\/packages#indexes"/);
+    fake.state.listingAsks = [];
+    const html = await page();
+    expect(html).toContain("No store to list on.");
+    expect(await putOnStore(CANVAS)).toEqual({ error: "No store to put it on." });
     expect(asks()).toEqual([]);
   });
 
@@ -519,15 +486,15 @@ describe("the box listed on an index", () => {
     await expect(pullRepo(CANVAS)).rejects.toEqual(home);
     await expect(closeRepo(CANVAS)).rejects.toEqual(home);
     await expect(nameBox("acme")).rejects.toEqual(home);
-    await expect(listBox(INDEX)).rejects.toEqual(home);
-    await expect(unlistBox(INDEX)).rejects.toEqual(home);
+    await expect(putOnStore(CANVAS)).rejects.toEqual(home);
+    await expect(listAgain(INDEX)).rejects.toEqual(home);
     await expect(PublishingPage()).rejects.toEqual(home);
     expect(packageCalls()).toEqual([]);
     expect(fake.state.publisher).toBeNull();
   });
 });
 
-describe("team packages", () => {
+describe("packages kept here", () => {
   const TOOL = "acme/tool";
   const NOTES = "acme/notes";
   const d = (pkg: string, v: string) => releaseDigest(pkg, v);
@@ -538,22 +505,29 @@ describe("team packages", () => {
   /** Ben, the member, pushes from his own machine, as his link's token does. */
   const push = (version: string, base?: string, waiting = false, files?: Array<{ path: string; status: "added" | "modified" | "deleted" }>) =>
     pushRelease(team(), { package: TOOL, version, ...(base ? { base } : {}), actor: memberActor, waiting, ...(files ? { files } : {}) });
-  /** The section, rendered, and the rows in it. */
+  /** The list, rendered, and the rows in it. */
   const section = async () => {
     const html = await page();
-    return html.slice(html.indexOf('aria-labelledby="team-packages"'));
+    return html.slice(html.indexOf('aria-labelledby="kept"'), html.indexOf('aria-labelledby="store"'));
   };
   const row = (html: string, pkg: string) => {
     const at = html.indexOf(`>${pkg}</code>`);
     expect(at).toBeGreaterThan(-1);
     return html.slice(at + 1, html.indexOf("</li>", at));
   };
-  /** A row as it reads: its lines' words, in order. */
-  const says = (html: string, pkg: string) =>
+  /** A row as it reads, every word in order. */
+  const reads = (html: string, pkg: string) =>
     row(html, pkg)
       .replace(/<[^>]+>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+  /** A row's release lines: its words between its head and its Store line. */
+  const says = (html: string, pkg: string) =>
+    reads(html, pkg)
+      .replace(/^(\S+) This Stadeum (Not run here Run here )?/, "$1 ")
+      .replace(/ Store .*$/, "");
+  /** A row's Store line. */
+  const storeLine = (html: string, pkg: string) => reads(html, pkg).replace(/^.* Store /, "Store ");
   const checked = (html: string) => html.match(/role="radio" aria-checked="true"[^>]*>([^<]+)</)?.[1];
   const teamCalls = () => fake.state.requests.filter((r) => /\/strut\/(packages\/(catalog|channels|releases)|publisher)/.test(r));
 
@@ -562,15 +536,13 @@ describe("team packages", () => {
     await db.user.update({ where: { actor: memberActor }, data: { name: "Ben" } });
   });
 
-  it("shows whether members can push, off at first, and saves each choice as this admin", async () => {
+  it("shows whether others can send changes, off at first, and saves each choice as this admin", async () => {
     const html = await section();
-    expect(html).toContain(">Team packages<");
-    expect(html).toContain("Members can push");
+    expect(html).toContain(">Kept or worked on here<");
+    expect(html).toContain("Others can send changes");
+    expect(html).not.toContain("Members can push");
     expect(checked(html)).toBe("Off");
-    expect(html).toContain("No team packages yet.");
-    // Its own section, after the packages kept in git.
-    const whole = await page();
-    expect(whole.indexOf('id="team-packages"')).toBeGreaterThan(whole.indexOf('id="packages"'));
+    expect(html).toContain("No packages yet.");
 
     expect(await setMembersCanPush("review")).toEqual({});
     expect(fake.state.publisher).toMatchObject({ membersPush: "review" });
@@ -592,7 +564,9 @@ describe("team packages", () => {
     expect(teamCalls()).toEqual([]);
 
     // Never the channels' names on the screen.
-    expect(await section()).not.toMatch(/channel|\bmain\b|\bstable\b/i);
+    push("1.0");
+    expect(await releasePackage(TOOL, d(TOOL, "1.0"))).toEqual({});
+    expect(await section()).not.toMatch(/channel|\bmain\b|\bstable\b|\bpublic\b/i);
   });
 
   it("shows each package's latest with who pushed it, what was released, and releases and rolls back as this admin", async () => {
@@ -605,8 +579,9 @@ describe("team packages", () => {
     push("1.2", d(TOOL, "1.1"));
 
     let html = await section();
-    // One row per package in the box's catalog, by name.
+    // One row per package in the box's catalog, by name, kept on this Stadeum.
     expect(html.indexOf(`>${NOTES}</code>`)).toBeLessThan(html.indexOf(`>${TOOL}</code>`));
+    expect(reads(html, TOOL)).toMatch(/^acme\/tool This Stadeum /);
     // Nothing before what was released: nothing to roll back to.
     expect(says(html, TOOL)).toBe("acme/tool Latest 1.2 · Ben, just now Release 1.2 Released 1.0 · Ben, just now");
     expect(row(html, TOOL)).toMatch(/<time dateTime="[^"]+" title="[^"]+">just now<\/time>/);
@@ -680,11 +655,68 @@ describe("team packages", () => {
     expect(teamCalls()).toEqual([]);
   });
 
-  it("shows no section from a strut that takes no pushes", async () => {
+  it("puts a released package on the store once, asked first, lists the box the first time, and each Release moves it", async () => {
+    process.env.STRUT_PUBLIC_URL = "https://strut-acme.sphinx.chat";
+    const f = await followIndex(STAKWORK_INDEX_KEY, STAKWORK_INDEX_URL);
+    if (f.error !== undefined) throw new Error(f.error);
+    push("1.0");
+    // Nothing released: the button is off, and the row says to release it first.
+    let html = await section();
+    expect(storeLine(html, TOOL)).toBe("Store Not on the store. Release it first. Put on the store");
+    expect(row(html, TOOL)).toMatch(/<button type="button" disabled=""[^>]*>Put on the store<\/button>/);
+    expect(await putOnStore(TOOL)).toEqual({ error: "Release it first." });
+    expect(team().catalog!.channels.public).toBeUndefined();
+
+    // Released: Put on the store makes that release public, for good, and lists the box.
+    expect(await releasePackage(TOOL, d(TOOL, "1.0"))).toEqual({});
+    expect(storeLine(await section(), TOOL)).toBe("Store Not on the store Put on the store");
+    expect(await putOnStore(TOOL)).toEqual({});
+    expect(team().catalog!.channels.public).toEqual({ [TOOL]: d(TOOL, "1.0") });
+    expect(fake.state.publisher!.publicChannels).toEqual(["public"]);
+    expect(fake.state.requests).toContain("PUT /strut/packages/channels/public");
+    expect(fake.state.listingAsks).toEqual([{ actor: adminActor, body: { index: "index-stakwork-ai", base: "https://strut-acme.sphinx.chat", description: expect.any(String) } }]);
+    html = await page();
+    expect(storeLine(html, TOOL)).toBe("Store 1.0");
+    expect(html).toContain("Listed on index.stakwork.ai");
+
+    // A Release moves the store with it (strut, Decided 28); the page only reads it. Listed once: nothing asked again.
+    push("1.1", d(TOOL, "1.0"));
+    expect(await releasePackage(TOOL, d(TOOL, "1.1"))).toEqual({});
+    expect(storeLine(await section(), TOOL)).toBe("Store 1.1");
+    expect(await putOnStore(TOOL)).toEqual({});
+    expect(fake.state.listingAsks).toHaveLength(1);
+    expect(await section()).not.toMatch(/Take off|Remove from the store/);
+  });
+
+  it("runs a package sent from elsewhere here on an admin's yes, once, as the box's own subscription to it", async () => {
+    push("1.0");
+    let html = await section();
+    expect(reads(html, TOOL)).toMatch(/^acme\/tool This Stadeum Not run here Run here /);
+    expect(await listPackages()).toEqual([]);
+
+    expect(await runHere(TOOL)).toEqual({});
+    const id = "here.acme.tool";
+    expect(fake.state.subscriptionPuts).toEqual([{ id, actor: adminActor, body: { here: true, package: TOOL } }]);
+    // Strut reads it at once: the box runs the latest, kept here.
+    for (let looks = 0; looks < 50 && !fake.state.installed.length; looks++) await new Promise((r) => setTimeout(r, 20));
+    expect((await listPackages()).map((p) => [p.package, p.version, p.home])).toEqual([[TOOL, "1.0", { here: true }]]);
+    html = await section();
+    expect(reads(html, TOOL)).not.toContain("Run here");
+    // Kept here, it is on this tab alone: Packages doesn't list it.
+    expect(await packagesPage()).not.toContain(TOOL);
+
+    // Again, the same subscription; a package the box doesn't keep, said plainly.
+    expect(await runHere(TOOL)).toEqual({});
+    expect(fake.state.subscriptionPuts.map((p) => p.id)).toEqual([id, id]);
+    expect(await runHere("acme/other")).toEqual({ error: "It isn’t kept here." });
+    expect(await runHere("acme")).toEqual({ error: "That isn’t a package name." });
+  });
+
+  it("shows no setting and no kept packages from a strut that takes no pushes", async () => {
     team().unsupported = true;
     const html = await page();
-    expect(html).not.toContain("Team packages");
-    expect(html).toContain('id="packages"');
+    expect(html).not.toContain("Others can send changes");
+    expect(html).toContain('id="kept"');
   });
 
   it("refuses a member every read and write, sending them home, and strut sees nothing", async () => {
@@ -697,6 +729,8 @@ describe("team packages", () => {
     await expect(pushChanges(d(TOOL, "1.0"))).rejects.toEqual(home);
     await expect(mergePush(d(TOOL, "1.0"))).rejects.toEqual(home);
     await expect(declinePush(d(TOOL, "1.0"))).rejects.toEqual(home);
+    await expect(putOnStore(TOOL)).rejects.toEqual(home);
+    await expect(runHere(TOOL)).rejects.toEqual(home);
     expect(teamCalls()).toEqual([]);
     expect(record(d(TOOL, "1.0")).state).toBe("waiting");
     expect(fake.state.publisher!.membersPush).toBeUndefined();
@@ -717,7 +751,8 @@ describe("what anyone may run here", () => {
       expect(html).toContain('<section aria-label="Selling"');
       expect(html).toContain('<iframe title="Selling"');
       expect(html.indexOf('title="Selling"')).toBeGreaterThan(html.lastIndexOf("No packages yet."));
-      expect(html.indexOf('id="packages"')).toBeGreaterThan(html.indexOf('id="publisher-name"'));
+      expect(html.indexOf('title="Selling"')).toBeGreaterThan(html.indexOf('id="publisher-name"'));
+      expect(html.indexOf('id="store"')).toBeGreaterThan(html.indexOf('id="kept"'));
       // Stadeum draws none of it: no price, no workflow, only the frame.
       expect(html).not.toMatch(/per run|markup/i);
     } finally {
