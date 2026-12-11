@@ -8,24 +8,26 @@ import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
-import { Dot } from "@/components/state";
+import { Dot, type Tone } from "@/components/state";
 import { relativeTime } from "@/lib/format";
 import {
   boxSecrets,
   bringsWords,
   canWords,
+  changesWords,
   connectFor,
   explainRefusal,
   followedBySource,
   followedFrom,
+  followedHome,
   followedState,
   hitSecrets,
+  homeWords,
   hostOf,
   itemsByKind,
   linkIndexState,
   parseRepositoryRef,
   refusalCode,
-  repoWhere,
   shortKey,
   shortName,
   SOFTWARE_REF,
@@ -37,11 +39,12 @@ import {
   type InstallLink,
   type InstallWatch,
 } from "@/lib/packages";
-import type { InstalledPackage, PackageHit, PackageIndex, PackageRepo, RepoFork, UninstallResult } from "@/lib/strut/client";
+import type { InstalledPackage, PackageHit, PackageIndex, PackageRepo, PackageSearch, PeerHit, RepoFork, UninstallResult } from "@/lib/strut/client";
 import {
   checkFollowed,
   findPackages,
   followedProgress,
+  followFromStadeum,
   followIndex,
   followRepository,
   forksOf,
@@ -52,19 +55,23 @@ import {
   unfollow,
 } from "./actions";
 import { InstallBar, Installing, useInstallWatch } from "./install-progress";
-import { card, ConnectLine, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small } from "./parts";
+import { card, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small, ConnectLine } from "./parts";
 
 type Installed = InstalledPackage & { needs: string[]; imageNeeds: ImageNeed[] };
 /** Followed from this page: what strut answered, and the read it started (`n`: which follow it was). */
 type Started = { f: Followed; n: number; before?: string };
-type Found = { hits: PackageHit[]; errors: Array<{ index: string; error: string }> };
+type Found = PackageSearch;
+/** A row's state: a dot and a word. */
+type RowState = { tone: Tone; label: string };
 
 /**
- * The page: what the box takes from others. The store's link when it
- * brought the admin here, the installs going on, what is installed, a
- * package from a repository, what the box follows, a search over the
- * indexes, and the indexes. Install and Uninstall each ask first; the link
- * only ever opens the question. What the box publishes is on Publishing.
+ * The page: what the box takes from others. Find at the top (the store and
+ * the linked Stadeums), with Add from a repository beside it; the store's
+ * link when it brought the admin here; the installs going on; then one
+ * list, On this Stadeum: each package by its home, what it needs, and
+ * what can be done behind the row. Install and Uninstall each ask first;
+ * the link only ever opens the question. What is kept or worked on here is
+ * on Publishing.
  */
 export function PackagesView(props: {
   link: InstallLink | null;
@@ -75,35 +82,39 @@ export function PackagesView(props: {
   followed: Followed[] | null;
   /** The ones strut is installing a release of now. */
   reading: string[];
-  /** The packages opened here as git repos (Publishing's): Installed marks them. */
+  /** The packages opened here as git repos: Publishing's, so not listed here. */
   editing: PackageRepo[];
   /** The accounts a person can connect here, for a repository strut couldn't read. */
   connect: ConnectOffer[];
+  /** The linked Stadeums' names, by strut's peer id. */
+  peers: Record<string, string>;
   indexes: PackageIndex[];
   initial: Found | null;
 }) {
-  const { link, indexes, editing } = props;
+  const { link, indexes, editing, peers } = props;
   // The page drew from the light list; each package's full status is read here, in the background, and merged in.
-  const [needsNow, setNeedsNow] = useState<Record<string, string[]> | null>(null);
+  const [statusNow, setStatusNow] = useState<{ needs: Record<string, string[]>; changes: Record<string, number> } | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
   useEffect(() => {
     const ctl = new AbortController();
     fetch("/api/packages/status", { signal: ctl.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]> }>) : Promise.reject(new Error(String(r.status)))))
-      .then((r) => setNeedsNow(r.needs))
+      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]>; changes?: Record<string, number> }>) : Promise.reject(new Error(String(r.status)))))
+      .then((r) => setStatusNow({ needs: r.needs, changes: r.changes ?? {} }))
       .catch((err) => {
         if (!ctl.signal.aborted) setStatusFailed(true);
         void err;
       });
     return () => ctl.abort();
   }, []);
-  const installed = useMemo(() => (needsNow ? props.installed.map((p) => ({ ...p, needs: needsNow[p.package] ?? p.needs })) : props.installed), [props.installed, needsNow]);
-  const statusLoading = needsNow === null && !statusFailed;
-  // Followed here and not yet in the page's reading of strut, each with the read it started;
-  // stopped here, and gone from it; and the row the Software card asked to stop (`n`: which ask).
+  const installed = useMemo(
+    () => (statusNow ? props.installed.map((p) => ({ ...p, needs: statusNow.needs[p.package] ?? p.needs })) : props.installed),
+    [props.installed, statusNow],
+  );
+  const changes = statusNow?.changes ?? {};
+  const statusLoading = statusNow === null && !statusFailed;
+  // Followed here and not yet in the page's reading of strut, each with the read it started; stopped here, and gone from it.
   const [followedNow, setFollowedNow] = useState<Started[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const [stopAsk, setStopAsk] = useState<{ id: string; n: number } | null>(null);
   const known = new Set((props.followed ?? []).map((f) => f.id));
   const followed =
     props.followed && [...props.followed, ...followedNow.filter((s) => !known.has(s.f.id)).map((s) => s.f)].filter((f) => !gone.has(f.id));
@@ -125,6 +136,7 @@ export function PackagesView(props: {
   const opensAtOnce = !!link && (!link.index || linkState?.state === "followed") && !byName.has(link.pkg);
   const [reviewing, setReviewing] = useState<PackageHit | null>(() => (opensAtOnce ? (linkHit(props.initial) ?? null) : null));
   const [found, setFound] = useState<Found | null>(props.initial);
+  const [adding, setAdding] = useState(false);
 
   // The installs this page follows: those strut was running when the page
   // was read (again after each install ends), and one whose dialog was
@@ -139,6 +151,23 @@ export function PackagesView(props: {
 
   return (
     <>
+      <Find
+        initialQuery={link?.pkg ?? ""}
+        found={found}
+        onFound={setFound}
+        installed={byName}
+        followed={followed ?? []}
+        indexLabel={indexLabel}
+        peers={peers}
+        onInstall={setReviewing}
+        onFollowed={onFollowed}
+        aside={
+          <button type="button" onClick={() => setAdding(true)} className={`${buttonClass.secondary} h-10 shrink-0 px-4 text-[14px]`}>
+            Add from a repository
+          </button>
+        }
+      />
+
       {link && (
         <StoreLink
           link={link}
@@ -165,30 +194,22 @@ export function PackagesView(props: {
         onDismiss={(id) => setDismissed((now) => new Set(now).add(id))}
       />
 
-      <InstalledList statusLoading={statusLoading} installed={installed} secretsKnown={props.secretsKnown} followed={props.followed ?? []} editing={editing} />
-
-      {followed && <SoftwareCard software={softwareOf(followed)} onFollowed={onFollowed} onRemove={(id) => setStopAsk((now) => ({ id, n: (now?.n ?? 0) + 1 }))} />}
-
-      <FromRepository connect={props.connect} onFollowed={onFollowed} />
-
-      <FollowedList
+      <OnThisStadeum
+        statusLoading={statusLoading}
+        installed={installed}
+        changes={changes}
+        secretsKnown={props.secretsKnown}
         followed={followed}
+        editing={editing}
+        peers={peers}
         reading={props.reading}
         started={followedNow}
         connect={props.connect}
-        ask={stopAsk}
+        onFollowed={onFollowed}
         onGone={(id) => setGone((now) => new Set(now).add(id))}
       />
 
-      <Find
-        initialQuery={link?.pkg ?? ""}
-        found={found}
-        onFound={setFound}
-        installed={byName}
-        indexLabel={indexLabel}
-        follows={indexes.length > 0}
-        onInstall={setReviewing}
-      />
+      {adding && <FromRepository connect={props.connect} onFollowed={onFollowed} onClose={() => setAdding(false)} />}
 
       {reviewing && (
         <InstallDialog
@@ -331,110 +352,155 @@ function KeyBlock({ value, label = "Its key" }: { value: string; label?: string 
   );
 }
 
-// ── installed ───────────────────────────────────────────────────────────
+// ── on this Stadeum ─────────────────────────────────────────────────────
 
-/** Where an installed package came from, in a few words: a repo edited here (its mark a link to Publishing), what the box follows (a bundle's part), a repository, a publisher's catalog. */
-function CameFrom({ p, followed, repo }: { p: Installed; followed: readonly Followed[]; repo: PackageRepo | undefined }) {
-  if (!repo) return <>{cameFrom(p, followed)}</>;
-  return (
-    <>
-      <Link href="/publishing" className="text-ink-2 underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
-        Edited here
-      </Link>
-      , from {repoWhere(repo)} @ {repo.branch}
-    </>
-  );
+/** How often a read of something the box follows is looked at again. */
+const READ_POLL_MS = 1000;
+
+/** "Needs GITHUB_TOKEN", "Needs A and 1 more": the key a package waits for. */
+const needsWords = (names: readonly string[]) => `Needs ${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ""}`;
+
+/** What an installed package still needs, or what changed here; nothing when neither. */
+function packageState(p: Installed, changed: number): RowState | null {
+  if (p.needs.length) return { tone: "attention", label: needsWords(p.needs) };
+  if (p.imageNeeds.some((n) => n.state !== "added")) return { tone: "attention", label: "Needs an image" };
+  if (changed) return { tone: "pending", label: changesWords(changed) };
+  return null;
 }
 
-function cameFrom(p: Installed, followed: readonly Followed[]): string {
-  const at = followedBySource(followed, p.source?.ref);
-  if (at) {
-    const { sub, part } = at;
-    return part ? `Part of ${followedFrom(sub)}` : `Kept up to date from ${followedFrom(sub)}`;
+/**
+ * A followed row's state: what stopped its last read, the key it waits
+ * for, then what its package needs or what changed here, a change sent
+ * home that waits for review there, else Up to date.
+ */
+function followedRowState(f: Followed, pkgs: readonly Installed[], changes: Readonly<Record<string, number>>): RowState {
+  if (f.waiting) return { tone: "attention", label: needsWords(f.waiting.secrets) };
+  const base = followedState(f);
+  if (base.tone !== "ok") return base;
+  for (const p of pkgs) {
+    const s = packageState(p, changes[p.package] ?? 0);
+    if (s) return s;
   }
-  if (p.door === "distro") return "Installed automatically";
-  if (p.source?.ref.startsWith("git+")) return `From ${p.source.ref}${p.commit ? ` at ${p.commit.slice(0, 7)}` : ""}`;
-  return p.source?.url ? `From ${hostOf(p.source.url)}` : "Installed";
+  if (f.pushed?.length) return { tone: "pending", label: "Waiting for review" };
+  return base;
 }
 
-function InstalledList({ installed, secretsKnown, followed, editing, statusLoading }: { statusLoading: boolean; installed: Installed[]; secretsKnown: boolean; followed: Followed[]; editing: PackageRepo[] }) {
+/** The packages a followed thing installed, as the box has them now (a bundle's parts' too). */
+const installedBy = (f: Followed, byName: ReadonlyMap<string, Installed>): Installed[] =>
+  [...f.packages, ...(f.parts ?? []).flatMap((p) => p.packages)].flatMap((p) => byName.get(p.package) ?? []);
+
+/**
+ * One list: each package the box runs that is kept somewhere else, by its
+ * home. Something followed (a linked Stadeum's package, a repository's
+ * branch, Software with its parts) is a row of its own, read and checked
+ * as it goes; a package installed once is a row too. A package kept here,
+ * or opened here as a repository, is Publishing's.
+ */
+function OnThisStadeum(props: {
+  statusLoading: boolean;
+  installed: Installed[];
+  changes: Record<string, number>;
+  secretsKnown: boolean;
+  followed: Followed[] | null;
+  editing: PackageRepo[];
+  peers: Record<string, string>;
+  reading: string[];
+  started: Started[];
+  connect: ConnectOffer[];
+  onFollowed: (f: Followed, before?: string) => void;
+  onGone: (id: string) => void;
+}) {
+  const { installed, followed, peers, changes } = props;
+  const [notice, setNotice] = useState<string>();
   const [removing, setRemoving] = useState<Installed | null>(null);
-  const repoOf = (pkg: string) => editing.find((r) => r.package === pkg);
-  const [notice, setNotice] = useState<{ pkg: string; kept: UninstallResult["kept"] } | null>(null);
+  const byName = useMemo(() => new Map(installed.map((p) => [p.package, p])), [installed]);
+  const reads = new Map(props.started.map((s) => [s.f.id, s]));
+
+  // What another place keeps: not this box's own (Publishing's), nor a repository opened here.
+  const theirs = (followed ?? []).filter((f) => !f.here);
+  const software = softwareOf(theirs);
+  const held = new Set(theirs.flatMap((f) => [f.id, ...(f.parts ?? []).map((p) => p.id)]).map((id) => `subscription:${id}`));
+  const once = installed.filter(
+    (p) =>
+      p.door !== "repo" &&
+      !(p.home && "here" in p.home) &&
+      !props.editing.some((r) => r.package === p.package) &&
+      !(p.source && (held.has(p.source.ref) || held.has(`subscription:${p.source.ref.slice("subscription:".length).split("/")[0]}`))),
+  );
+  const nameOf = (f: Followed) => f.package ?? f.packages[0]?.package ?? followedFrom(f);
+  const rows = [
+    ...theirs.filter((f) => f !== software).map((f) => ({ key: `f:${f.id}`, name: nameOf(f), f })),
+    ...once.map((p) => ({ key: `p:${p.package}`, name: p.package, p })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+
+  if (followed === null) return <p className={empty}>Strut isn’t answering.</p>;
+
+  const followedRow = (f: Followed, isSoftware: boolean) => (
+    <FollowedRow
+      key={`${f.id}:${reads.get(f.id)?.n ?? 0}`}
+      first={f}
+      all={theirs}
+      software={isSoftware}
+      name={isSoftware ? "Software" : nameOf(f)}
+      home={homeWords(followedHome(f), peers)}
+      pkgs={installedBy(f, byName)}
+      changes={changes}
+      secretsKnown={props.secretsKnown}
+      read={reads.get(f.id) ?? (props.reading.includes(f.id) ? { ...(f.checkedAt ? { before: f.checkedAt } : {}) } : undefined)}
+      connect={props.connect}
+      onGone={(uninstalled) => {
+        props.onGone(f.id);
+        setNotice(`${isSoftware ? "Removed Software" : `Stopped following ${nameOf(f)}`}.${uninstalled.length ? ` Uninstalled ${uninstalled.join(", ")}.` : ""}`);
+      }}
+    />
+  );
+
   return (
-    <section aria-labelledby="installed" className="flex flex-col gap-3">
-      <SectionLabel id="installed">Installed</SectionLabel>
-      {statusLoading ? (
+    <section aria-labelledby="on-this-stadeum" className="flex flex-col gap-3">
+      <SectionLabel id="on-this-stadeum">On this Stadeum</SectionLabel>
+      {props.statusLoading ? (
         <p role="status" className="text-[12.5px] text-ink-2">
           Checking what each package still needs…
         </p>
       ) : null}
       {notice && (
         <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
-          <span className="text-ok">Uninstalled {notice.pkg}.</span>{" "}
-          {notice.kept.length
-            ? `Kept edits to ${notice.kept.map((k) => k.name).join(", ")}.`
-            : ""}
+          {notice}
         </p>
       )}
-      {installed.length === 0 ? (
-        <p className={empty}>No packages yet.</p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {installed.map((p) => (
-            <li key={p.package} className={`${card} flex flex-col gap-4 p-5`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="font-mono text-[14.5px] font-medium break-all text-ink">
-                    {p.package}
-                    {p.version && <span className="ml-2 font-sans text-[13px] font-normal text-ink-3">{p.version}</span>}
-                  </span>
-                  <span className="text-[13px] break-words text-ink-3">
-                    <CameFrom p={p} followed={followed} repo={repoOf(p.package)} />
-                  </span>
-                </div>
-                {p.door !== "distro" && !repoOf(p.package) && (
-                  <button type="button" onClick={() => setRemoving(p)} className={small}>
+      <ul className={`${card} divide-y divide-rule-soft`}>
+        {software ? followedRow(software, true) : <AddSoftware onFollowed={props.onFollowed} />}
+        {rows.map((r) =>
+          "f" in r ? (
+            followedRow(r.f, false)
+          ) : (
+            <Row
+              key={r.key}
+              name={r.p.package}
+              version={r.p.version}
+              home={homeWords(r.p.home, peers)}
+              state={packageState(r.p, changes[r.p.package] ?? 0) ?? { tone: "ok", label: "Installed" }}
+              open={r.p.needs.length > 0 || r.p.imageNeeds.some((n) => n.state !== "added")}
+            >
+              <PackageDetails p={r.p} secretsKnown={props.secretsKnown} />
+              {r.p.door !== "distro" && (
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setRemoving(r.p)} className={small}>
                     Uninstall
                   </button>
-                )}
-              </div>
-              <Items pkg={p} />
-              {p.needs.length > 0 ? (
-                <div className="flex flex-col gap-3 rounded-[12px] bg-warn-soft px-4 py-3.5">
-                  <p className="text-[13.5px] text-ink-2">
-                    Needs {p.needs.length === 1 ? "a key" : "keys"} to run:
-                  </p>
-                  {p.needs.map((name) => (
-                    <SecretField key={name} name={name} />
-                  ))}
                 </div>
-              ) : boxSecrets(p).length > 0 ? (
-                <p className="text-[13px] text-ink-3">
-                  {secretsKnown || p.missing ? "Keys set: " : "Keys: "}
-                  <span className="font-mono">{boxSecrets(p).join(", ")}</span>
-                </p>
-              ) : null}
-              <ImagesNeeded pkg={p.package} needs={p.imageNeeds} />
-              {p.imageNeeds
-                .filter((n) => n.state === "added")
-                .map((n) => (
-                  <p key={n.want.name} className="text-[13px] text-ink-3">
-                    Image: <span className="font-mono">{n.want.name}</span>
-                    {p.missing?.images?.includes(n.want.name) && " · not answering yet"}
-                  </p>
-                ))}
-            </li>
-          ))}
-        </ul>
-      )}
+              )}
+            </Row>
+          ),
+        )}
+      </ul>
       {removing && (
         <UninstallDialog
           pkg={removing}
           goes={imagesGoing(removing, installed)}
           onClose={() => setRemoving(null)}
           onDone={(kept) => {
-            setNotice({ pkg: removing.package, kept });
+            setNotice(`Uninstalled ${removing.package}.${kept.length ? ` Kept edits to ${kept.map((k) => k.name).join(", ")}.` : ""}`);
             setRemoving(null);
           }}
         />
@@ -443,65 +509,80 @@ function InstalledList({ installed, secretsKnown, followed, editing, statusLoadi
   );
 }
 
-/** The images uninstalling `p` removes: its own, which no other installed package declares. */
-function imagesGoing(p: Installed, installed: readonly Installed[]): string[] {
-  return p.imageNeeds
-    .filter((n) => n.state === "added" || n.state === "update")
-    .map((n) => n.want.name)
-    .filter((name) => !installed.some((q) => q.package !== p.package && q.images?.some((i) => i.name === name)));
-}
-
-function Items({ pkg }: { pkg: InstalledPackage }) {
-  const groups = itemsByKind(pkg);
-  if (!groups.length) return null;
+/**
+ * A row: the package, where it is kept, and how it stands; behind it, what
+ * it holds and needs and what can be done. It opens by itself when it needs
+ * the admin.
+ */
+function Row(props: { id?: string; name: string; mono?: boolean; version?: string; home: string; state: RowState; open?: boolean; children: React.ReactNode }) {
+  const [open] = useState(!!props.open);
   return (
-    <dl className="grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-[auto_1fr]">
-      {groups.map((g) => (
-        <div key={g.kind} className="contents">
-          <dt className="text-ink-3">{g.label}</dt>
-          <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ink-2">
-            {g.named ? (
-              g.items.map((i) => (
-                <span key={i.name} className="font-mono text-[13px]" title={i.name}>
-                  {shortName(pkg.package, i.name)}
-                  {i.modified && <span className="ml-1 font-sans text-[12px] text-warn">edited here</span>}
-                </span>
-              ))
-            ) : (
-              <Counted items={g.items} pkg={pkg.package} />
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <li id={props.id} className="scroll-mt-6">
+      <details open={open} className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3.5 transition-colors duration-150 hover:bg-raised/60 [&::-webkit-details-marker]:hidden">
+          <span className={`min-w-0 flex-[2_1_14rem] break-all text-ink ${props.mono === false ? "text-[14.5px]" : "font-mono text-[14px]"}`}>
+            {props.name}
+            {props.version && <span className="ml-2 font-sans text-[13px] text-ink-3">{props.version}</span>}
+          </span>
+          <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] break-all text-ink-2">{props.home}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-3 text-[13px]">
+            <Dot tone={props.state.tone} label={props.state.label} />
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden className="text-ink-3 transition-transform duration-150 group-open:rotate-180">
+              <path d="M3 4.5l3 3 3-3" />
+            </svg>
+          </span>
+        </summary>
+        <div className="flex flex-col gap-3 px-5 pt-1 pb-4">{props.children}</div>
+      </details>
+    </li>
   );
 }
 
-/** Too many to name: how many, and which were edited here (an uninstall keeps those). */
-function Counted({ items, pkg }: { items: InstalledPackage["items"]; pkg: string }) {
-  const edited = items.filter((i) => i.modified);
+/** What an installed package holds, the keys it still needs (each settable here) or has, and its images. */
+function PackageDetails({ p, secretsKnown, named }: { p: Installed; secretsKnown: boolean; named?: boolean }) {
   return (
-    <span>
-      <span className="tabular">{items.length.toLocaleString("en-US")}</span>
-      {edited.length > 0 && (
-        <span className="ml-2 text-[12px] text-warn" title={edited.map((i) => shortName(pkg, i.name)).join(", ")}>
-          {edited.length} edited here
+    <div className="flex flex-col gap-3">
+      {named && (
+        <span className="font-mono text-[13.5px] text-ink">
+          {p.package}
+          {p.version && <span className="ml-2 font-sans text-[12.5px] text-ink-3">{p.version}</span>}
         </span>
       )}
-    </span>
+      <Items pkg={p} />
+      {p.needs.length > 0 ? (
+        <div className="flex flex-col gap-3 rounded-[12px] bg-warn-soft px-4 py-3.5">
+          <p className="text-[13.5px] text-ink-2">Needs {p.needs.length === 1 ? "a key" : "keys"} to run:</p>
+          {p.needs.map((name) => (
+            <SecretField key={name} name={name} />
+          ))}
+        </div>
+      ) : boxSecrets(p).length > 0 ? (
+        <p className="text-[13px] text-ink-3">
+          {secretsKnown || p.missing ? "Keys set: " : "Keys: "}
+          <span className="font-mono">{boxSecrets(p).join(", ")}</span>
+        </p>
+      ) : null}
+      <ImagesNeeded pkg={p.package} needs={p.imageNeeds} />
+      {p.imageNeeds
+        .filter((n) => n.state === "added")
+        .map((n) => (
+          <p key={n.want.name} className="text-[13px] text-ink-3">
+            Image: <span className="font-mono">{n.want.name}</span>
+            {p.missing?.images?.includes(n.want.name) && " · not answering yet"}
+          </p>
+        ))}
+    </div>
   );
 }
 
 // ── Software ────────────────────────────────────────────────────────────
 
 /**
- * The Software card (`plans/software.md` §4): one button that follows one
- * bundle's repository, as this admin, through From a repository's path.
- * What the bundle brings, and how each part stands, is its row under
- * Followed: the card knows the bundle's ref and one sentence, nothing it
- * holds. Remove Software is that row's Stop following.
+ * Software before it is added (`plans/software.md` §4): one row, its one
+ * sentence, and Add, which follows one bundle's repository as this admin.
+ * Once added it is a followed row like any other, opening to its parts.
  */
-function SoftwareCard({ software, onFollowed, onRemove }: { software?: Followed; onFollowed: (f: Followed, before?: string) => void; onRemove: (id: string) => void }) {
+function AddSoftware({ onFollowed }: { onFollowed: (f: Followed, before?: string) => void }) {
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const add = () =>
@@ -512,39 +593,20 @@ function SoftwareCard({ software, onFollowed, onRemove }: { software?: Followed;
       onFollowed(out.followed, out.before);
     });
   return (
-    <section aria-labelledby="software" className="flex flex-col gap-3">
-      <SectionLabel id="software">Software</SectionLabel>
-      <div className={`${card} flex flex-col gap-3 p-5`}>
-        <p className="text-[14.5px] text-ink">{SOFTWARE_WORDS}</p>
-        {software ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 text-[13.5px] text-ink-2">
-              <Dot tone="ok" label="On" />
-              <span className="text-ink-3"> · {whoseWords(software)}.</span> Details under{" "}
-              <a href={`#${rowAnchor(software.id)}`} className="text-ink underline decoration-rule-strong underline-offset-2 hover:decoration-ink-3">
-                Followed
-              </a>
-              .
-            </p>
-            <button type="button" onClick={() => onRemove(software.id)} className={small}>
-              Remove Software
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span />
-            <button type="button" disabled={pending} onClick={add} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
-              {pending ? "Adding…" : "Add Software"}
-            </button>
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="text-[13.5px] break-words text-warn">
-            {error}
-          </p>
-        )}
+    <li className="flex flex-col gap-2 px-5 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="min-w-0 flex-[2_1_14rem] text-[14.5px] text-ink">Software</span>
+        <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] text-ink-2">{SOFTWARE_WORDS}</span>
+        <button type="button" disabled={pending} onClick={add} className={`${small} ml-auto`}>
+          {pending ? "Adding…" : "Add Software"}
+        </button>
       </div>
-    </section>
+      {error && (
+        <p role="alert" className="text-[13.5px] break-words text-warn">
+          {error}
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -558,12 +620,12 @@ const WAYS: ReadonlyArray<{ way: Way; label: string; words: string; button: stri
 ];
 
 /**
- * A package's repository, given by its address: followed (the default),
- * strut installs the branch's package and each new commit's after it, as
- * this admin's; once, it is one install. What is wrong with the address is
- * said before anything is sent.
+ * Add from a repository: a package's repository, given by its address.
+ * Followed (the default), strut installs the branch's package and each new
+ * commit's after it, as this admin's; once, it is one install. What is
+ * wrong with the address is said before anything is sent.
  */
-function FromRepository({ connect, onFollowed }: { connect: ConnectOffer[]; onFollowed: (f: Followed, before?: string) => void }) {
+function FromRepository({ connect, onFollowed, onClose }: { connect: ConnectOffer[]; onFollowed: (f: Followed, before?: string) => void; onClose: () => void }) {
   const [ref, setRef] = useState("");
   const [way, setWay] = useState<Way>("follow");
   const [error, setError] = useState<string>();
@@ -603,15 +665,15 @@ function FromRepository({ connect, onFollowed }: { connect: ConnectOffer[]; onFo
   const offer = failed ? connectFor(failed.code, failed.error, connect) : undefined;
 
   return (
-    <section aria-labelledby="from-repository" className="flex flex-col gap-3">
-      <SectionLabel id="from-repository">From a repository</SectionLabel>
+    <Modal label="Add from a repository" onClose={pending ? () => {} : onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
-        className={`${card} flex flex-col gap-3 p-5`}
+        className="flex flex-col gap-3"
       >
+        <h2 className="text-[19px] font-medium">Add from a repository</h2>
         <label htmlFor="repository" className="text-[14px] text-ink-2">
           A git repo’s address. Add @branch or #folder if needed.
         </label>
@@ -650,22 +712,17 @@ function FromRepository({ connect, onFollowed }: { connect: ConnectOffer[]; onFo
           </div>
           <span className="text-[13px] text-ink-3">{chosen.words}</span>
         </fieldset>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p aria-live="polite" className="min-w-0 text-[13px] break-words">
-            {error ? (
-              <span role="alert" className="text-warn">
-                {error}
-              </span>
-            ) : followed ? (
-              <span className="text-ink-2">
-                Now following <code className="font-mono break-all">{followed}</code>.
-              </span>
-            ) : null}
-          </p>
-          <button type="submit" disabled={pending || going || !ref.trim()} className={`${buttonClass.secondary} h-10 px-4 text-[14px]`}>
-            {pending ? chosen.going : chosen.button}
-          </button>
-        </div>
+        <p aria-live="polite" className="min-w-0 text-[13px] break-words">
+          {error ? (
+            <span role="alert" className="text-warn">
+              {error}
+            </span>
+          ) : followed ? (
+            <span className="text-ink-2">
+              Now following <code className="font-mono break-all">{followed}</code>.
+            </span>
+          ) : null}
+        </p>
         {watch && (
           <div className="flex flex-col gap-3 border-t border-rule-soft pt-3">
             {going && <InstallBar watch={watch} label={`Installing ${watch.ref}`} />}
@@ -687,82 +744,43 @@ function FromRepository({ connect, onFollowed }: { connect: ConnectOffer[]; onFo
             {offer && <ConnectLine offer={offer} then="install it again" />}
           </div>
         )}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <button type="button" disabled={pending} onClick={onClose} className={buttonClass.quiet}>
+            {followed || done ? "Done" : "Cancel"}
+          </button>
+          <button type="submit" disabled={pending || going || !ref.trim()} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
+            {pending ? chosen.going : chosen.button}
+          </button>
+        </div>
       </form>
-    </section>
+    </Modal>
   );
 }
 
-/** How often a read of something the box follows is looked at again. */
-const READ_POLL_MS = 1000;
-
-/** A Followed row's anchor, which the Software card links to. */
-const rowAnchor = (id: string) => `followed-${id}`;
-
-/**
- * What the box follows (strut's subscriptions), each with what strut last
- * read and installed, whose it is, and Check now and Stop following; a
- * bundle as one row, its parts beneath it. `started`: followed from this
- * page, and the read each started; `reading`: those strut was installing
- * a release of when the page loaded; `ask`: the row whose Stop following
- * the Software card opened.
- */
-function FollowedList(props: {
-  followed: Followed[] | null;
-  reading: string[];
-  started: Started[];
-  connect: ConnectOffer[];
-  ask: { id: string; n: number } | null;
-  onGone: (id: string) => void;
-}) {
-  const { followed: list, started, connect, ask } = props;
-  const [notice, setNotice] = useState<string>();
-  const reads = new Map(started.map((s) => [s.f.id, s]));
-  if (list === null) return <p className={empty}>Strut isn’t answering.</p>;
-  if (list.length === 0 && !notice) return null;
-
-  return (
-    <section aria-labelledby="followed" className="flex flex-col gap-3">
-      <SectionLabel id="followed">Followed</SectionLabel>
-      {notice && (
-        <p aria-live="polite" className="rounded-xl bg-ok-soft px-4 py-3 text-[13.5px] text-ink-2">
-          {notice}
-        </p>
-      )}
-      {list.length > 0 && (
-        <ul className={`${card} divide-y divide-rule-soft`}>
-          {list.map((f) => (
-            <FollowedRow
-              key={`${f.id}:${reads.get(f.id)?.n ?? 0}`}
-              first={f}
-              all={list}
-              read={reads.get(f.id) ?? (props.reading.includes(f.id) ? { ...(f.checkedAt ? { before: f.checkedAt } : {}) } : undefined)}
-              connect={connect}
-              {...(ask?.id === f.id ? { ask: ask.n } : {})}
-              onGone={(uninstalled) => {
-                props.onGone(f.id);
-                setNotice(
-                  `Stopped following ${followedFrom(f)}.${uninstalled.length ? ` Uninstalled ${uninstalled.join(", ")}.` : ""}`,
-                );
-              }}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
+// ── something followed ──────────────────────────────────────────────────
 
 /** Whose it is, in a word or two. */
 const whoseWords = (f: Followed) => (!f.actor ? "Nobody’s" : f.mine ? "Yours" : `${f.whose}’s`);
 
+/**
+ * Something the box follows (strut's subscriptions): a linked Stadeum's
+ * package, a repository's branch, or a bundle, Software among them, its
+ * parts inside. Its row says where it is kept and how it stands; behind
+ * it, what strut last read and installed, whose it is, the keys it waits
+ * for, and Check now and Stop following.
+ */
 function FollowedRow(props: {
   first: Followed;
   /** Everything the box follows: who holds a package this one leaves alone. */
   all: Followed[];
+  software: boolean;
+  name: string;
+  home: string;
+  pkgs: Installed[];
+  changes: Record<string, number>;
+  secretsKnown: boolean;
   read?: { before?: string };
   connect: ConnectOffer[];
-  /** Asked, by the Software card, to stop following: open the question here. */
-  ask?: number;
   onGone: (uninstalled: string[]) => void;
 }) {
   const { first, connect } = props;
@@ -780,16 +798,6 @@ function FollowedRow(props: {
     setSeen(first);
     if (!read) setLive(null);
   }
-  // Each ask from the card opens the question, and brings the row into view.
-  const [asked, setAsked] = useState(props.ask);
-  if (asked !== props.ask) {
-    setAsked(props.ask);
-    if (props.ask) setAsking(true);
-  }
-  const row = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (props.ask) row.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [props.ask]);
   const f = live ?? first;
 
   useEffect(() => {
@@ -839,29 +847,27 @@ function FollowedRow(props: {
   // A key set here: the read it starts is followed in this row (a bundle's, once every part is read).
   const reread = () => setRead({ ...(f.checkedAt ? { before: f.checkedAt } : {}) });
 
-  const state = followedState(f);
+  const state = read ? { tone: "pending" as const, label: "Reading…" } : followedRowState(f, props.pkgs, props.changes);
   const bundle = f.applied?.bundle;
   // A bundle installs a part at a time: the one going now, by the install's source.
   const installing = install && f.parts ? followedBySource([f], install.ref)?.part : undefined;
+  const details = (p: Followed) =>
+    p.packages.flatMap((x) => props.pkgs.find((i) => i.package === x.package) ?? []).map((i) => <PackageDetails key={i.package} p={i} secretsKnown={props.secretsKnown} named={!!f.parts} />);
+  const needsMe = state.tone === "attention";
 
   return (
-    <li ref={row} id={rowAnchor(f.id)} className="flex scroll-mt-6 flex-col gap-3 px-5 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <code className="font-mono text-[14px] break-all text-ink">{followedFrom(f)}</code>
-          <span className="text-[13px] text-ink-3">
-            {bundle && (
-              <>
-                Bundle <span className="font-mono text-[12.5px]">{bundle.package}</span>
-                {bundle.version ? ` ${bundle.version}` : ""} ·{" "}
-              </>
-            )}
-            {whoseWords(f)}
-            {f.checkedAt ? ` · checked ${relativeTime(f.checkedAt)}` : ""}
-          </span>
-        </div>
-        <span className="text-[13px]">{read ? <Dot tone="pending" label="Reading…" /> : <Dot tone={state.tone} label={state.label} />}</span>
-      </div>
+    <Row name={props.name} mono={!props.software} home={props.home} state={state} open={needsMe}>
+      {props.software && <p className="text-[14px] text-ink-2">{SOFTWARE_WORDS}</p>}
+      <span className="text-[13px] text-ink-3">
+        {bundle && (
+          <>
+            Bundle <span className="font-mono text-[12.5px]">{bundle.package}</span>
+            {bundle.version ? ` ${bundle.version}` : ""} ·{" "}
+          </>
+        )}
+        {whoseWords(f)}
+        {f.checkedAt ? ` · checked ${relativeTime(f.checkedAt)}` : ""}
+      </span>
 
       {read &&
         (install ? (
@@ -873,7 +879,7 @@ function FollowedRow(props: {
 
       {f.parts ? (
         <>
-          <Problems f={f} read={!!read} connect={connect} again="follow it again above" />
+          <Problems f={f} read={!!read} connect={connect} again="add it again" />
           {f.parts.length > 0 && (
             <ul aria-label="Its parts" className="flex flex-col gap-3 border-l-2 border-rule-soft pl-4">
               {f.parts.map((p) => (
@@ -883,7 +889,8 @@ function FollowedRow(props: {
                     <span className="text-[12.5px]">{installing?.id === p.id ? <Dot tone="pending" label="Installing…" /> : <Dot {...followedState(p)} />}</span>
                   </div>
                   <Release f={p} all={props.all} read={!!read} onSaved={reread} />
-                  <Problems f={p} read={!!read} connect={connect} again="follow the bundle again above" />
+                  <Problems f={p} read={!!read} connect={connect} again="add it again" />
+                  {details(p)}
                 </li>
               ))}
             </ul>
@@ -892,13 +899,14 @@ function FollowedRow(props: {
       ) : (
         <>
           <Release f={f} all={props.all} read={!!read} onSaved={reread} />
-          <Problems f={f} read={!!read} connect={connect} again="follow it again above" />
+          <Problems f={f} read={!!read} connect={connect} again="follow it again" />
+          {details(f)}
         </>
       )}
 
       {asking && (
         <p className="text-[13.5px] text-ink-2">
-          Stop following it? Everything it installed is removed for everyone. Run history and edits are kept.
+          {props.software ? "Remove Software?" : "Stop following it?"} Everything it installed is removed for everyone. Run history and edits are kept.
         </p>
       )}
       {error && (
@@ -913,7 +921,7 @@ function FollowedRow(props: {
               Cancel
             </button>
             <button type="button" disabled={pending} onClick={stop} className={small}>
-              {pending ? "Stopping…" : "Stop following"}
+              {pending ? "Stopping…" : props.software ? "Remove Software" : "Stop following"}
             </button>
           </>
         ) : (
@@ -922,12 +930,216 @@ function FollowedRow(props: {
               {read ? "Checking…" : "Check now"}
             </button>
             <button type="button" disabled={pending || !!read} onClick={() => setAsking(true)} className={small}>
-              Stop following
+              {props.software ? "Remove Software" : "Stop following"}
             </button>
           </>
         )}
       </div>
+    </Row>
+  );
+}
+
+// ── find ────────────────────────────────────────────────────────────────
+
+/**
+ * Find: the store (the indexes the box follows) and the linked Stadeums,
+ * searched together as the admin types (one search per pause), nothing
+ * listed before. A store's hit has Install, which opens the install's
+ * question; a Stadeum's has Follow, which follows its latest at once.
+ */
+function Find(props: {
+  initialQuery: string;
+  found: Found | null;
+  onFound: (f: Found) => void;
+  installed: Map<string, Installed>;
+  followed: Followed[];
+  indexLabel: (id: string) => string;
+  peers: Record<string, string>;
+  onInstall: (hit: PackageHit) => void;
+  onFollowed: (f: Followed, before?: string) => void;
+  aside: React.ReactNode;
+}) {
+  const { found, onFound, peers } = props;
+  const [q, setQ] = useState(props.initialQuery);
+  const [error, setError] = useState<string>();
+  const [searching, setSearching] = useState(false);
+  const asked = useRef(props.initialQuery);
+  const seq = useRef(0);
+  const typed = q.trim() !== "";
+
+  // One search per pause in the typing; only the newest answer shows. An empty box searches nothing.
+  useEffect(() => {
+    if (q.trim() === asked.current.trim()) return;
+    const mine = ++seq.current;
+    if (!q.trim()) {
+      asked.current = q;
+      setSearching(false);
+      setError(undefined);
+      return;
+    }
+    const t = setTimeout(async () => {
+      asked.current = q;
+      setSearching(true);
+      const r = await findPackages(q);
+      if (seq.current !== mine) return;
+      setSearching(false);
+      if ("error" in r) return setError(r.error);
+      setError(undefined);
+      onFound(r);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, onFound]);
+
+  const hits = found?.hits ?? [];
+  const peerHits = found?.peers ?? [];
+  const indexes = new Set(hits.map((h) => h.index));
+  const nothing = hits.length === 0 && peerHits.length === 0;
+
+  return (
+    <section aria-label="Find a package" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          aria-label="Find a package"
+          placeholder="Find a package"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          className={`${fieldClass} min-w-0 flex-[1_1_18rem]`}
+        />
+        {props.aside}
+      </div>
+      {typed && error && <p className="text-[13.5px] text-warn">{error}</p>}
+      {typed &&
+        found?.errors.map((e) => (
+          <p key={e.index ?? `peer:${e.peer}`} className="text-[13px] text-warn">
+            {e.index ? props.indexLabel(e.index) : (peers[e.peer!] ?? e.peer)} couldn’t be read: {e.error}
+          </p>
+        ))}
+      {!typed ? null : found === null ? (
+        <p className="text-[13.5px] text-ink-3">Strut isn’t answering.</p>
+      ) : nothing ? (
+        <p className="text-[13.5px] text-ink-3">{searching ? "Searching…" : "Nothing matches."}</p>
+      ) : (
+        <ul aria-label="Found" className={`${card} divide-y divide-rule-soft ${searching ? "opacity-60" : ""}`}>
+          {peerHits.map((h) => (
+            <PeerHitRow key={`peer:${h.peer}:${h.package}`} hit={h} from={peers[h.peer] ?? h.peer} followed={props.followed} onFollowed={props.onFollowed} />
+          ))}
+          {hits.map((h) => {
+            const here = props.installed.get(h.package);
+            return (
+              <HitRow key={`${h.index}:${h.package}`} name={h.package} from={indexes.size > 1 ? `Store · ${props.indexLabel(h.index)}` : "Store"} version={h.version}>
+                {here && here.digest === h.digest ? (
+                  <Dot tone="ok" label="Installed" />
+                ) : here ? (
+                  <span className="text-ink-3">Version {here.version ?? "another"} installed</span>
+                ) : (
+                  <button type="button" onClick={() => props.onInstall(h)} className={small}>
+                    Install
+                  </button>
+                )}
+              </HitRow>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A hit: the package, where it is kept, its version, and what can be done. */
+function HitRow({ name, from, version, children, error }: { name: string; from: string; version: string; children: React.ReactNode; error?: string }) {
+  return (
+    <li className="flex flex-col gap-1.5 px-5 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="min-w-0 flex-[2_1_14rem] font-mono text-[14px] break-all text-ink">{name}</span>
+        <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] break-all text-ink-2">{from}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-3 text-[13px]">
+          {version && <span className="text-ink-3">Version {version}</span>}
+          {children}
+        </span>
+      </div>
+      {error && (
+        <p role="alert" className="text-[13.5px] break-words text-warn">
+          {error}
+        </p>
+      )}
     </li>
+  );
+}
+
+/** A linked Stadeum's package: Follow takes its latest, and each change after it. */
+function PeerHitRow({ hit, from, followed, onFollowed }: { hit: PeerHit; from: string; followed: Followed[]; onFollowed: (f: Followed, before?: string) => void }) {
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const already = followed.some((f) => f.peer === hit.peer && f.package === hit.package);
+  const go = () =>
+    start(async () => {
+      setError(undefined);
+      const r = await followFromStadeum(hit.peer, hit.package);
+      if (r.error !== undefined) return setError(r.error);
+      onFollowed(r.followed, r.before);
+    });
+  return (
+    <HitRow name={hit.package} from={from} version={hit.version} {...(error ? { error } : {})}>
+      {already ? (
+        <Dot tone="ok" label="Following" />
+      ) : (
+        <button type="button" disabled={pending} onClick={go} className={small}>
+          {pending ? "Following…" : "Follow"}
+        </button>
+      )}
+    </HitRow>
+  );
+}
+
+// ── what a package holds ─────────────────────────────────────────────────
+
+/** The images uninstalling `p` removes: its own, which no other installed package declares. */
+function imagesGoing(p: Installed, installed: readonly Installed[]): string[] {
+  return p.imageNeeds
+    .filter((n) => n.state === "added" || n.state === "update")
+    .map((n) => n.want.name)
+    .filter((name) => !installed.some((q) => q.package !== p.package && q.images?.some((i) => i.name === name)));
+}
+
+function Items({ pkg }: { pkg: InstalledPackage }) {
+  const groups = itemsByKind(pkg);
+  if (!groups.length) return null;
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-[13.5px] sm:grid-cols-[auto_1fr]">
+      {groups.map((g) => (
+        <div key={g.kind} className="contents">
+          <dt className="text-ink-3">{g.label}</dt>
+          <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ink-2">
+            {g.named ? (
+              g.items.map((i) => (
+                <span key={i.name} className="font-mono text-[13px]" title={i.name}>
+                  {shortName(pkg.package, i.name)}
+                  {i.modified && <span className="ml-1 font-sans text-[12px] text-warn">edited here</span>}
+                </span>
+              ))
+            ) : (
+              <Counted items={g.items} pkg={pkg.package} />
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Too many to name: how many, and which were edited here (an uninstall keeps those). */
+function Counted({ items, pkg }: { items: InstalledPackage["items"]; pkg: string }) {
+  const edited = items.filter((i) => i.modified);
+  return (
+    <span>
+      <span className="tabular">{items.length.toLocaleString("en-US")}</span>
+      {edited.length > 0 && (
+        <span className="ml-2 text-[12px] text-warn" title={edited.map((i) => shortName(pkg, i.name)).join(", ")}>
+          {edited.length} edited here
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -1015,109 +1227,6 @@ function Problems({ f, read, connect, again }: { f: Followed; read: boolean; con
         </ul>
       )}
     </>
-  );
-}
-
-// ── find ────────────────────────────────────────────────────────────────
-
-/**
- * Find: the indexes the box follows, searched as the admin types (one
- * search per pause), nothing listed before. A hit is its name; clicking it
- * opens the install's question, which says what it brings, can do and
- * needs. The index is named only when two list the same package.
- */
-function Find(props: {
-  initialQuery: string;
-  found: Found | null;
-  onFound: (f: Found) => void;
-  installed: Map<string, Installed>;
-  indexLabel: (id: string) => string;
-  follows: boolean;
-  onInstall: (hit: PackageHit) => void;
-}) {
-  const { found, onFound } = props;
-  const [q, setQ] = useState(props.initialQuery);
-  const [error, setError] = useState<string>();
-  const [searching, setSearching] = useState(false);
-  const asked = useRef(props.initialQuery);
-  const seq = useRef(0);
-  const typed = q.trim() !== "";
-
-  // One search per pause in the typing; only the newest answer shows. An empty box searches nothing.
-  useEffect(() => {
-    if (q.trim() === asked.current.trim()) return;
-    const mine = ++seq.current;
-    if (!q.trim()) {
-      asked.current = q;
-      setSearching(false);
-      setError(undefined);
-      return;
-    }
-    const t = setTimeout(async () => {
-      asked.current = q;
-      setSearching(true);
-      const r = await findPackages(q);
-      if (seq.current !== mine) return;
-      setSearching(false);
-      if ("error" in r) return setError(r.error);
-      setError(undefined);
-      onFound(r);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [q, onFound]);
-
-  const hits = found?.hits ?? [];
-  const listedTwice = new Set(hits.filter((h, i) => hits.findIndex((o) => o.package === h.package) !== i).map((h) => h.package));
-
-  return (
-    <section aria-labelledby="find" className="flex flex-col gap-3">
-      <SectionLabel id="find">Find</SectionLabel>
-      <input
-        type="search"
-        aria-label="Search packages"
-        placeholder={props.follows ? "Search the indexes you follow" : "Follow an index below to search it"}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        className={fieldClass}
-      />
-      {typed && error && <p className="text-[13.5px] text-warn">{error}</p>}
-      {typed &&
-        found?.errors.map((e) => (
-          <p key={e.index} className="text-[13px] text-warn">
-            {props.indexLabel(e.index)} couldn’t be read: {e.error}
-          </p>
-        ))}
-      {!props.follows || !typed ? null : found === null ? (
-        <p className="text-[13.5px] text-ink-3">Strut isn’t answering.</p>
-      ) : hits.length === 0 ? (
-        <p className="text-[13.5px] text-ink-3">{searching ? "Searching…" : "Nothing matches."}</p>
-      ) : (
-        <ul className={`${card} divide-y divide-rule-soft ${searching ? "opacity-60" : ""}`}>
-          {hits.map((h) => {
-            const here = props.installed.get(h.package);
-            return (
-              <li key={`${h.index}:${h.package}`}>
-                <button
-                  type="button"
-                  onClick={() => props.onInstall(h)}
-                  className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors duration-150 first:rounded-t-xl last:rounded-b-xl hover:bg-raised"
-                >
-                  <span className="min-w-0 font-mono text-[14px] break-all text-ink">
-                    {h.package}
-                    {listedTwice.has(h.package) && <span className="ml-2 font-sans text-[13px] text-ink-3">{props.indexLabel(h.index)}</span>}
-                  </span>
-                  {here && (
-                    <span className="shrink-0 text-[13px]">
-                      {here.digest === h.digest ? <Dot tone="ok" label="Installed" /> : <span className="text-ink-3">Version {here.version ?? "another"} installed</span>}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
   );
 }
 

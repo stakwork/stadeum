@@ -34,10 +34,16 @@
  * says "Needs an image". FAKE_IMAGES_ANSWER=<name,…> are the images that
  * answer on strut's network; the rest are `missing.images`.
  *
- * Team packages, on Publishing: what people's desktops pushed to the box.
+ * A linked Stadeum, `legal-benchmarks`, keeps legal/citations: Find lists
+ * it beside the store's hits, with Follow. Followed, its row says two
+ * changes were made here. Its name shows once ui's database has a link
+ * with that peer id; until then the row shows the id.
+ *
+ * Kept here, on Publishing: what people's desktops pushed to the box.
  * stadeum/tool's latest is 1.3, 1.2 is released, and 1.4 waits for review;
- * stadeum/notes is released as it is. The pushers are `ana-dev` and
- * `bo-dev`: a person with that actor in ui's database is named.
+ * stadeum/notes is released as it is. The box runs neither, so each has
+ * Run here. The pushers are `ana-dev` and `bo-dev`: a person with that
+ * actor in ui's database is named.
  *
  * Publishing: strut/selling is listed, so its section frames the stand-in
  * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
@@ -45,9 +51,10 @@
  * commit. A Commit pushes with the admin's own GitHub token, so the first
  * one asks to connect the fake GitHub. FAKE_PULL_CONFLICT=<file,…> makes
  * every Pull stop on a conflict in those files. Once Stakwork's index is
- * followed, List lists the box at once when stadeum-ui's STRUT_PUBLIC_URL
- * is a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
- * operator at any other https name, and is refused at an http address.
+ * followed, Put on the store lists the box at once when stadeum-ui's
+ * STRUT_PUBLIC_URL is a swarm's (`https://<one label>.sphinx.chat`), waits
+ * for the index's operator at any other https name, and is refused at an
+ * http address.
  *
  * Link Peel on Your settings (`/me`) gets a challenge Peel would sign. With
  * no Peel, link it by hand: post the challenge (its Open in Peel link's
@@ -135,6 +142,14 @@ Object.assign(fake.state.opened[0]!, {
   pushRelease(team, { package: "stadeum/notes", version: "0.4", actor: "bo-dev", waiting: false, at: ago(1500) });
   publishRelease(team, "stadeum/notes", "0.4", "stable");
 }
+// A linked Stadeum's catalog: what Find lists of it, and what Follow installs.
+fake.state.peerCatalogs.set("legal-benchmarks", [
+  { package: "legal/citations", publisher: "legal", key: "", urls: [], version: "1.3.0", digest: releaseDigest("legal/citations", "1.3.0"), description: "Find a case's citations", items: [{ kind: "workflow", name: "cite" }] },
+]);
+fake.state.changesHere.set("legal/citations", [
+  { kind: "workflow", name: "legal/citations/cite", change: "edited" },
+  { kind: "app", name: "legal/citations/board", change: "new" },
+]);
 if (process.env.FAKE_PULL_CONFLICT) fake.state.pullConflict = process.env.FAKE_PULL_CONFLICT.split(",");
 // FAKE_FORKS=1: Stakwork's index lists stadeum/code from its repository, which has a fork the admin can push to, and a GitHub token to ask as.
 if (process.env.FAKE_FORKS) {

@@ -1,4 +1,4 @@
-import type { DeclaredImage, InstalledPackage, PackageCan, PackageHit, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
+import type { DeclaredImage, InstalledPackage, PackageCan, PackageHit, PackageHome, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
 
 /**
  * The Packages page's reading of strut's packages (strut `specs/API.md`
@@ -261,6 +261,7 @@ const LEADS: Record<string, string> = {
   package_repo_unreachable: "The repo isn’t answering. Try again later.",
   package_ref_not_found: "That branch or tag doesn’t exist.",
   subscription_invalid: "Strut won’t follow that.",
+  peer_unknown: "This Stadeum isn’t linked to that one.",
   subscription_unknown: "That isn’t followed any more.",
   package_repo_owned: "It’s open for editing here. Close it on the Publishing page first.",
   package_repo_open: "It’s already open for editing here.",
@@ -488,9 +489,9 @@ export function subscriptionIdOf(r: Pick<RepositoryRef, "source">): string {
 /** Something the box follows, as the page shows it: strut's record, and the person it is (none: nobody's); a bundle's parts the same. */
 export type Followed = Omit<PackageSubscription, "parts"> & { whose?: string; mine: boolean; parts?: Followed[] };
 
-/** Where it comes from: a branch's ref, or a catalog's address and channel. */
-export const followedFrom = (f: Pick<PackageSubscription, "id" | "ref" | "url" | "channel">) =>
-  f.ref ?? (f.url ? `${hostOf(f.url)}${f.channel ? `, channel ${f.channel}` : ""}` : f.id);
+/** Where it comes from: a branch's ref, the package it follows of a catalog, or a catalog's address and channel. */
+export const followedFrom = (f: Pick<PackageSubscription, "id" | "ref" | "url" | "channel" | "package">) =>
+  f.ref ?? f.package ?? (f.url ? `${hostOf(f.url)}${f.channel ? `, channel ${f.channel}` : ""}` : f.id);
 
 /**
  * How it stands, as a dot and a word: its last read failed (a bundle's
@@ -670,3 +671,57 @@ export const repoEdits = (r: Pick<PackageRepo, "added" | "forked" | "deleted">) 
   ...r.forked.map((i) => ({ ...i, mark: "edited" as const })),
   ...r.deleted.map((i) => ({ ...i, mark: "deleted" as const })),
 ];
+
+// ── homes ───────────────────────────────────────────────────────────────
+
+/** A repository as a person reads it, from its `git+` ref or address: `github.com/acme/tools`. */
+export const repositoryOf = (ref: string) =>
+  ref
+    .replace(/^git\+/, "")
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/[@#].*$/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
+
+/**
+ * Where a package is kept, in the words a row shows: "This Stadeum", the
+ * repository, the linked Stadeum by its name (`peers`: strut's peer id →
+ * the name it gave), or the store (a catalog at an address: its host).
+ */
+export function homeWords(home: PackageHome | undefined, peers: Readonly<Record<string, string>>): string {
+  if (!home) return "";
+  if ("here" in home) return "This Stadeum";
+  if ("repository" in home) return home.repository;
+  if ("peer" in home) return peers[home.peer] ?? home.peer;
+  return home.url ? hostOf(home.url) : "Store";
+}
+
+/** Where something the box follows is kept: this box, a linked Stadeum, a repository, or a catalog at an address. */
+export function followedHome(f: Pick<PackageSubscription, "here" | "peer" | "ref" | "url" | "package">): PackageHome | undefined {
+  if (f.here) return { here: true };
+  if (f.peer) return { peer: f.peer };
+  if (f.ref) return { repository: repositoryOf(f.ref) };
+  if (f.url) return { publisher: f.package?.split("/")[0] ?? "", url: f.url };
+  return undefined;
+}
+
+/** What is changed here and not sent home yet: items edited or made here, never an edit a release set aside. */
+export const changesHere = (p: Pick<InstalledPackage, "changes">) => (p.changes ?? []).filter((c) => c.change !== "set-aside").length;
+
+/** "1 change here", "3 changes here". */
+export const changesWords = (n: number) => `${n} change${n === 1 ? "" : "s"} here`;
+
+/**
+ * A subscription to a linked Stadeum's package, or this box's own, as
+ * strut names one: `<peer>.<publisher>.<name>` (`here.…` for the box's
+ * own), cut to strut's grammar. One already following the same package is
+ * the same subscription.
+ */
+export function catalogSubscriptionId(from: string, pkg: string, subs: ReadonlyArray<Pick<PackageSubscription, "id" | "peer" | "here" | "package">>): string {
+  const same = subs.find((s) => s.package === pkg && (from === "here" ? s.here : s.peer === from));
+  if (same) return same.id;
+  const taken = new Set(subs.map((s) => s.id));
+  let id = `${from}.${pkg.replace("/", ".")}`.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 56) || "follow";
+  while (taken.has(id)) id = `${id.slice(0, 56)}-${fnv1a(`${id}:${taken.size}`).slice(0, 6)}`;
+  return id;
+}

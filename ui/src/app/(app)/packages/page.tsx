@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { PageHeader } from "@/components/page-header";
 import { connectOffers } from "@/lib/connect";
+import { db } from "@/lib/db";
 import { namesOf } from "@/lib/members";
 import { addedNames } from "@/lib/ops/added";
 import { stackServices } from "@/lib/ops/store";
@@ -24,13 +25,13 @@ const warn = (what: string, failures?: string[]) => (err: unknown) => {
 /**
  * What the box takes from others, for an admin: the installs going on (any
  * door's: this page, a proposal someone accepted, the boot list, the
- * distro), what is installed and the keys and images it still needs (a
- * package edited here marked, with a link to Publishing, which holds
- * those; an image is added here, and runs once ops picks it up), the Software
- * card, a package from a repository, what the box follows (a bundle with
- * its parts), a search over the indexes the box follows (once the admin
- * types), and those indexes. The store's Install link lands here, sent on
- * by the middleware when it asked for the home page
+ * distro), then one list, On this Stadeum: each package the box runs that
+ * is kept somewhere else (a linked Stadeum, a repository, the store), by
+ * that home, with what it still needs; Software one row of it, its parts
+ * inside. Find, at the top, searches the store and the linked Stadeums
+ * together, once the admin types. A package kept here, or a repository
+ * opened here, is Publishing's. The store's Install link lands here, sent
+ * on by the middleware when it asked for the home page
  * (`?install=<publisher/name>&index=<key>&index_url=<url>`): it opens the
  * package's confirmation, after following its index when the box does not
  * yet, and nothing installs until the admin says so. Strut keeps all of it.
@@ -45,12 +46,14 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
     listPackageIndexes().catch(warn("GET /packages/indexes", failures)),
     listDeploymentSecretNames().catch(warn("GET /secrets")),
     // Find searches as the admin types; the store's link names its package, so that one is looked up now.
-    link ? searchPackages(link.pkg).catch(warn("GET /packages/search")) : { hits: [], errors: [] },
+    link ? searchPackages(link.pkg).catch(warn("GET /packages/search")) : { hits: [], peers: [], errors: [] },
     listPackageSubscriptions().catch(warn("GET /packages/subscriptions")),
     listPackageRepos().catch(warn("GET /packages/repos")),
     addedNames(),
     stackServices(),
   ]);
+  // The linked Stadeums, by strut's peer id: the name each gave.
+  const peers = Object.fromEntries((await db.peerLink.findMany({ select: { peerId: true, name: true } })).map((l) => [l.peerId, l.name]));
   const set = secretNames ? new Set(secretNames) : null;
   const followed = subscriptions ? followedOf(subscriptions, await namesOf(followedActors(subscriptions)), me.actor) : null;
   // A followed repository's install (a bundle's part's too) shows in its own row under Followed, not under Installing.
@@ -75,6 +78,7 @@ export default async function PackagesPage({ searchParams }: { searchParams: Pro
           reading={reading}
           editing={repos ?? []}
           connect={await connectOffers()}
+          peers={peers}
           indexes={indexes}
           initial={found}
         />
