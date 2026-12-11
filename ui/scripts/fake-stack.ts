@@ -36,13 +36,14 @@
  *
  * A linked Stadeum, `legal-benchmarks`, keeps legal/citations: Find lists
  * it beside the store's hits, with Follow. Followed, its row says two
- * changes were made here. Its name shows once ui's database has a link
- * with that peer id; until then the row shows the id.
+ * changes were made here, with Commit…, which that Stadeum holds for
+ * review. Its name shows once ui's database has a link with that peer id;
+ * until then the row shows the id.
  *
  * Kept here, on Publishing: what people's desktops pushed to the box.
  * stadeum/tool's latest is 1.3, 1.2 is released, and 1.4 waits for review;
  * stadeum/notes is released as it is. The box runs neither, so each has
- * Run here. The pushers are `ana-dev` and `bo-dev`: a person with that
+ * Run here. Run here, stadeum/notes has a change made here, with Commit…. The pushers are `ana-dev` and `bo-dev`: a person with that
  * actor in ui's database is named.
  *
  * Publishing: strut/selling is listed, so its section frames the stand-in
@@ -146,6 +147,9 @@ Object.assign(fake.state.opened[0]!, {
 fake.state.peerCatalogs.set("legal-benchmarks", [
   { package: "legal/citations", publisher: "legal", key: "", urls: [], version: "1.3.0", digest: releaseDigest("legal/citations", "1.3.0"), description: "Find a case's citations", items: [{ kind: "workflow", name: "cite" }] },
 ]);
+fake.state.peerSettings.set("legal-benchmarks", { membersPush: "review" });
+fake.state.commitMessages.set("legal/citations", "Cite state courts too");
+fake.state.changesHere.set("stadeum/notes", [{ kind: "concept", name: "Meeting notes", change: "edited" }]);
 fake.state.changesHere.set("legal/citations", [
   { kind: "workflow", name: "legal/citations/cite", change: "edited" },
   { kind: "app", name: "legal/citations/board", change: "new" },

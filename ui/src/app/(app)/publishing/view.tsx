@@ -8,10 +8,11 @@ import { Modal } from "@/components/modal";
 import { SectionLabel } from "@/components/page-header";
 import { Dot } from "@/components/state";
 import { absoluteTime, relativeTime } from "@/lib/format";
-import { parseRepositoryRef, repoConnectFor, repoEdits, repoPushedUrl, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
+import { changesWords, parseRepositoryRef, repoConnectFor, repoEdits, repoPushedUrl, repoWhere, shortName, type ConnectOffer } from "@/lib/packages";
 import { boxName, listedRepos, listingState, nameHeld, prefixOf, PUBLISHER_NAME_RE, repoOnStore, type TeamRelease, type TeamRow } from "@/lib/publishing";
 import type { ListingLine, MembersPush, PackagePushDiff, PackageRepo, PackageRepoCommit, PackageRepoDiff } from "@/lib/strut/client";
-import { card, ConnectLine, empty, KeysNeeded, small } from "../packages/parts";
+import { HomeCommitDialog } from "../packages/commit";
+import { card, ConnectLine, empty, KeysNeeded, small, usePackageStatus } from "../packages/parts";
 import {
   closeRepo,
   commitRepo,
@@ -59,6 +60,8 @@ export function PublishingView(props: {
   selling?: React.ReactNode;
 }) {
   const { connect, team } = props;
+  // What changed here in each package, read in the background: a kept one with changes has Commit….
+  const { status, reload } = usePackageStatus();
   // Added here and not yet in the page's reading of strut; closed here, and gone from it.
   const [addedNow, setAddedNow] = useState<PackageRepo[]>([]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -102,7 +105,15 @@ export function PublishingView(props: {
           <ul className={`${card} divide-y divide-rule-soft`}>
             {rows.map((row) =>
               "t" in row ? (
-                <KeptRow key={row.name} row={row.t} people={team!.people} runs={props.runs ?? null} store={store} />
+                <KeptRow
+                  key={row.name}
+                  row={row.t}
+                  people={team!.people}
+                  runs={props.runs ?? null}
+                  store={store}
+                  changes={status?.changes[row.name] ?? 0}
+                  onCommitted={reload}
+                />
               ) : (
                 <PackageRow
                   key={row.name}
@@ -871,8 +882,10 @@ function Line({ label, children, actions }: { label: string; children: React.Rea
  * doesn't run yet has Run here: an admin's yes, once. A change made before
  * the latest moved is out of date: it can be declined, never merged.
  */
-function KeptRow({ row: r, people, runs, store }: { row: TeamRow; people: Record<string, string>; runs: string[] | null; store: StoreProps }) {
+function KeptRow(props: { row: TeamRow; people: Record<string, string>; runs: string[] | null; store: StoreProps; changes: number; onCommitted: () => void }) {
+  const { row: r, people, runs, store } = props;
   const [reviewing, setReviewing] = useState<TeamRow["waiting"][number]>();
+  const [committing, setCommitting] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -896,6 +909,14 @@ function KeptRow({ row: r, people, runs, store }: { row: TeamRow; people: Record
   return (
     <li className="flex flex-col gap-2 px-5 py-4">
       <RowHead name={r.package} home="This Stadeum">
+        {!notRun && props.changes > 0 && (
+          <>
+            <Dot tone="pending" label={changesWords(props.changes)} />
+            <button type="button" onClick={() => setCommitting(true)} className={small}>
+              Commit…
+            </button>
+          </>
+        )}
         {notRun &&
           (asking ? (
             <>
@@ -976,6 +997,16 @@ function KeptRow({ row: r, people, runs, store }: { row: TeamRow; people: Record
         )}
       </div>
       {reviewing && <ReviewDialog pkg={r.package} push={reviewing} people={people} onClose={() => setReviewing(undefined)} />}
+      {committing && (
+        <HomeCommitDialog
+          pkg={r.package}
+          peers={{}}
+          onClose={(done) => {
+            setCommitting(false);
+            if (done) props.onCommitted();
+          }}
+        />
+      )}
     </li>
   );
 }
