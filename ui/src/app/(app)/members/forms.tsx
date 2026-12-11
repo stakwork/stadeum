@@ -208,7 +208,7 @@ export function RowMenu(
               </button>
             </form>
             {props.hasPassword && linkItem}
-            <button type="button" role="menuitem" onClick={() => setConfirming(true)} className={`${item} text-danger`}>
+            <button type="button" role="menuitem" onClick={() => setConfirming(true)} className={`${item} text-warn`}>
               Remove from organisation
             </button>
           </>
