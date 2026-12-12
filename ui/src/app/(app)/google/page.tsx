@@ -21,7 +21,7 @@ export default async function GooglePage() {
     <>
       <PageHeader title="Google" />
       <GoogleForm
-        saved={app && { clientId: app.clientId, returnUrl: app.returnUrl, signIn: app.signIn, gmail: app.gmail, inUse: !!app.triedAt }}
+        saved={app && { clientId: app.clientId, returnUrl: app.returnUrl, signIn: app.signIn, gmail: app.gmail, appClientIds: app.appClientIds, inUse: !!app.triedAt }}
         uris={redirectUris(app ?? { returnUrl: null })}
         boxUrl={env.publicUrl()}
         tryUnfinished={!!app?.signIn && !app.triedAt && (await tryingHere())}

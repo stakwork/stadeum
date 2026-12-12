@@ -196,6 +196,9 @@ model GoogleApp {
   /// When an admin signed in with it. Until then sign-in keeps the host's
   /// app; any change to what sign-in uses clears it.
   triedAt         DateTime?
+  /// Other clients of the same Google project whose sign-ins link an app
+  /// to this box (lib/app-link.ts): a desktop app's own. Space-separated.
+  appClientIds    String    @default("")
   updatedAt       DateTime  @updatedAt
 }
 

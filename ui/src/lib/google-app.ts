@@ -36,6 +36,8 @@ export interface GoogleApp {
   gmail: boolean;
   /** When an admin signed in with it: sign-in uses it from then on. */
   triedAt: Date | null;
+  /** Other clients of the same Google project whose sign-ins link an app to this box (lib/app-link.ts). */
+  appClientIds: string[];
 }
 
 const ID = "org";
@@ -58,7 +60,7 @@ export async function googleApp(): Promise<GoogleApp | null> {
     return null;
   }
   const { clientId, returnUrl, signIn, gmail, triedAt } = row;
-  return { clientId, clientSecret, returnUrl, signIn, gmail, triedAt };
+  return { clientId, clientSecret, returnUrl, signIn, gmail, triedAt, appClientIds: row.appClientIds.split(" ").filter(Boolean) };
 }
 
 /** Where Google sends people back for the box's own app: its return address, else this box. */
@@ -156,6 +158,8 @@ export interface GoogleAppInput {
   returnUrl: string | null;
   signIn: boolean;
   gmail: boolean;
+  /** Left out: the saved ones stay. */
+  appClientIds?: string[];
 }
 
 const LONGEST = 500;
@@ -185,11 +189,15 @@ export function parseReturnUrl(raw: string): string | null | "" {
 
 export type ReadInput = { ok: true; input: GoogleAppInput } | { ok: false; error: string };
 
+const CLIENT_ID = /^\S{1,200}\.apps\.googleusercontent\.com$/;
+
 /** The Google page's form, checked. `saved`: whether a secret is kept already, so a blank one keeps it. */
 export function readInput(form: FormData, saved: boolean): ReadInput {
   const text = (name: string) => String(form.get(name) ?? "").trim();
   const clientId = text("clientId");
-  if (!/^\S{1,200}\.apps\.googleusercontent\.com$/.test(clientId)) return { ok: false, error: "A client ID ends in .apps.googleusercontent.com." };
+  if (!CLIENT_ID.test(clientId)) return { ok: false, error: "A client ID ends in .apps.googleusercontent.com." };
+  const appClientIds = [...new Set(text("appClientIds").split(/[\s,]+/).filter(Boolean))];
+  if (appClientIds.length > 10 || appClientIds.some((id) => !CLIENT_ID.test(id))) return { ok: false, error: "Each other client ID ends in .apps.googleusercontent.com." };
   const clientSecret = text("clientSecret");
   if (!clientSecret && !saved) return { ok: false, error: "Enter the client secret." };
   if (clientSecret.length > 200 || /\s/.test(clientSecret)) return { ok: false, error: "That doesn’t look like a client secret." };
@@ -198,7 +206,7 @@ export function readInput(form: FormData, saved: boolean): ReadInput {
   const signIn = form.get("signIn") === "on";
   const gmail = form.get("gmail") === "on";
   if (!signIn && !gmail) return { ok: false, error: "Use it for sign-in, Gmail or both." };
-  return { ok: true, input: { clientId, clientSecret, returnUrl: returnUrl || null, signIn, gmail } };
+  return { ok: true, input: { clientId, clientSecret, returnUrl: returnUrl || null, signIn, gmail, appClientIds: appClientIds.filter((id) => id !== clientId) } };
 }
 
 /**
@@ -212,7 +220,7 @@ export async function saveGoogleApp(input: GoogleAppInput): Promise<void> {
   const same =
     !!before && before.signIn && before.clientId === input.clientId && !input.clientSecret && before.returnUrl === input.returnUrl;
   const triedAt = input.signIn && same ? before.triedAt : null;
-  const data = { clientId: input.clientId, clientSecretEnc, returnUrl: input.returnUrl, signIn: input.signIn, gmail: input.gmail, triedAt };
+  const data = { clientId: input.clientId, clientSecretEnc, returnUrl: input.returnUrl, signIn: input.signIn, gmail: input.gmail, triedAt, appClientIds: input.appClientIds ? input.appClientIds.join(" ") : (before?.appClientIds ?? "") };
   await db.googleApp.upsert({ where: { id: ID }, create: { id: ID, ...data }, update: data });
   if (!triedAt) await endTry();
 }
