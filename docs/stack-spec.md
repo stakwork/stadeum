@@ -733,6 +733,30 @@ checked".
   - Gmail uses the app at once: a failed connect costs only the person
     trying. A token connected through the host's app is that app's, so
     whoever connected before connects again.
+- **An app's link from its Google sign-in** (`ui/src/lib/app-link.ts`,
+  `POST /api/link/token`). A desktop or mobile app that signs a person in
+  with Google gets the person's link to this box's strut with no screen
+  here and nothing typed: it sends the ID token Google gave it.
+  - A form, as OAuth's token URL takes one, public: `grant_type`
+    `urn:ietf:params:oauth:grant-type:jwt-bearer` (RFC 7523) and
+    `assertion`, the ID token. The token is checked as sign-in checks a
+    person: Google's signature (its published keys, read again for a key
+    it rotated in), its issuer, a client this box accepts, an
+    `email_verified` email that sign-in admits (`admit`: a member, an
+    invite, an allowed domain). An invited person becomes a member as at
+    sign-in, and their delegation is made as it is.
+  - **The clients it accepts:** the one sign-in uses, and, while the box's
+    own Google app is for sign-in, that app and the other clients of its
+    Google project an admin lists on the Google page (Other apps' client
+    IDs): an app's own client, which a desktop app usually has.
+  - It answers `{ access_token, token_type, expires_in, name, strut }`, as
+    another Stadeum is answered: a person token through strut (`POST
+    /peers/tokens`, one day), the box's name and its strut's address. A
+    link is renewed by the same call with a fresh ID token, so a person
+    removed here, or by their company at Google, is out within a day.
+    Refusals: 400 `invalid_grant` (with why), 403 `access_denied` (not
+    let in), 503 `temporarily_unavailable` (Google's keys or strut
+    unreachable).
   - An app whose secret can't be read (the encryption key changed) is
     none, and the host's apps take its place.
 - **The connect seam** (`ui/src/lib/connect.ts`, `ui/src/app/api/connect/`,
