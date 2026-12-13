@@ -5,7 +5,7 @@ import { useEffect, useState, useTransition } from "react";
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Dot } from "@/components/state";
-import { connectHref, takenBy, type ConnectOffer, type ImageNeed } from "@/lib/packages";
+import { connectHref, groupWarnings, takenBy, warningsSubject, type ConnectOffer, type ImageNeed } from "@/lib/packages";
 import { addImage, imagesFor, setSecret } from "./actions";
 
 /** What the Packages and Publishing pages share: their cards, a key or an image a package needs, and an account to connect. */
@@ -99,6 +99,49 @@ export function KeysNeeded({ names }: { names: string[] }) {
         <SecretField key={name} name={name} />
       ))}
     </div>
+  );
+}
+
+/**
+ * Strut's warnings about a package, folded to one line: how many, and what
+ * they are about when they all name it. Opened, the warnings that say the
+ * same thing say it once, around a line for each thing they name.
+ */
+export function Warnings({ warnings }: { warnings: readonly string[] }) {
+  const groups = groupWarnings(warnings);
+  if (!groups.length) return null;
+  const count = groups.reduce((n, g) => n + Math.max(1, g.items.length), 0);
+  const subject = count > 1 ? warningsSubject(warnings) : undefined;
+  // Said once, in the line: not again in each group.
+  const unnamed = (s: string) => (subject && s === `${subject}:` ? "" : subject && s.startsWith(`${subject}: `) ? s.slice(subject.length + 2) : s);
+  return (
+    <details className="group/warnings text-[13px]">
+      <summary className="flex w-fit cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 [&::-webkit-details-marker]:hidden">
+        <Dot tone="attention" label={count === 1 ? "1 warning" : `${count} warnings`} />
+        {subject && <span className="break-all text-ink-2">about {subject}</span>}
+        <span className="text-ink-3">
+          <span className="group-open/warnings:hidden">Show</span>
+          <span className="hidden group-open/warnings:inline">Hide</span>
+        </span>
+      </summary>
+      <div className="mt-2 flex flex-col gap-3 border-l-2 border-rule-soft pl-3 text-ink-3">
+        {groups.map((g, i) => (
+          <div key={i} className="flex flex-col gap-1.5">
+            {unnamed(g.head) && <p className="break-words">{unnamed(g.head)}</p>}
+            {g.items.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {g.items.map((item) => (
+                  <li key={item} className="font-mono text-[12.5px] break-all text-ink-2">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {g.tail && <p className="break-words">…{g.tail}</p>}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 

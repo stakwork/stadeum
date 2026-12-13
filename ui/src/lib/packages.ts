@@ -304,6 +304,71 @@ export function explainRefusal(detail: string | undefined, status: number, leads
   return words ? `${lead} Strut says: ${words}` : lead;
 }
 
+// ── warnings ─────────────────────────────────────────────────────────────
+
+/**
+ * Warnings that say the same thing of different things, said once: the
+ * words they share before what differs (`head`) and after it (`tail`), and
+ * what differs, one item each. A warning like no other is a group of its
+ * own, its words all in `head`.
+ */
+export interface WarningGroup {
+  head: string;
+  items: string[];
+  tail: string;
+}
+
+/** Two warnings say the same thing when the words they share at their ends are at least this share of the longer. */
+const SAME_SHARE = 0.5;
+
+const wordsOf = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+const sharedStart = (a: readonly string[], b: readonly string[]) => {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  return n;
+};
+const sharedEnd = (a: readonly string[], b: readonly string[]) => sharedStart([...a].reverse(), [...b].reverse());
+
+/** Strut's warnings, each as it says it (strut words them; this reads none of them), grouped as `WarningGroup` says, in the order they came. */
+export function groupWarnings(warnings: readonly string[]): WarningGroup[] {
+  const groups: string[][][] = [];
+  for (const w of [...new Set(warnings.map((x) => x.trim()).filter(Boolean))]) {
+    const words = wordsOf(w);
+    const same = groups.find(([first]) => {
+      const start = sharedStart(first!, words);
+      const end = Math.min(sharedEnd(first!, words), Math.min(first!.length, words.length) - start);
+      return start + end >= SAME_SHARE * Math.max(first!.length, words.length);
+    });
+    if (same) same.push(words);
+    else groups.push([words]);
+  }
+  return groups.map((members) => {
+    const [first] = members;
+    if (members.length === 1) return { head: first!.join(" "), items: [], tail: "" };
+    let start = Math.min(...members.map((m) => sharedStart(first!, m)));
+    const endAt = (start: number) => Math.min(...members.map((m) => Math.min(sharedEnd(first!, m), m.length - start)));
+    // Every one keeps a word of its own: one that is another with words put in gives back some of the start.
+    while (start > 0 && members.some((m) => m.length - start - endAt(start) < 1)) start--;
+    let end = Math.max(0, Math.min(endAt(start), ...members.map((m) => m.length - start - 1)));
+    // What differs is whole: never cut where it is a word in one and the end of a clause (a list's comma) in another.
+    const clean = (words: string[]) => new Set(words.map((w) => /[,;:.]$/.test(w))).size === 1;
+    while (end > 0 && !clean(members.map((m) => m[m.length - end - 1]!))) end--;
+    while (start > 0 && !clean(members.map((m) => m[start]!))) start--;
+    return {
+      head: first!.slice(0, start).join(" "),
+      items: members.map((m) => m.slice(start, m.length - end).join(" ").replace(/[,;:]$/, "")),
+      tail: first!.slice(first!.length - end).join(" "),
+    };
+  });
+}
+
+/** What every warning is about, when they all start by naming the same thing (`the app x/y: …`); its words, else undefined. */
+export function warningsSubject(warnings: readonly string[]): string | undefined {
+  const subjects = new Set(warnings.map((w) => w.trim().match(/^([^:]{1,120}):\s/)?.[1]));
+  const [only] = subjects;
+  return subjects.size === 1 && only ? only : undefined;
+}
+
 // ── an install as it goes ────────────────────────────────────────────────
 
 /** An install's id as strut mints it (`inst_<16 hex>`). */
