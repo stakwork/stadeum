@@ -373,6 +373,10 @@ checked".
   install as `STADEUM_STRUT_ARCHIVE_S3_*`, never asked, each taken only
   when given; a re-run keeps them, and `STADEUM_REPLACE` rotates the key.
   Strut reads them from the image that carries stakwork/strut#705 on.
+- `STRUT_PUBLIC_RUNS_MAX` (`.env`, 1000 when blank): the most public runs
+  (what the public view lets anyone start, a scanner app's title check
+  among them) in flight on the box at once; past it a launch is a 429 to
+  try again. Strut's own default is 10.
   A host that gives no key pair but mounts credentials as strut's `~/.aws`
   names their profile in `STRUT_ARCHIVE_S3_PROFILE` and leaves `default`
   out, so nothing else in strut's container (a package's AWS SDK, the
