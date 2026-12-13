@@ -345,6 +345,10 @@ services:
       STRUT_ARCHIVE_S3_PROFILE: ${STRUT_ARCHIVE_S3_PROFILE:-}
       STRUT_ARCHIVE_S3_ACCESS_KEY_ID: ${STRUT_ARCHIVE_S3_ACCESS_KEY_ID:-}
       STRUT_ARCHIVE_S3_SECRET_ACCESS_KEY: ${STRUT_ARCHIVE_S3_SECRET_ACCESS_KEY:-}
+      # The most runs that anyone may start (the public view's, such as a
+      # scanner app's title check) run at once on this box. Strut's own
+      # default is 10, too few for a team of workers.
+      STRUT_PUBLIC_RUNS_MAX: ${STRUT_PUBLIC_RUNS_MAX:-1000}
     volumes:
       - strut-workspace:/data/workspace
       - strut-models:/data/models
