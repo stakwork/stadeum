@@ -1557,7 +1557,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
           },
         ],
         missing: { secrets: secrets.filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
-        warnings: [],
+        warnings: release.warnings ?? [],
       },
       // Strut's phases, each with the counts it reports.
       steps: [
@@ -2113,7 +2113,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       digest: release.digest,
       packages: [{ package: release.package, version: release.version, digest: release.digest, source: { ref }, status, items: release.items.map((i) => ({ kind: i.kind, name: i.name, status })) }],
       missing: { secrets: requiredSecrets(release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
-      warnings: [],
+      warnings: release.warnings ?? [],
     });
     /** The package's install through the repo's door, at the remote's commit. */
     const apply = (o: FakeOpened, release: FakeRelease, commit: string) => {
@@ -2463,7 +2463,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     Object.assign(s, {
       applied: { ref: s.ref, commit: to, digest: release.digest, at: at(), packages: [{ package: release.package, version: release.version, digest: release.digest }] },
       checkedAt: at(),
-      warnings: [],
+      warnings: release.warnings ?? [],
     });
     return { id: s.id, status: "applied", ...(from ? { from } : {}), to, result: plan.result };
   }

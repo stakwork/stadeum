@@ -55,6 +55,8 @@ export interface FakeRelease {
     readme: boolean;
   };
   items: Array<{ kind: "workflow" | "step" | "app" | "concept"; name: string; helper?: true }>;
+  /** What strut's install of it warns (its lint of the apps' grants, say): an install's `warnings`, and a subscription's once applied. */
+  warnings?: string[];
 }
 
 /** Of a release's declared images, the names that don't answer on strut's network: `answering` holds those that do. */

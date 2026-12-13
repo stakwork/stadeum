@@ -34,6 +34,10 @@
  * says "Needs an image". FAKE_IMAGES_ANSWER=<name,…> are the images that
  * answer on strut's network; the rest are `missing.images`.
  *
+ * FAKE_WARNINGS=1: stadeum/code, followed from its repository, installs
+ * with three warnings strut's lint of an app's grants would give: its row
+ * on the Packages page folds them to one line.
+ *
  * A linked Stadeum, `legal-benchmarks`, keeps legal/citations: Find lists
  * it beside the store's hits, with Follow. Followed, its row says two
  * changes were made here, with Commit…, which that Stadeum holds for
@@ -169,6 +173,16 @@ if (process.env.FAKE_IMAGES) {
   fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases.push(structuredClone(UNBLOCKABLE_BROWSER));
   for (const name of (process.env.FAKE_IMAGES_ANSWER ?? "").split(",").filter(Boolean)) fake.state.imagesAnswering.add(name);
   console.log(`a package that needs an image: /packages?install=${UNBLOCKABLE_BROWSER.package}&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`);
+}
+// FAKE_WARNINGS=1: an install of stadeum/code from its repository warns, as strut's lint of an app's granted steps words it.
+if (process.env.FAKE_WARNINGS) {
+  const lint = (step: string, uses: string) =>
+    `the app stadeum/code/code: grants.steps: "stadeum/code/${step}" uses ${uses}, which a visitor's call never carries — ` +
+    "a member's page runs it, but on a public page it fails for every visitor, each worker who signs in through Peel included. " +
+    'Keep what the page lists in rows of a type the app declares (data.graph) or in useAppState, and do shell, file or app-database work in a workflow the app grants and launches (the App Concept, "Signed-in visitors")';
+  const warnings = [lint("add", "ctx.services.shell"), lint("remove", "ctx.services.shell"), lint("list", "ctx.services.artifacts, ctx.services.shell")];
+  for (const ref of Object.values(fake.state.repos.get(STRUT_CODE_REPO)!.refs)) ref.release.warnings = warnings;
+  console.log(`warnings: following git+${STRUT_CODE_REPO}@main installs stadeum/code with ${warnings.length} of them`);
 }
 if (STRUT_VOICE_URL) fake.state.voice.forward = { url: STRUT_VOICE_URL.replace(/\/+$/, ""), token: STRUT_VOICE_TOKEN ?? "" };
 console.log(

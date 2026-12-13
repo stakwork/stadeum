@@ -56,7 +56,7 @@ import {
 } from "./actions";
 import { InstallBar, Installing, useInstallWatch } from "./install-progress";
 import { HomeCommitDialog } from "./commit";
-import { card, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small, ConnectLine, usePackageStatus } from "./parts";
+import { card, empty, ImagesNeeded, ImagesNeededFor, KeysNeeded, SecretField, small, ConnectLine, usePackageStatus, Warnings } from "./parts";
 
 type Installed = InstalledPackage & { needs: string[]; imageNeeds: ImageNeed[] };
 /** Followed from this page: what strut answered, and the read it started (`n`: which follow it was). */
@@ -1248,13 +1248,7 @@ function Problems({ f, read, connect, again }: { f: Followed; read: boolean; con
             ))}
         </div>
       )}
-      {f.warnings.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[13px] text-ink-3">
-          {f.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
+      <Warnings warnings={f.warnings} />
     </>
   );
 }
@@ -1385,13 +1379,7 @@ function InstallDialog(props: {
           </p>
           <KeysNeeded names={done.missingSecrets} />
           <ImagesNeededFor pkg={done.package} names={done.missingImages} />
-          {done.warnings.length > 0 && (
-            <ul className="flex flex-col gap-1 text-[13px] text-ink-3">
-              {done.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          )}
+          <Warnings warnings={done.warnings} />
           <div className="flex justify-end">
             <button type="button" onClick={close} className={`${buttonClass.primary} h-9 px-4 text-[14px]`}>
               Done
