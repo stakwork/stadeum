@@ -64,6 +64,8 @@ model Org {
   /// every model of every provider with a key (docs/models.md).
   models              String?
   /// The model everyone gets unless they pick one; one of `models`.
+  /// Null until an admin saves one: then `DEFAULT_MODEL` (`google/gemini-4-neon`,
+  /// lib/models/plan.ts).
   defaultModel        String?
   /// Prices the admin typed for models strut has no rate for (an Other
   /// provider's): JSON `{ "<provider>/<id>": { input, output } }`, USD per

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FAKE_MODEL_CATALOG } from "@/test/fake-stack";
-import { grantsFor, isModelName, parseModelsForm, planModels, priceTable, splitName } from "./plan";
+import { DEFAULT_MODEL, grantsFor, isModelName, parseModelsForm, planModels, priceTable, splitName } from "./plan";
 
 const catalog = { default: FAKE_MODEL_CATALOG.default, models: FAKE_MODEL_CATALOG.models };
 
@@ -15,18 +15,28 @@ describe("splitName", () => {
 });
 
 describe("planModels", () => {
-  it("allows every catalog model of a provider with a key until the admin saves a list", () => {
-    const plan = planModels({ models: null, defaultModel: null, prices: {} }, catalog, new Set(["anthropic", "openrouter"]));
+  it("allows every catalog model of a provider with a key and defaults to google/gemini-4-neon until the admin saves a list", () => {
+    const plan = planModels({ models: null, defaultModel: null, prices: {} }, catalog, new Set(["anthropic", "google", "openrouter"]));
     expect(plan.explicit).toBe(false);
-    expect(plan.allowed).toEqual(["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openrouter/moonshotai/kimi-k3"]);
-    // Strut's own default, since its provider has a key.
-    expect(plan.default).toBe("anthropic/claude-sonnet-5-5");
+    expect(plan.allowed).toEqual([
+      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-opus-5-5",
+      "google/gemini-4-neon",
+      "openrouter/moonshotai/kimi-k3",
+    ]);
+    expect(plan.default).toBe(DEFAULT_MODEL);
   });
 
-  it("falls back to a keyed provider's default when strut's default has no key", () => {
-    const plan = planModels({ models: null, defaultModel: null, prices: {} }, catalog, new Set(["google"]));
-    expect(plan.allowed).toEqual(["google/gemini-3.8-flash"]);
-    expect(plan.default).toBe("google/gemini-3.8-flash");
+  it("prefers DEFAULT_MODEL over an older catalog.default when the admin has not saved a default", () => {
+    const staleCatalog = { ...catalog, default: "anthropic/claude-sonnet-5-5" };
+    const plan = planModels({ models: null, defaultModel: null, prices: {} }, staleCatalog, new Set(["anthropic", "google"]));
+    expect(plan.default).toBe("google/gemini-4-neon");
+  });
+
+  it("falls back to a keyed provider's default when google/gemini-4-neon has no key", () => {
+    const plan = planModels({ models: null, defaultModel: null, prices: {} }, catalog, new Set(["anthropic", "openrouter"]));
+    expect(plan.allowed).toEqual(["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openrouter/moonshotai/kimi-k3"]);
+    expect(plan.default).toBe("anthropic/claude-sonnet-5-5");
   });
 
   it("keeps the admin's list and default, dropping models whose provider lost its key", () => {
@@ -38,10 +48,10 @@ describe("planModels", () => {
     expect(plan.default).toBe("anthropic/claude-opus-5-5");
   });
 
-  it("has nothing to allow with no keys, and still names strut's default", () => {
+  it("has nothing to allow with no keys, and still names DEFAULT_MODEL", () => {
     const plan = planModels({ models: null, defaultModel: null, prices: {} }, catalog, new Set());
     expect(plan.allowed).toEqual([]);
-    expect(plan.default).toBe("anthropic/claude-sonnet-5-5");
+    expect(plan.default).toBe("google/gemini-4-neon");
   });
 });
 

@@ -51,15 +51,18 @@ export function splitName(name: string): { provider: string; modelId: string } |
   return { provider: name.slice(0, i), modelId: name.slice(i + 1) };
 }
 
+/** Stadeum's default model when an admin has not saved one (`stack/stadeum.yml`). */
+export const DEFAULT_MODEL = "google/gemini-4-neon";
+
 export function planModels(settings: ModelSettings, catalog: StrutModelCatalog, keyed: ReadonlySet<string>): ModelPlan {
   const explicit = settings.models !== null;
   const base = settings.models ?? catalog.models.map((m) => m.name);
   const allowed = unique(base.filter((n) => keyed.has(splitName(n)?.provider ?? "")));
-  const chosen = [settings.defaultModel, catalog.default].find((n): n is string => !!n && allowed.includes(n));
+  const chosen = [settings.defaultModel, DEFAULT_MODEL, catalog.default].find((n): n is string => !!n && allowed.includes(n));
   const providerDefault = catalog.models.find((m) => m.default && allowed.includes(m.name))?.name;
   return {
     allowed,
-    default: chosen ?? providerDefault ?? allowed[0] ?? settings.defaultModel ?? catalog.default,
+    default: chosen ?? providerDefault ?? allowed[0] ?? settings.defaultModel ?? DEFAULT_MODEL,
     explicit,
   };
 }
