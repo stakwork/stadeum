@@ -40,6 +40,17 @@ export const env = {
    * slug, which names the org's signing identity and is `org` unless set.
    */
   orgName: () => trimmed("STADEUM_ORG_NAME") ?? hostName(env.publicUrl()) ?? "Your organisation",
+  /**
+   * Browser tab and link-preview site name: STADEUM_ORG_NAME, else the box's
+   * host name capitalized (`Peel` for peel.stakwork.ai), else "Stadeum".
+   */
+  siteName: () => {
+    const org = trimmed("STADEUM_ORG_NAME");
+    if (org) return org;
+    const host = hostName(env.publicUrl());
+    if (!host || host.toLowerCase() === "localhost") return "Stadeum";
+    return host[0]!.toUpperCase() + host.slice(1);
+  },
   sharedToken: () => trimmed("SHARED_API_TOKEN"),
   /** The org identity file the stack's bootstrap writes (docs/mothership-spec.md). Set = the stack owns the key. */
   orgKeyFile: () => trimmed("STADEUM_ORG_KEY_FILE"),

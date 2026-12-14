@@ -419,7 +419,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 export function refusal(status: number, message: string, back?: string): Response {
   const link = back ? `<p><a href="${esc(back)}">Back</a></p>` : "";
   return new Response(
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Not connected</title>
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(`${env.siteName()} - Not connected`)}</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:48px 24px;max-width:36rem}</style>
 <h1 style="font-size:18px">Not connected</h1><p>${esc(message)}</p>${link}`,
     {
