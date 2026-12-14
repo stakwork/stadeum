@@ -132,6 +132,13 @@ describe("applyModels", () => {
     ]);
   });
 
+  it("pushes google/gemini-4-neon as STRUT_DEFAULT_MODEL when Google has a key and no default is saved", async () => {
+    await setProviderKey("gemini", "sk-good-gemini-1111");
+    await applyModels();
+    expect(fake.state.deploymentSecrets.get(STRUT_DEFAULT_MODEL)).toBe("google/gemini-4-neon");
+    await removeProviderKey("gemini");
+  });
+
   it("narrows every person's key to the saved list, keeping config ids, and tells strut", async () => {
     const bo = await db.user.create({ data: { email: "bo@acme.test", actor: "bo-0002" } });
     await ensureVirtualKey(bo);
@@ -158,10 +165,10 @@ describe("applyModels", () => {
   it("adds a newly keyed provider's catalog models to a saved list", async () => {
     await setProviderKey("gemini", "sk-good-gemini-7777");
     await allowProviderModels("google");
-    expect((await readModelSettings()).models).toEqual(["anthropic/claude-opus-5-5", "openai/gpt-5.6-luna", "google/gemini-3.8-flash"]);
+    expect((await readModelSettings()).models).toEqual(["anthropic/claude-opus-5-5", "openai/gpt-5.6-luna", "google/gemini-4-neon"]);
     await applyModels();
     const configs = fake.state.vks[0]!.provider_configs as Array<{ provider: string; allowed_models: string[] }>;
-    expect(configs.find((c) => c.provider === "gemini")?.allowed_models).toEqual(["gemini-3.8-flash"]);
+    expect(configs.find((c) => c.provider === "gemini")?.allowed_models).toEqual(["gemini-4-neon"]);
   });
 
   it("still narrows the keys when strut is down, and says strut was not told", async () => {

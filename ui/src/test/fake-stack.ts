@@ -235,11 +235,11 @@ export const FAKE_JWKS = {
 
 /** strut's `GET /llm/models` (aieo's aliases, strut src/llm.ts `listModelOptions`). */
 export const FAKE_MODEL_CATALOG = {
-  default: "anthropic/claude-sonnet-5-5",
+  default: "google/gemini-4-neon",
   models: [
     { provider: "anthropic", alias: "sonnet", modelId: "claude-sonnet-5-5", name: "anthropic/claude-sonnet-5-5", default: true, available: false },
     { provider: "anthropic", alias: "opus", modelId: "claude-opus-5-5", name: "anthropic/claude-opus-5-5", default: false, available: false },
-    { provider: "google", alias: "gemini", modelId: "gemini-3.8-flash", name: "google/gemini-3.8-flash", default: true, available: false },
+    { provider: "google", alias: "neon", modelId: "gemini-4-neon", name: "google/gemini-4-neon", default: true, available: false },
     { provider: "openai", alias: "gpt", modelId: "gpt-5.6-luna", name: "openai/gpt-5.6-luna", default: true, available: false },
     { provider: "openrouter", alias: "kimi", modelId: "moonshotai/kimi-k3", name: "openrouter/moonshotai/kimi-k3", default: true, available: false },
     { provider: "maple", alias: "maple", modelId: "gemma4-31b", name: "maple/gemma4-31b", default: true, available: false, pricing: { inputTokenPrice: 0.8, outputTokenPrice: 2 } },

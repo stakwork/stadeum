@@ -285,7 +285,7 @@ services:
       # until stadeum-ui first sets it. The file's `jamieConnect: false`
       # hides Jamie's Connect: people link Peel on stadeum's Account page.
       STRUT_HOST_CONFIG: /config/host-config.json
-      STRUT_DEFAULT_MODEL: anthropic/claude-sonnet-5-5
+      STRUT_DEFAULT_MODEL: google/gemini-4-neon
       # Calls: strut hands each person's call (`POST /voice/calls`) to the
       # voice service, with the secret the two share. Set only when calls
       # can work (LiveKit's keys and the token in .env); unset, strut
