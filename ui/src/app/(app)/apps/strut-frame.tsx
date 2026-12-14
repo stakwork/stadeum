@@ -205,10 +205,101 @@ function follow(input: string | undefined) {
   if (url.href !== window.location.href) window.history.replaceState(null, "", url);
 }
 
-export function CannotOpen({ title }: { title: string }) {
+const RETRY_INITIAL_MS = 1_500;
+const RETRY_POLL_MS = 3_000;
+const RETRY_TIMEOUT_MS = 5_000;
+
+/**
+ * Shown when a framed app cannot open. For connection or server interruptions
+ * (`retryable`, the default), watches browser connectivity and polls
+ * `/api/health?strut=1` until both stadeum and strut answer, then refreshes
+ * the page. Non-retryable failures (forbidden / invalid app) stay static so
+ * they never reload-loop.
+ */
+export function CannotOpen({ title, retryable = true }: { title: string; retryable?: boolean }) {
+  const [reason, setReason] = useState<"network" | "server">("server");
+
+  useEffect(() => {
+    if (!retryable) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+
+    const schedule = (ms: number) => {
+      clearTimeout(timer);
+      if (!cancelled) timer = setTimeout(probe, ms);
+    };
+
+    const probe = async () => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      if (!navigator.onLine) {
+        setReason("network");
+        schedule(RETRY_POLL_MS);
+        return;
+      }
+      setReason("server");
+      controller?.abort();
+      const ctrl = new AbortController();
+      controller = ctrl;
+      const timeout = setTimeout(() => ctrl.abort(), RETRY_TIMEOUT_MS);
+      try {
+        const res = await fetch("/api/health?strut=1", { cache: "no-store", signal: ctrl.signal });
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+          if (data?.ok && !cancelled) {
+            window.location.reload();
+            return;
+          }
+        }
+      } catch {
+        // Network failure, server unreachable, or aborted on timeout/offline.
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (cancelled) return;
+      setReason(navigator.onLine ? "server" : "network");
+      schedule(RETRY_POLL_MS);
+    };
+
+    const onOnline = () => {
+      setReason("server");
+      void probe();
+    };
+    const onOffline = () => {
+      controller?.abort();
+      setReason("network");
+    };
+
+    setReason(navigator.onLine ? "server" : "network");
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    schedule(RETRY_INITIAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [retryable]);
+
+  if (!retryable) {
+    return (
+      <p className="rounded-xl border border-dashed border-dash px-5 py-10 text-center text-[14.5px] text-ink-2">
+        {title} can&rsquo;t open right now.
+      </p>
+    );
+  }
+
   return (
-    <p className="rounded-xl border border-dashed border-dash px-5 py-10 text-center text-[14.5px] text-ink-2">
-      {title} can&rsquo;t open right now.
-    </p>
+    <div
+      role="status"
+      className="flex flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-dash px-5 py-12 text-center text-[14.5px] text-ink-2"
+    >
+      <span aria-hidden className="size-8 animate-spin rounded-full border-3 border-rule border-t-accent" />
+      <p>{reason === "network" ? "Network connection interrupted" : "Connection with server interrupted"}</p>
+    </div>
   );
 }
