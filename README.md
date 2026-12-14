@@ -76,6 +76,9 @@ curl -fsSL https://raw.githubusercontent.com/stakwork/stadeum/main/scripts/insta
   run from the first night (`docs/stack-spec.md`).
 - **Pods given at install**: a host that runs a pods service gives the box
   its tenant as `STADEUM_PODS_URL` and `STADEUM_PODS_TOKEN` (Pods, below).
+- **Web search given at install**: a host gives strut's Exa key as
+  `STADEUM_EXA_API_KEY`. Without it, strut's agents can fetch a page but
+  not search the web.
 - **Answers replaced**: a re-run keeps every value `.env` has, except the
   answers named in `STADEUM_REPLACE` (e.g. `'AUTH_GOOGLE_SECRET LIVEKIT_API_SECRET'`),
   which the values given replace: how a host that gives every box the
