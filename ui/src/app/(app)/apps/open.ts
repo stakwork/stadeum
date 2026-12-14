@@ -5,7 +5,9 @@ import { isAppKey } from "@/lib/call-transcript";
 import { ensureDelegation } from "@/lib/mothership/delegation";
 import { isAdmin } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
-import { embedUrl } from "@/lib/strut/client";
+import { embedUrl, StrutHttpError } from "@/lib/strut/client";
+
+export type OpenAppResult = { src: string } | { error: "unreachable" | "unavailable" };
 
 /**
  * Where a framed app loads, for this person, now: strut's page with a
@@ -18,18 +20,19 @@ import { embedUrl } from "@/lib/strut/client";
  * here (`appHref`), which its links to paste are built on; a version has
  * no page of its own to send.
  */
-export async function openApp(app: string, input?: string): Promise<{ src: string } | { error: true }> {
+export async function openApp(app: string, input?: string): Promise<OpenAppResult> {
   const user = await requireUser();
-  if (!isAppKey(app)) return { error: true };
+  if (!isAppKey(app)) return { error: "unavailable" };
   const version = /@v\d+$/.test(app);
-  if (!isAdmin(user.role) && (version || (await isAdminOnly(app)))) return { error: true };
+  if (!isAdmin(user.role) && (version || (await isAdminOnly(app)))) return { error: "unavailable" };
   // Renews past half-life, as Hive does on every embed. Never throws.
   await ensureDelegation(user);
   try {
     return { src: await embedUrl(user, app, typeof input === "string" && input ? input.slice(0, 2000) : undefined, version ? undefined : appHref(app)) };
   } catch (err) {
     console.warn(`[apps] no frame for ${app}: ${err instanceof Error ? err.message : String(err)}`);
-    return { error: true };
+    const unavailable = err instanceof StrutHttpError && err.status < 500;
+    return { error: unavailable ? "unavailable" : "unreachable" };
   }
 }
 
