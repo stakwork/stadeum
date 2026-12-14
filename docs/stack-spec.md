@@ -311,7 +311,8 @@ checked".
   strut reads it: an older strut ignores it and keeps the icon, where
   anything under `"jamie"` would stop it booting.
   `EXA_API_KEY` is optional (web search on a routed call; without it a routed
-  call has `web_fetch` only).
+  call has `web_fetch` only). A host that gives every box one key passes
+  it as `STADEUM_EXA_API_KEY`; a key saved in strut's secrets comes first.
 - `STRUT_PUBLIC_URL=https://strut.${HOST}`: the base of the links strut hands
   a caller outside its UI (MCP artifact links, `ui` deep links).
 - Volumes: `strut-workspace` (runs, chats, artifacts, apps, the secret

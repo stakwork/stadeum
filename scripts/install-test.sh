@@ -417,3 +417,17 @@ rerun shared2.env 'STADEUM_SHARED_MODEL_PROVIDERS=[{"provider":"numes","key":"nm
   fail "a re-run with a new key for every box"
 grep -qxF "STADEUM_SHARED_MODEL_PROVIDERS='[{\"provider\":\"numes\",\"key\":\"nm-2\"}]'" "$WORK/shared2.env" || fail "a new key for every box not written"
 echo "ok - every box's model providers sit beside the box's own, and are replaced"
+
+# 8. A host's Exa key fills .env's blank line without STADEUM_REPLACE, and a
+# new one replaces it with it. The key is never printed.
+echo "EXA_API_KEY=" >>"$WORK/before.env"
+rerun exa.env STADEUM_EXA_API_KEY=exa-1 || fail "a re-run giving an Exa key"
+grep -qxF "EXA_API_KEY=exa-1" "$WORK/exa.env" || fail "the Exa key not written: $(grep '^EXA_API_KEY=' "$WORK/exa.env")"
+cmp -s <(without EXA_API_KEY "$WORK/before.env") <(without EXA_API_KEY "$WORK/exa.env") || fail "the Exa key changed another line"
+if grep -q 'exa-1' "$WORK/out"; then fail "the Exa key was printed"; fi
+cp "$WORK/exa.env" "$WORK/before.env"
+rerun exa-kept.env STADEUM_EXA_API_KEY=exa-2 || fail "a re-run with another Exa key"
+grep -qxF "EXA_API_KEY=exa-1" "$WORK/exa-kept.env" || fail "an Exa key .env has was changed without STADEUM_REPLACE"
+rerun exa2.env STADEUM_EXA_API_KEY=exa-2 STADEUM_REPLACE=EXA_API_KEY || fail "a re-run replacing the Exa key"
+grep -qxF "EXA_API_KEY=exa-2" "$WORK/exa2.env" || fail "a new Exa key not written"
+echo "ok - a host's Exa key fills the blank, is kept, and is replaced"
