@@ -3,7 +3,7 @@
 # strut's or stadeum's to main's newest images, the Sphinx daemon's (the
 # treasury) to stakwork/sphinx master's newest, sphinx-voice's or
 # mothership's (the gateway) to its newest release, and a strut package's
-# (stakwork/strut-canvas, stakwork/strut-workers, stakwork/stakwork) to a
+# (stakwork/strut-canvas, stakwork/stakwork) to a
 # commit of its main.
 # For an image it runs that repository's promote workflow (strut's
 # promote-image.yml, stadeum's promote-images.yml, sphinx's
@@ -12,7 +12,7 @@
 #
 #   scripts/promote.sh strut|stadeum|daemon [commit] [--dry-run]
 #   scripts/promote.sh voice|mothership [version] [--dry-run]
-#   scripts/promote.sh canvas|workers|stakwork [commit] [--dry-run]
+#   scripts/promote.sh canvas|stakwork [commit] [--dry-run]
 #
 # strut, stadeum and daemon: it promotes the newest images at or before
 # COMMIT (the default branch's newest without one: main, or master for
@@ -33,7 +33,7 @@
 # built, or when its build failed. The workflow refuses an image without
 # both amd64 and arm64.
 #
-# canvas, workers and stakwork: a package's `stable` is a git branch, which
+# canvas and stakwork: a package's `stable` is a git branch, which
 # every box that follows the package
 # (git+https://github.com/stakwork/strut-canvas@stable) reads every 10
 # minutes. It moves to COMMIT (main's newest without one) once the
@@ -51,7 +51,7 @@ set -euo pipefail
 usage() {
   echo "usage: $0 strut|stadeum|daemon [commit] [--dry-run]" >&2
   echo "       $0 voice|mothership [version] [--dry-run]" >&2
-  echo "       $0 canvas|workers|stakwork [commit] [--dry-run]" >&2
+  echo "       $0 canvas|stakwork [commit] [--dry-run]" >&2
   exit 2
 }
 
@@ -74,7 +74,6 @@ case "$project" in
   voice) repo=stakwork/sphinx-voice branch=main promote=promote-image.yml publish=docker-release.yml images=(sphinx-voice) ;;
   mothership) repo=stakwork/mothership branch=main promote=promote-image.yml publish=publish.yml images=(mothership) ;;
   canvas) repo=stakwork/strut-canvas branch=main ;;
-  workers) repo=stakwork/strut-workers branch=main ;;
   stakwork) repo=stakwork/stakwork branch=main ;;
   *) usage ;;
 esac
@@ -91,7 +90,7 @@ for tool in gh curl jq; do
 done
 
 # A package: its `stable` branch moves to a commit of main whose checks passed.
-if [ "$project" = canvas ] || [ "$project" = workers ] || [ "$project" = stakwork ]; then
+if [ "$project" = canvas ] || [ "$project" = stakwork ]; then
   sha=$(gh api "repos/$repo/commits/${at:-$branch}" --jq .sha 2> /dev/null) ||
     { echo "no commit '${at:-$branch}' in $repo" >&2; exit 1; }
   case "$(gh api "repos/$repo/compare/$sha...$branch" --jq .status)" in
