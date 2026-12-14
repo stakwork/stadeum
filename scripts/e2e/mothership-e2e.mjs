@@ -48,7 +48,9 @@ import { attenuate, bytesToHex, decodeToken, ed25519PublicKey, encodeToken, hexT
 
 const BIFROST = "http://bifrost:8181";
 const STRUT = "http://strut:3000";
-const T = must("SHARED_API_TOKEN");
+// bifrost's /_plugin/* key and strut's admin key (docs/stack-spec.md, "The box's keys").
+const PLUGIN_T = must("BIFROST_PROVISIONING_TOKEN");
+const STRUT_T = must("STRUT_API_KEY");
 const ADMIN_PASS = must("BIFROST_ADMIN_PASS");
 // Set in main: whether bifrost holds an Anthropic key.
 let REAL = false;
@@ -120,9 +122,9 @@ async function ok(method, url, opts) {
   return r.json;
 }
 const gov = (method, path, body) => ok(method, `${BIFROST}${path}`, { headers: { Authorization: basic }, body });
-const plugin = (method, path, body) => ok(method, `${BIFROST}${path}`, { headers: { Authorization: `Bearer ${T}` }, body });
-// The deployment key; beside it, x-strut-actor names who a request is for.
-const strutAdmin = { Authorization: `Bearer ${T}` };
+const plugin = (method, path, body) => ok(method, `${BIFROST}${path}`, { headers: { Authorization: `Bearer ${PLUGIN_T}` }, body });
+// strut's admin key; beside it, x-strut-actor names who a request is for.
+const strutAdmin = { Authorization: `Bearer ${STRUT_T}` };
 const as = (actor) => ({ ...strutAdmin, "x-strut-actor": actor });
 
 // ── fake Anthropic upstream ─────────────────────────────────────────────
@@ -495,7 +497,7 @@ try {
   // v2: every block is a layer with its own counter. The run's spend lands
   // on strut's run block and on block 0, alice's grant (`ua_…`). Block 0
   // keeps its own id; the blocks under it are keyed under it.
-  const runState = async (id) => (await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(id)}/state`, { headers: { Authorization: `Bearer ${T}` } })).json;
+  const runState = async (id) => (await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(id)}/state`, { headers: { Authorization: `Bearer ${PLUGIN_T}` } })).json;
   const spent = async (id) => eventually(async () => ((await runState(id))?.cost_usd > 0 ? runState(id) : null));
   const [aRun, aDelegation] = [gatewayRunId(del, a.runId), gatewayRunId(del, del.delegationId)];
   const [runSpent, grantSpent, delegationSpent] = [await spent(aRun), await spent(del.grantRunId), await spent(aDelegation)];
@@ -553,9 +555,9 @@ try {
   show("capped run", { runId: c.runId, status: c.run.status, cap: RUN_CAP_USD, error: cErr });
   check("the run is stopped once it is over its cap", c.run.status !== "success" && /run_cost_exceeded|spent \$|cap/i.test(cErr));
   const cRun = gatewayRunId(del, c.runId);
-  const state = await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(cRun)}/state`, { headers: { Authorization: `Bearer ${T}` } });
+  const state = await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(cRun)}/state`, { headers: { Authorization: `Bearer ${PLUGIN_T}` } });
   show(`GET /_plugin/runs/${cRun}/state`, state.json ?? `${state.status} ${state.text.slice(0, 200)}`);
-  const root = await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(aDelegation)}/state`, { headers: { Authorization: `Bearer ${T}` } });
+  const root = await http("GET", `${BIFROST}/_plugin/runs/${encodeURIComponent(aDelegation)}/state`, { headers: { Authorization: `Bearer ${PLUGIN_T}` } });
   show(`alice's delegation ${aDelegation} state`, root.json ?? `${root.status} ${root.text.slice(0, 200)}`);
   if (!REAL) check("only the first step reached the provider", upstreamSeen.filter((u) => u.path?.includes("/messages")).length - upstreamSeen.slice(0, beforeCap).filter((u) => u.path?.includes("/messages")).length === 1);
 
@@ -695,7 +697,7 @@ try {
   }
   if (!REAL) await unwireFakeProvider();
   if (compatAdded) await http("DELETE", `${BIFROST}/api/providers/${COMPAT}`, { headers: { Authorization: basic } }).catch(() => {});
-  if (savedPricing) await http("PUT", `${BIFROST}/_plugin/pricing`, { headers: { Authorization: `Bearer ${T}` }, body: savedPricing }).catch(() => {});
+  if (savedPricing) await http("PUT", `${BIFROST}/_plugin/pricing`, { headers: { Authorization: `Bearer ${PLUGIN_T}` }, body: savedPricing }).catch(() => {});
   if (strutModelsSet) await http("DELETE", `${STRUT}/secrets/STRUT_MODELS`, { headers: strutAdmin }).catch(() => {});
   for (const id of grantKeys) await http("DELETE", `${BIFROST}/api/governance/virtual-keys/${id}`, { headers: { Authorization: basic } }).catch(() => {});
   server?.close();

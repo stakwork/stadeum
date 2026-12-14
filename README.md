@@ -125,7 +125,7 @@ docker compose --env-file .env -f stack/stadeum.yml -f stack/dev.yml up -d --wai
      ```
 
      To replace a box's token later, add `STADEUM_REPLACE='PODS_TOKEN'`.
-  3. **Install the package** on strut, until ops subscribes every box to it: `POST /packages/install { "ref": "git+https://github.com/stakwork/pods@main#package" }` with the deployment key.
+  3. **Install the package** on strut, until ops subscribes every box to it: `POST /packages/install { "ref": "git+https://github.com/stakwork/pods@main#package" }` with strut's key (`STRUT_API_KEY`).
 
 ## Updates and backups
 
@@ -226,7 +226,7 @@ admins only) and strut's apps.
   (`<name>@vN`), made live, restored, or followed again from the newest
   publish. Every change asks first and says what everyone will get. The
   role is checked on the server, and every call goes through the strut
-  client with the deployment key, the admin named as the actor. The states
+  client with strut's key, the admin named as the actor. The states
   and wording are strut's (`ui/src/lib/app-versions.ts`, ported from its
   `web/src/app-versions.ts`). A seeded app (Jamie) is read-only.
 - Organisation → Models (`/models`, admins only, `ui/src/lib/models/`):

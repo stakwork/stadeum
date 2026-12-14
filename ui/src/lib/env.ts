@@ -38,7 +38,16 @@ export const env = {
    * slug, which names the org's signing identity and is `org` unless set.
    */
   orgName: () => trimmed("STADEUM_ORG_NAME") ?? hostName(env.publicUrl()) ?? "Your organisation",
-  sharedToken: () => trimmed("SHARED_API_TOKEN"),
+  /**
+   * The box's keys, one per door (docs/stack-spec.md, "The box's keys"), so
+   * holding one opens nothing else. Each falls back to SHARED_API_TOKEN, the
+   * one key a box had for all four before them (and a laptop's one key).
+   */
+  strutApiKey: () => trimmed("STRUT_API_KEY") ?? trimmed("SHARED_API_TOKEN"),
+  bifrostProvisioningToken: () => trimmed("BIFROST_PROVISIONING_TOKEN") ?? trimmed("SHARED_API_TOKEN"),
+  opsToken: () => trimmed("STADEUM_OPS_TOKEN") ?? trimmed("SHARED_API_TOKEN"),
+  /** What strut sends for a grant's key: strut's own key on a strut from before it. */
+  grantsToken: () => trimmed("STRUT_MOTHERSHIP_GRANTS_TOKEN") ?? env.strutApiKey(),
   /** The org identity file the stack's bootstrap writes (docs/mothership-spec.md). Set = the stack owns the key. */
   orgKeyFile: () => trimmed("STADEUM_ORG_KEY_FILE"),
   bifrostUrl: () => stripSlash(trimmed("BIFROST_URL") ?? "http://bifrost:8181"),

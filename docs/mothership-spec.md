@@ -8,7 +8,7 @@ How a signed-in person gets to run LLM steps on Strut. Extracted from Hive
 
 - Bifrost gateway root: `http(s)://<host>:8181` (Hive `src/services/bifrost/resolve.ts:39-54`). In stadeum: `http://bifrost:8181` on the network.
 - Strut: its own image, `http://strut:3000` on the network (stadeum-ui's `STRUT_URL`). Hive reaches it inside mcp at `<repo2graph>:3355/lab` instead (Hive `src/lib/utils/swarm.ts:22-30`, `strut-delegation.ts:137`).
-- ONE shared secret (`SHARED_API_TOKEN` in stadeum) is used as: bifrost provisioning token (Bearer on `/_plugin/*`) and Strut `STRUT_API_KEY` (Bearer). Hive also sends it as mcp's `x-api-token` (`strut-delegation.ts:161-167`).
+- In stadeum each door has a key of its own (`docs/stack-spec.md`, "The box's keys"): `BIFROST_PROVISIONING_TOKEN` (Bearer on `/_plugin/*`) and strut's `STRUT_API_KEY` (Bearer) are different keys. In Hive ONE shared secret is both, and Hive also sends it as mcp's `x-api-token` (`strut-delegation.ts:161-167`).
 
 ## Steps per (gateway, user)
 

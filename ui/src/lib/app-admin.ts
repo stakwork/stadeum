@@ -15,8 +15,8 @@ import {
 /**
  * What the admin Apps page reads: strut's `GET /apps`, each app's
  * `GET /apps/:name/versions`, and for one app its `GET /apps/:name/usage`
- * (strut `specs/API.md` §14.5, §14.6). Server-side only, with the
- * deployment key; the pages check the role first.
+ * (strut `specs/API.md` §14.5, §14.6). Server-side only, with
+ * strut's key; the pages check the role first.
  */
 
 export interface ManagedApp {

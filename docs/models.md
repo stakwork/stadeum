@@ -447,12 +447,12 @@ apps (stakwork/pods `PLAN.md` §3.2), never gets a provider's key. It
 gets a virtual key of its own on the person's budget, and calls the
 gateway's public route with it.
 
-- **Strut asks** with the deployment key, on the box's network
+- **Strut asks** with its grants key, on the box's network
   (`STRUT_MOTHERSHIP_GRANTS_URL`, `stack/stadeum.yml`):
 
   ```
   POST http://stadeum-ui:3000/api/mothership/keys
-  Authorization: Bearer <SHARED_API_TOKEN>
+  Authorization: Bearer <STRUT_MOTHERSHIP_GRANTS_TOKEN>
   x-strut-actor: <the person's actor>
   { "name": "job-42", "macaroon": "<narrowed, base64url>", "max_cost_usd": 10, "expires_at": "<ISO 8601>" }
   → 201 { "id": "…", "key": "sk-bf-….<macaroon>", "address": "https://mothership.<HOST>", "expires_at": "…" }
@@ -462,8 +462,12 @@ gateway's public route with it.
   most 24 hours away. A refusal is 400 (the request), 401 (the key), 404
   (no such person), 502 (the gateway) or 503 (the gateway's credentials
   unset), with `{ error }`. `DELETE /api/mothership/keys/<id>`, with the
-  deployment key alone, deletes it: 200, or 404 when it is gone or is not
+  grants key alone, deletes it: 200, or 404 when it is gone or is not
   a grant's key. Caddy's public site answers `/api/mothership/*` with 404.
+  The grants key opens this route and nothing else, and strut's admin key
+  does not open it (docs/stack-spec.md, "The box's keys"); a strut from
+  before the grants key sends its admin key, which this route takes only
+  while `STRUT_MOTHERSHIP_GRANTS_TOKEN` is unset.
 - **The key** (`ui/src/lib/mothership/grant-key.ts`) is under the
   person's customer, so their budget pays and their limit still holds.
   It may call the org's models, as their own key may. It has a budget of

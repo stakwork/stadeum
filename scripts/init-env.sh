@@ -37,7 +37,16 @@ ensure() {
 
 set_if_empty NEO4J_PASSWORD "$(openssl rand -hex 16)"
 set_if_empty BIFROST_ADMIN_PASS "$(openssl rand -hex 16)"
-set_if_empty SHARED_API_TOKEN "$(openssl rand -hex 16)"
+# One key per door (docs/stack-spec.md, "The box's keys"). A box from
+# before them had SHARED_API_TOKEN for all four: its STRUT_API_KEY keeps that
+# value, so the sessions, invites and file links strut signed with it stay
+# good, and the other three are new, so the key strut holds opens nothing
+# else. The stack falls back to SHARED_API_TOKEN for any still empty.
+old_shared=$(current SHARED_API_TOKEN)
+set_if_empty STRUT_API_KEY "${old_shared:-$(openssl rand -hex 32)}"
+set_if_empty BIFROST_PROVISIONING_TOKEN "$(openssl rand -hex 32)"
+set_if_empty STADEUM_OPS_TOKEN "$(openssl rand -hex 32)"
+set_if_empty STRUT_MOTHERSHIP_GRANTS_TOKEN "$(openssl rand -hex 32)"
 set_if_empty STRUT_SECRET_KEY "$(openssl rand -hex 32)"
 set_if_empty BROWSER_WS_PATH "$(openssl rand -hex 16)"
 set_if_empty STADEUM_ENCRYPTION_KEY "$(openssl rand -hex 32)"

@@ -250,6 +250,31 @@ made=$(grep '^CONNECT_TOKEN=' "$WORK/init.env" | cut -d= -f2-)
 grep -qxF "CONNECT_TOKEN=$made" "$WORK/init.env" || fail "init-env.sh replaced CONNECT_TOKEN"
 echo "ok - init-env.sh makes CONNECT_TOKEN, and keeps it"
 
+# 11b. The box's keys (docs/stack-spec.md, "The box's keys"): a new box gets
+# four, each its own and none of them SHARED_API_TOKEN; a box from before
+# them keeps its one key as strut's (its sessions and invites stay good) and
+# gets the other three new, so the key strut holds opens nothing else.
+KEYS=(STRUT_API_KEY BIFROST_PROVISIONING_TOKEN STADEUM_OPS_TOKEN STRUT_MOTHERSHIP_GRANTS_TOKEN)
+val() { grep "^$2=" "$1" | tail -1 | cut -d= -f2-; }
+"$ROOT/scripts/init-env.sh" "$WORK/keys-new.env" >/dev/null
+printf 'SHARED_API_TOKEN=0123456789abcdef0123456789abcdef\n' >"$WORK/keys-old.env"
+"$ROOT/scripts/init-env.sh" "$WORK/keys-old.env" >/dev/null
+for env in new old; do
+  seen=()
+  for k in "${KEYS[@]}"; do
+    v=$(val "$WORK/keys-$env.env" "$k")
+    [ "$env.$k" = old.STRUT_API_KEY ] || [[ $v =~ ^[0-9a-f]{64}$ ]] || fail "init-env.sh made no $k on a $env box: $v"
+    for o in ${seen[@]+"${seen[@]}"}; do [ "$o" != "$v" ] || fail "init-env.sh made $k equal to another key on a $env box"; done
+    seen+=("$v")
+  done
+done
+! grep -q '^SHARED_API_TOKEN=' "$WORK/keys-new.env" || fail "init-env.sh made SHARED_API_TOKEN on a new box"
+[ "$(val "$WORK/keys-old.env" STRUT_API_KEY)" = 0123456789abcdef0123456789abcdef ] || fail "a box from before the keys lost its strut key"
+cp "$WORK/keys-old.env" "$WORK/keys-again.env"
+"$ROOT/scripts/init-env.sh" "$WORK/keys-again.env" >/dev/null
+cmp -s "$WORK/keys-old.env" "$WORK/keys-again.env" || fail "init-env.sh changed a key on a re-run"
+echo "ok - init-env.sh makes the box's four keys; a box from before them keeps its key as strut's"
+
 # 12. The stack file reads on a box that has turned nothing on: with a new
 # .env, as init-env.sh makes one, and with one made before the stack's
 # CloudWatch settings, as a box that takes a release keeps the .env it has.
@@ -264,6 +289,33 @@ if docker compose version >/dev/null 2>&1; then
       fail "the stack file doesn't read with a box's $env .env: $(cat "$WORK/compose.err")"
   done
   echo "ok - the stack file reads with a new .env, and with one from before its CloudWatch settings"
+
+  # Each key reaches only its door's holders: strut and voice never hold
+  # bifrost's or ops's; the two ends of each door hold the same one; and a
+  # .env from before the keys (SHARED_API_TOKEN alone) still reads, as one.
+  grep -vE "^($(IFS='|'; echo "${KEYS[*]}"))=" "$WORK/new.env" >"$WORK/shared.env"
+  echo SHARED_API_TOKEN=one-key-for-all >>"$WORK/shared.env"
+  for env in new shared; do
+    docker compose --env-file "$WORK/$env.env" -f "$ROOT/stack/stadeum.yml" config --format json >"$WORK/stack-$env.json" 2>"$WORK/compose.err" ||
+      fail "the stack file doesn't read with a box's $env .env: $(cat "$WORK/compose.err")"
+  done
+  node - "$WORK/stack-new.json" "$WORK/stack-shared.json" <<'JS' >"$WORK/out" 2>&1 || fail "the box's keys"
+const { readFileSync } = require("node:fs");
+const [fresh, shared] = process.argv.slice(2).map((f) => JSON.parse(readFileSync(f, "utf8")).services);
+const e = (s, svc) => s[svc]?.environment ?? {};
+const bad = [];
+const check = (ok, what) => ok || bad.push(what);
+for (const svc of Object.keys(fresh)) check(!("SHARED_API_TOKEN" in e(fresh, svc)), `${svc} gets SHARED_API_TOKEN`);
+for (const svc of ["strut", "voice"]) for (const k of ["BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN"]) check(!(k in e(fresh, svc)), `${svc} gets ${k}`);
+const ui = e(fresh, "stadeum-ui");
+const keys = ["STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN"];
+check(new Set(keys.map((k) => ui[k])).size === 4 && keys.every((k) => ui[k]), "stadeum-ui's four keys are not four");
+const same = [["strut", "STRUT_API_KEY"], ["voice", "STRUT_API_KEY"], ["ops", "STRUT_API_KEY"], ["strut", "STRUT_MOTHERSHIP_GRANTS_TOKEN"], ["bifrost", "BIFROST_PROVISIONING_TOKEN"], ["bootstrap", "BIFROST_PROVISIONING_TOKEN"], ["ops", "STADEUM_OPS_TOKEN"]];
+for (const [svc, k] of same) check(e(fresh, svc)[k] === ui[k], `${svc}'s ${k} is not stadeum-ui's`);
+for (const [svc, k] of same) check(e(shared, svc)[k] === "one-key-for-all", `with SHARED_API_TOKEN alone, ${svc}'s ${k} is not it`);
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
+JS
+  echo "ok - each of the box's keys reaches its door's two ends alone, and one from before them still works"
 elif [ -n "${CI:-}" ]; then
   fail "docker compose is not here to read the stack file with"
 else

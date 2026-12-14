@@ -81,8 +81,13 @@ work on it. Read the rules before adding anything.
      with `CONNECT_TOKEN`, which the two share, on the box's network alone.
    - The Docker socket is mounted in `ops` alone, which has no open port.
      With it ops is the box: it reads every volume it backs up and `.env`,
-     and gets the backup credentials from stadeum-ui with the deployment
-     key, on the box's network only.
+     and gets the backup credentials from stadeum-ui with its own key
+     (`STADEUM_OPS_TOKEN`), on the box's network only.
+   - Each door on the box's network has a key of its own: strut's admin
+     key, bifrost's `/_plugin/*`, ops's `/api/ops/*`, strut's
+     `/api/mothership/keys` (`docs/stack-spec.md`, "The box's keys").
+     strut never holds bifrost's key or ops's: a step is code in strut's
+     process, so what strut holds is what its steps could reach.
    - An image an admin adds runs on strut's `browser` network alone, with
      its own settings and nothing from `.env`: no port, no host path, no
      Docker socket, no capability beyond Docker's defaults, never a stack
@@ -91,7 +96,7 @@ work on it. Read the rules before adding anything.
      images"). It runs
      what the admin chose, as strut's agents run what they choose: it can
      reach strut and the internet, nothing else in the stack.
-   - No deployment key or shared token ever reaches a browser. A person's
+   - None of the box's keys ever reaches a browser. A person's
      browser holds only that person's short-lived credentials.
    - The gateway's identity signing key (Anthropic without a key,
      `docs/models.md`) is in the gateway's volume, read by the gateway
