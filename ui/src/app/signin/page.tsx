@@ -83,6 +83,10 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const next = safeNext(asked) ?? undefined;
   if (await currentUser()) redirect(next ?? "/");
   const options = await signInOptions();
+  const hasPasswords = await passwordsInUse();
+  const hasOtherMethods = options.microsoft || options.google || hasPasswords;
+  const podDevHint = env.pod() && options.dev;
+  const adminEmail = env.adminEmail();
   const message = error
     ? signInMessage(error, error === "NotInvited" || error === "AccessDenied" ? (await cookies()).get(REJECTED_COOKIE)?.value : undefined, { canSwitch: options.google })
     : null;
@@ -118,11 +122,33 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           <SignInChoices
             microsoft={options.microsoft ? microsoft : undefined}
             google={options.google ? google : undefined}
-            password={(await passwordsInUse()) ? password : undefined}
+            password={hasPasswords ? password : undefined}
             dev={dev}
             devAvailable={options.dev}
             next={next}
           />
+          {podDevHint && (
+            <div
+              role="note"
+              aria-label="Pod dev sign-in"
+              className="mt-2 flex flex-col gap-1 rounded-[10px] border border-rule bg-neutral-soft px-4 py-3 text-[13px] leading-relaxed text-ink-2"
+            >
+              <p className="font-medium text-ink">Pod dev sign-in</p>
+              <p>
+                {hasOtherMethods ? "Turn on the Dev switch above, then enter " : "Enter "}
+                {adminEmail ? (
+                  <code className="rounded border border-rule bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink">
+                    {adminEmail}
+                  </code>
+                ) : (
+                  "any email"
+                )}
+                {" and click Continue to sign in"}
+                {adminEmail ? " as admin" : ""}
+                {" without a password."}
+              </p>
+            </div>
+          )}
         </div>
       </section>
     </div>

@@ -24,6 +24,8 @@ export function hostName(url: string): string | undefined {
 
 export const env = {
   devLogin: () => process.env.STADEUM_DEV_LOGIN === "1",
+  /** True only inside a pod (set by the pod runtime; never set in production). */
+  pod: () => !!trimmed("POD_NAME"),
   allowedDomains: (): string[] =>
     (trimmed("STADEUM_ALLOWED_DOMAINS") ?? "")
       .split(",")
