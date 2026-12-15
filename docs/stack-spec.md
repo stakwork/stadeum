@@ -511,6 +511,16 @@ checked".
   strut mode (stakwork/sphinx#440) refuses `strut` and does not start, and
   a strut from before linked places (stakwork/strut#787) has none, so
   Peel finds no host ready.
+- **The tribe log.** Every message in the tribes it is in, not only the
+  `@jamie` ones, goes to strut a batch at a time, at most a minute behind
+  (`DAEMON_LOG=on`, set with the host key as `DAEMON_REPLY` is): one call
+  of the `stadeum/messages` package's `log` step a batch
+  (stakwork/strut-messages), which keeps each as a `Message` node in the
+  graph, linked to its sender's Person when they linked their account. A
+  box without that package refuses each batch, the daemon says so once in
+  its log, and the messages are not kept. A daemon from before its strut
+  log (stakwork/sphinx#456) refuses `DAEMON_LOG=on` beside
+  `DAEMON_REPLY=strut` and does not start.
 - **A workflow's post in a tribe.** A strut workflow posts in a linked
   tribe with its `place/post` step, run as any person linked to the box,
   in any tribe linked there: strut hands the post to the treasury on the
