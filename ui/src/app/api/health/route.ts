@@ -11,10 +11,10 @@ export const dynamic = "force-dynamic";
 
 const STRUT_HEALTH_TIMEOUT_MS = 3_000;
 
-export async function GET(req?: Request) {
+export async function GET(req: Request) {
   try {
     await db.$queryRaw`SELECT 1`;
-    if (req && new URL(req.url).searchParams.get("strut") === "1") {
+    if (new URL(req.url).searchParams.get("strut") === "1") {
       const s = await strutHealth(STRUT_HEALTH_TIMEOUT_MS);
       if (!s.ok) return Response.json({ ok: false }, { status: 503 });
     }
