@@ -1,7 +1,7 @@
 name: checks
 
-# What a change must pass: stadeum-ui's types, lint and tests, ops's types
-# and tests, shellcheck on the scripts, and the install's answers on a
+# What a change must pass: stadeum-ui's build, types, lint and tests, ops's
+# types and tests, shellcheck on the scripts, and the install's answers on a
 # re-run.
 
 on:
@@ -27,6 +27,12 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
+      # The build the image runs, with no secrets. Only `next build` checks a
+      # route's exports, which tsc, lint and the tests miss: #201's
+      # `GET(req?: Request)` broke the stadeum-ui image that way.
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
