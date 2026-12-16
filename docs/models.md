@@ -483,9 +483,10 @@ gateway's public route with it.
   SDK needs a base URL and a key, nothing more: `OPENAI_BASE_URL` is
   `<address>/openai/v1`, `ANTHROPIC_BASE_URL` `<address>/anthropic`.
 - **The route** is `mothership.$HOST` (`stack/caddy/Caddyfile`): bifrost's
-  `/openai/*`, `/anthropic/*` and `/genai/*` alone. Its admin API
-  (`/api/*`), its plugin's routes (`/_plugin/*`) and its dashboard stay
-  on the box's network. Caddy cleans a path before it matches, so `..`
+  `/openai/*`, `/anthropic/*` and `/genai/*`. Its admin API (`/api/*`)
+  stays on the box's network. Its dashboard is served there too, for an
+  admin (`docs/mothership-spec.md`, "Opening the gateway's dashboard"); a
+  grant's key opens none of it. Caddy cleans a path before it matches, so `..`
   cannot step out of the three. The address is `mothership.` on
   stadeum-ui's own host, from `AUTH_URL`.
 - **What bounds the machine** is the key: its budget, its expiry, and

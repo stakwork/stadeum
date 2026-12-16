@@ -183,7 +183,8 @@ work.
   the stock Neo4j. `docs/stack-spec.md` has each service and why.
 - Lightning and legacy images (jarvis, boltwall, hermes, …) are stripped.
   Lightning can return later as an off-by-default compose profile.
-- No swarm dashboard. stadeum-ui is the only UI.
+- No swarm dashboard. stadeum-ui is the only UI, but for the gateway's own
+  dashboard, Mothership, which an admin opens from the Models pages.
 - Hive is not part of the stack. Proven work graduates into Strut as a step
   or an app.
 

@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- request bodies are arbitrary JSON in a test fake */
 /**
  * A fake of the stadeum stack on one port, for tests and local runs:
- *   /bifrost  — gateway: /_plugin/* (Bearer) and /api/* (Basic): customers,
+ *   /bifrost  — gateway: /_plugin/* (Bearer: its dashboard's tickets among
+ *               them) and /api/* (Basic): customers,
  *               virtual keys (with their expiry, and deleted), each
  *               provider's keys (Anthropic's federated ones too) and their
  *               check, the client config (bifrost transports/v2.6.0
@@ -359,6 +360,8 @@ export interface FakeState {
   providerNetwork: Map<string, Record<string, unknown>>;
   /** The gateway's runtime price table (`PUT /_plugin/pricing`). Null: the gateway predates the route (404). */
   pricing: Record<string, unknown> | null;
+  /** The dashboard tickets minted (`POST /_plugin/auth/ticket`), oldest first. */
+  dashboardTickets: string[];
   /** The gateway's client config (`GET /api/config`'s `client_config`). */
   clientConfig: Record<string, unknown>;
   /** The issuer a mothership gateway publishes (`BIFROST_IDENTITY_ISSUER`); null: an older gateway, which publishes none (404). */
@@ -644,6 +647,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       providers.map((p) => [p, { default_request_timeout_in_seconds: 30, max_retries: 0, retry_backoff_initial: 500, retry_backoff_max: 5000 }]),
     ),
     pricing: {},
+    dashboardTickets: [],
     clientConfig: { log_retention_days: 365, enable_logging: true, disable_content_logging: false, drop_excess_requests: false },
     issuer: "http://mothership.fake.localhost",
     keySetUnread: false,
@@ -755,6 +759,11 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (path.startsWith("/_plugin/")) {
       if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, "unauthorized");
       if (path === "/_plugin/admin-credentials") return send(res, 200, { admin_username: adminUser, admin_password: adminPass });
+      if (path === "/_plugin/auth/ticket" && m === "POST") {
+        const ticket = randomUUID();
+        state.dashboardTickets.push(ticket);
+        return send(res, 200, { ticket, expires_in: 30 });
+      }
       if (path === "/_plugin/trust/status" && m === "GET") {
         return send(res, 200, {
           claimed: state.trust.size > 0,

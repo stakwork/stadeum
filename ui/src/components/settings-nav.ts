@@ -1,6 +1,8 @@
 export interface SettingsPage {
   href: string;
   label: string;
+  /** Not one of stadeum's pages: a link that opens in a new tab (Mothership, the gateway's own dashboard). */
+  newTab?: true;
 }
 
 /** One rail item; more than one page shows a switcher under the page title. */
@@ -25,6 +27,7 @@ export const SETTINGS: { you: SettingsItem[]; organisation: SettingsItem[] } = {
       pages: [
         { href: "/models", label: "Models" },
         { href: "/spending", label: "Spending" },
+        { href: "/mothership", label: "Mothership", newTab: true },
       ],
     },
     {
@@ -48,7 +51,7 @@ export const SETTINGS: { you: SettingsItem[]; organisation: SettingsItem[] } = {
 };
 
 const ITEMS = [...SETTINGS.you, ...SETTINGS.organisation];
-const PATHS = ITEMS.flatMap((i) => i.pages.map((p) => p.href));
+const PATHS = ITEMS.flatMap((i) => i.pages.filter((p) => !p.newTab).map((p) => p.href));
 
 /**
  * The Settings page a path is on. The admin Apps page and an app's versions

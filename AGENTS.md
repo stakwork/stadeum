@@ -96,13 +96,17 @@ work on it. Read the rules before adding anything.
    - The gateway's identity signing key (Anthropic without a key,
      `docs/models.md`) is in the gateway's volume, read by the gateway
      alone. Its public half is published.
-   - The gateway's provider endpoints alone are public, at
+   - The gateway's provider endpoints are public, at
      `mothership.$HOST`, for a machine strut grants model calls (a pod),
      with its two issuer documents (public keys).
      It holds a key of its own on the person's budget: capped, expiring
      within a day, deleted at release (`docs/models.md`, "A grant's
-     key"). The gateway's admin API, plugin routes and dashboard stay on
-     the box's network.
+     key"). Its dashboard is there too, for an admin: the Mothership link
+     on the Models pages asks the gateway on the box's network for a
+     one-use ticket and opens the dashboard with it. A dashboard session
+     comes from such a ticket alone: the password sign-in, the password
+     and a new ticket stay on the box's network, as do the admin API and
+     Bifrost's own pages.
    - A call's key is made in the person's browser for that call, and goes
      only to strut and the voice service. LiveKit carries audio it cannot
      read. The LiveKit key pair is in `.env` and the voice container alone.
@@ -254,12 +258,12 @@ order of the work, each step its own PR:
 | --- | --- |
 | `stack/stadeum.yml` | The deployment (docker compose), on published images (the voice service's on Docker Hub): a release's, which ops writes onto a box. `stack/local.yml` is a box's own override, never in a release. `stack/dev.yml` overlays local mode: plain http on `*.localhost`, stadeum-ui and ops built here |
 | `stack/seccomp/chromium.json` | The seccomp profile an added image that runs Chromium gets: Docker's default plus the namespace calls Chromium's sandbox makes |
-| `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints and its issuer documents alone; after a move, `$OLD_HOST`'s three too; over https, any other name → strut, its certificate fetched on demand once strut says a public app lists it (an app's own domain) |
+| `stack/caddy/Caddyfile` | The routes: `$HOST` → stadeum-ui, `strut.$HOST` → strut, `mothership.$HOST` → the gateway's provider endpoints, its issuer documents and its dashboard (`/_plugin/*`, but for the three ways to a session); after a move, `$OLD_HOST`'s three too; over https, any other name → strut, its certificate fetched on demand once strut says a public app lists it (an app's own domain) |
 | `stack/bootstrap/` | First boot: the org signing key and its registration with the gateway |
 | `ui/` | stadeum-ui: Next.js 15, Auth.js v5, Prisma on SQLite (`/data/stadeum.db`) |
 | `ui/src/lib/google-app.ts`, `ui/src/app/(app)/google/` | The box's own Google app, on the Google page under Members: an admin's client for sign-in, Gmail or both in place of the host's, sent back to the box or to a redirect address on the org's domain that forwards here, never the bounce; sign-in uses it once an admin has signed in with it |
 | `ui/src/lib/password.ts`, `ui/src/app/password/` | Sign-in with an email and a password, for a person with neither provider: the link an admin makes on the Members page (for an invited email, or a member who already has a password), the page it opens, where the person chooses the password, its hash, and the limit on wrong tries |
-| `ui/src/lib/mothership/` | Each person's virtual key and delegation, minted, pushed to strut, renewed; a grant's key for a machine outside strut (`grant-key.ts`, `ui/src/app/api/mothership/keys/`) |
+| `ui/src/lib/mothership/` | Each person's virtual key and delegation, minted, pushed to strut, renewed; a grant's key for a machine outside strut (`grant-key.ts`, `ui/src/app/api/mothership/keys/`); the Mothership link, the gateway's dashboard opened for an admin with a one-use ticket (`ui/src/app/(app)/mothership/route.ts`) |
 | `ui/src/lib/strut/` | The strut client: delegations, the status check, the apps, the brand, the frame's sign-in ticket, a call's room, a person's linked accounts (Peel, on the Account page's Sphinx section) |
 | `ui/src/app/(app)/apps/` | A strut app framed for the person (`strut-frame.tsx`) and its one-use ticket (`open.ts`); the assistant's frame is the `(app)` layout's (`home-frame.tsx`), kept open across stadeum's pages. `ui/src/app/(app)/earnings/` frames strut's Earnings the same way, for an admin |
 | `ui/src/components/call.tsx`, `ui/src/lib/call*.ts` | A call: held by the `(app)` layout, its key and its checks, its LiveKit room (loaded only on a call), its transcript and artifacts; `ui/src/app/api/calls/` hands it to strut, `ui/src/app/(app)/calls/` draws it |

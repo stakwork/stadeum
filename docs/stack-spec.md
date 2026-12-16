@@ -105,9 +105,14 @@ checked".
   with a grant's key (`docs/models.md`, "A grant's key"); and its two issuer
   documents, `/.well-known/openid-configuration` and
   `/.well-known/mothership-jwks.json`, public keys for Anthropic to check the
-  identity tokens it signs. Everything else there is a 404: strut and stadeum-ui call the rest on the network. Its
-  admin UI is reached from inside, e.g. a local override that publishes
-  `127.0.0.1:8181:8181`.
+  identity tokens it signs. And its dashboard, the plugin's `/_plugin/*`,
+  for an admin who opens it from stadeum-ui's Mothership link with a
+  one-use ticket (`docs/mothership-spec.md`, "Opening the gateway's
+  dashboard"). The three ways to a dashboard session answer 404 there:
+  `/_plugin/login` (the password), `/_plugin/admin-credentials` (the
+  password itself) and `/_plugin/auth/ticket` (a new ticket). Everything
+  else there is a 404 too: strut and stadeum-ui call the rest on the
+  network.
 - **Routes for the box's network alone**: the `{HOST}` site answers
   `/api/ops/*` (ops's), `/api/mothership/*` (strut's grant keys) and
   `/api/connect/*/refresh` (strut's refresh of a person's token) with 404.
@@ -232,6 +237,9 @@ checked".
 - `BIFROST_PLUGIN_ENFORCE_MACAROONS` and `BIFROST_PLUGIN_ENFORCE_BUDGETS` are
   fixed `true`: a call without a valid macaroon is a 401, one over a cap a
   402. `docs/mothership-spec.md` has the contract.
+- `HIVE_ORIGIN=https://${HOST}` (`http://` in `stack/dev.yml`): the one
+  page besides its own that may frame the dashboard (its
+  `frame-ancestors`), the box's own, in place of the image's default, Hive.
 - `BIFROST_IDENTITY_ISSUER=https://mothership.${HOST}` (`http://` in
   `stack/dev.yml`): the gateway is its own OIDC issuer. It keeps a P-256
   signing key in `/app/data/identity/` (so in the backup), serves
