@@ -53,6 +53,19 @@ export class BifrostPluginClient {
     return { admin_username: body.admin_username, admin_password: body.admin_password };
   }
 
+  /**
+   * POST /_plugin/auth/ticket — a one-use ticket, good for 30 s, that the
+   * gateway's dashboard trades for its own session (`?ticket=` on
+   * `/_plugin/ui/`).
+   */
+  async mintDashboardTicket(): Promise<string> {
+    const body = await this.request<{ ticket?: unknown }>("POST", "/_plugin/auth/ticket");
+    if (!body || typeof body.ticket !== "string" || !body.ticket) {
+      throw new BifrostHttpError(200, body, "Bifrost auth/ticket returned an unexpected payload shape");
+    }
+    return body.ticket;
+  }
+
   getTrustStatus() {
     return this.request<TrustStatusResponse>("GET", "/_plugin/trust/status");
   }

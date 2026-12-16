@@ -289,7 +289,8 @@ echo "ok - a move replaces the name and the bounce, and adds the old name"
 # plain http, every upstream absent, so 502 means "proxied"), with and
 # without an old name: the old name's pages go on to HOST, path and query
 # kept; another Stadeum's three routes, strut and the gateway are served on
-# it as they are; and without one, the old name gets none of that.
+# it as they are; and without one, the old name gets none of that. And the
+# gateway's dashboard is served, but none of the three ways to its session.
 if docker info >/dev/null 2>&1; then
   caddy_image=$(grep -m1 -oE 'caddy:[0-9.]+-alpine' "$ROOT/stack/stadeum.yml")
   # caddy_env OLD NAME [box]: the caddy service's environment as compose makes it, with HOST and
@@ -333,6 +334,13 @@ if docker info >/dev/null 2>&1; then
   expect strut.old.localhost /health '502 ' "strut is served on the old name"
   expect mothership.old.localhost /.well-known/openid-configuration '502 ' "the gateway's issuer document is served on the old name"
   expect mothership.old.localhost /api/keys '404 ' "the gateway's admin API stays closed on the old name"
+  for path in /_plugin/ui/ /_plugin/ui/agents /_plugin/auth/redeem /_plugin/me /_plugin/spend/by-user; do
+    expect mothership.new.localhost "$path" '502 ' "the gateway's dashboard is served"
+  done
+  for path in /_plugin/login /_plugin/admin-credentials /_plugin/auth/ticket /_plugin/%6cogin \
+    / /api/governance/customers /v1/chat/completions /health; do
+    expect mothership.new.localhost "$path" '404 ' "only the box's network gets a dashboard session, the admin API or Bifrost's own pages"
+  done
   docker rm -f "stadeum-install-test-moved-$$" >/dev/null
 
   serve plain ""
@@ -342,7 +350,7 @@ if docker info >/dev/null 2>&1; then
     case "$(answer "$name" /members)" in 308* | 502*) fail "$name is served without an old name" ;; esac
   done
   docker rm -f "stadeum-install-test-plain-$$" >/dev/null
-  echo "ok - Caddy serves the old name's three names after a move, and nothing without one"
+  echo "ok - Caddy serves the old name's three names after a move, and nothing without one; the dashboard but not its sign-in"
 
   # 15. An app's own domain, over https as on a box. The Caddyfile as it is
   # but for one line (`local_certs`: Caddy's own CA signs, since no ACME

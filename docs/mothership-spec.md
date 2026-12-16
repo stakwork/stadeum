@@ -60,6 +60,12 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 - The cookie reaches the frame only when strut and stadeum-ui are the same site: `strut.$HOST` under `$HOST` (`stack/caddy/Caddyfile`).
 - `?embed_origin=` makes strut's UI post `{type:"strut:location", params:{wf,run,v,chat,elicit}}` to the parent (`web/src/embed.ts`); an app's page alone posts `{type:"strut:ready"}` once it is on screen, `strut:location` with its `input`, and `{type:"strut:open", app, input}` when it opens another app as the page, which stadeum shows as that app's page (`ui/src/app/(app)/apps/strut-frame.tsx`). `&embed_page=` (on that origin) names stadeum's page for an app, which strut hands the app to build its links to paste on.
 - Hive instead mints mcp's `POST {mcp}/mint-token` JWT and frames `{mcp}/lab/?key=<jwt>` (Hive `src/services/strut-embed.ts:45-136`).
+
+## Opening the gateway's dashboard
+
+- An admin's Mothership link (the Models pages) is `GET /mothership` (`ui/src/app/(app)/mothership/route.ts`), opened in a new tab. For an admin it calls `POST {gw}/_plugin/auth/ticket` (Bearer provisioning token) → `{ticket, expires_in: 30}`, a ticket good once for 30 s, and answers `303` to `https://mothership.$HOST/_plugin/ui/?ticket=<ticket>` (`no-store`, `no-referrer`). A member is sent home, a signed-out person to sign in; a gateway that gives no ticket is a `502`.
+- The dashboard takes the ticket off its address, trades it at `POST /_plugin/auth/redeem {ticket}` for its own session cookie (8 hours, path `/_plugin`) as the gateway's admin user, and calls only `/_plugin/*` with it (mothership `internal/adminapi/ui/src/main.tsx`, `tickets.go`). When the session ends it shows its password sign-in, which is not routed: the admin opens the link again.
+- Caddy routes `/_plugin/*` at `mothership.$HOST` but for `/_plugin/login`, `/_plugin/admin-credentials` and `/_plugin/auth/ticket` (`stack/caddy/Caddyfile`). The plugin's other Bearer-only routes answer there as on the network: only with the provisioning token, which no browser holds.
 - Gotcha: a raw `?key=STRUT_API_KEY` gives the browser admin rights and NO actor. Never hand the key to a browser.
 
 ## gatekey

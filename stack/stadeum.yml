@@ -160,9 +160,9 @@ services:
     depends_on:
       redis: { condition: service_healthy }
       neo4j: { condition: service_healthy }
-    # strut and stadeum-ui call it on the network. Outside the box, only its
-    # providers' endpoints are reachable, at mothership.HOST (the
-    # Caddyfile), with a grant's key.
+    # strut and stadeum-ui call it on the network. Outside the box, at
+    # mothership.HOST (the Caddyfile): its providers' endpoints, with a
+    # grant's key, and its dashboard, for an admin stadeum-ui signs in.
     # Do NOT set APP_PORT/APP_HOST: the wrapper (PID 1) listens on 8181 and
     # runs bifrost-http on 127.0.0.1:8080.
     environment:
@@ -189,6 +189,9 @@ services:
       # public half at mothership.HOST/.well-known/ (the Caddyfile). Unused
       # until an admin connects Anthropic that way on the Models page.
       BIFROST_IDENTITY_ISSUER: https://mothership.${HOST}
+      # Who may put its dashboard in a frame: itself and the box's own
+      # pages, never Hive (the image's default).
+      HIVE_ORIGIN: https://${HOST}
     volumes:
       - bifrost:/app/data
     # Healthcheck is baked into the image (wget :8181/health).
