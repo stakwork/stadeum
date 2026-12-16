@@ -12,16 +12,18 @@ import type { Role } from "@/lib/roles";
 
 export type MemberChange = { ok: true } | { ok: false; reason: "self" | "not-found" | "last-admin" };
 
-export async function setRole(me: Pick<User, "id">, id: string, role: Role): Promise<MemberChange> {
+/** Sets the person's role; returns them, as they were, only when it changed, so the caller can clean up elsewhere. */
+export async function setRole(me: Pick<User, "id">, id: string, role: Role): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };
   return db.$transaction(async (tx) => {
     const target = await tx.user.findUnique({ where: { id } });
     if (!target) return { ok: false, reason: "not-found" } as const;
-    if (target.role === "admin" && role !== "admin" && (await tx.user.count({ where: { role: "admin" } })) <= 1) {
+    if (target.role === role) return { ok: true } as const;
+    if (target.role === "admin" && (await tx.user.count({ where: { role: "admin" } })) <= 1) {
       return { ok: false, reason: "last-admin" } as const;
     }
     await tx.user.update({ where: { id }, data: { role } });
-    return { ok: true } as const;
+    return { ok: true, user: target } as const;
   });
 }
 

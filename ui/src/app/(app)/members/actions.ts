@@ -9,7 +9,7 @@ import { makePasswordLink } from "@/lib/password";
 import { isRole } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { forgetLinks, linksOf } from "@/lib/stadeums";
-import { deleteDelegation } from "@/lib/strut/client";
+import { deleteDelegation, listAccounts, unlinkAccount } from "@/lib/strut/client";
 
 export type FormState = { ok?: string; error?: string };
 
@@ -62,7 +62,9 @@ export async function changeRole(form: FormData) {
   const id = String(form.get("id"));
   const role = form.get("role");
   if (!isRole(role)) return;
-  await setRole(me, id, role);
+  const changed = await setRole(me, id, role);
+  // Their Peel's link keeps the role it was made with: unlinked, they link again as the new one.
+  if (changed.user) await unlinkPeel(changed.user.actor);
   revalidatePath("/members");
 }
 
@@ -80,5 +82,22 @@ export async function removeMember(form: FormData) {
   await deleteDelegation(target.actor).catch((err) =>
     console.warn(`[members] could not remove Strut delegation for ${target.actor}: ${err instanceof Error ? err.message : String(err)}`),
   );
+  // Their Peel too, or it keeps renewing its token.
+  await unlinkPeel(target.actor);
   revalidatePath("/members");
+}
+
+/**
+ * Unlink every account linked to the person in strut (their Peel, strut
+ * specs/API.md §13.6), as them. Strut keeps the role a link was made with
+ * (stakwork/strut#1362), so a role change or a removal ends it, and the
+ * token Peel holds with it. Best-effort, like the delegation: a strut that
+ * fails never fails the change.
+ */
+async function unlinkPeel(actor: string) {
+  const warn = (err: unknown) =>
+    console.warn(`[members] could not unlink ${actor}'s accounts: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+  const links = await listAccounts(actor).catch(warn);
+  if (!Array.isArray(links)) return;
+  for (const { account } of links) await unlinkAccount(actor, account).catch(warn);
 }

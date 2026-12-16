@@ -467,8 +467,8 @@ export interface FakeState {
   tickets: Map<string, { actor: string; role: "admin" | "member"; name?: string; exp: number; used: boolean }>;
   /** The accounts linked to people (strut's `people.db` `accounts`), by `<kind>:<key>`: one person each, and the link as strut lists it. */
   accounts: Map<string, { actor: string; link: AccountLink }>;
-  /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, until when (ms), whether Peel spent it. */
-  linkChallenges: Map<string, { actor: string; exp: number; used: boolean }>;
+  /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, the role the host sent (none: strut's member), until when (ms), whether Peel spent it. */
+  linkChallenges: Map<string, { actor: string; role?: "admin" | "member"; exp: number; used: boolean }>;
   /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
   accountsMissing: boolean;
   /** Set to make strut's /health report a drain. */
@@ -1056,7 +1056,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     // Peel's own route, open to anyone: the challenge is the credential.
     if (path === "/people/link" && m === "POST") return peelLink(res, body);
     if (!keyed) return send(res, 401, { error: "unauthorized" });
-    if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path);
+    if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path, body);
     if (path === "/auth/ticket" && m === "POST") {
       const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
       if (!actor || actor.length > 120) return send(res, 400, { error: "actor is required" });
@@ -1380,10 +1380,12 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    * A host's `/people/accounts` routes (strut specs/API.md §13.6, "From a
    * host's settings"), for the person the request names (`x-strut-actor`
    * beside the key): their links, newest first and without `actor`; a link
-   * challenge naming them, ten minutes, good once; removing one of their
-   * own (`removed: false` for anyone else's, which stays).
+   * challenge naming them and the role the host sends (`{ role }`, none a
+   * member's, any other a 400, stakwork/strut#1362), ten minutes, good once;
+   * removing one of their own (`removed: false` for anyone else's, which
+   * stays).
    */
-  function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+  function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
     if (state.accountsMissing) return send(res, 404, { error: "not found" });
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
     if (!actor) return send(res, 400, { error: "a person's accounts need x-strut-actor beside the key" });
@@ -1396,9 +1398,11 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return send(res, 200, { links });
     }
     if (path === "/people/accounts/challenge" && m === "POST") {
+      const role = body?.role;
+      if (role !== undefined && role !== "admin" && role !== "member") return send(res, 400, { error: 'role must be "admin" or "member"' });
       const challenge = `strut-link.${randomBytes(24).toString("base64url")}`;
       const exp = Date.now() + 10 * 60_000;
-      state.linkChallenges.set(challenge, { actor, exp, used: false });
+      state.linkChallenges.set(challenge, { actor, ...(role ? { role } : {}), exp, used: false });
       // Bound to the request's address, as strut does without STRUT_PUBLIC_URL.
       const base = `http://${req.headers.host ?? "127.0.0.1"}/strut`;
       const link = `peel://strut/link?url=${encodeURIComponent(base)}&challenge=${encodeURIComponent(challenge)}`;

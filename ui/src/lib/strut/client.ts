@@ -1915,9 +1915,17 @@ export async function listAccounts(actor: string): Promise<AccountLink[] | "unsu
   return links.filter(isAccountLink);
 }
 
-/** `POST /people/accounts/challenge` as `actor`: a challenge naming them, for Peel to sign. Strut 503s `no_secret:` when it cannot sign one. */
-export async function accountChallenge(actor: string): Promise<AccountChallenge> {
-  const res = await strutFetch("POST", "/people/accounts/challenge", undefined, undefined, actor);
+/**
+ * `POST /people/accounts/challenge { role }` as `actor`: a challenge naming
+ * them, for Peel to sign. `role` is the person's stadeum role, sent as the
+ * frame's ticket sends it (`admin`, anything else `member`): strut keeps it
+ * on the link Peel makes, so an admin's Peel accepts what only an admin
+ * does (stakwork/strut#1362; a strut from before ignores it). Strut 503s
+ * `no_secret:` when it cannot sign one.
+ */
+export async function accountChallenge(actor: string, role: string): Promise<AccountChallenge> {
+  const body = { role: isAdmin(role) ? "admin" : "member" };
+  const res = await strutFetch("POST", "/people/accounts/challenge", body, undefined, actor);
   if (!res.ok) await fail("POST", "/people/accounts/challenge", res);
   const data = (await res.json()) as Partial<AccountChallenge>;
   if (typeof data.challenge !== "string" || typeof data.exp !== "number" || typeof data.link !== "string" || typeof data.qr !== "string") {
