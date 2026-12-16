@@ -30,6 +30,7 @@
  *               token; a box's token or none, and people's own under
  *               /peers/:id/people/:actor) and /peers/tokens (a person
  *               token, kept to check),
+ *               /people/roles (the box's admin actors, atomically replaced),
  *               /people/accounts (a person's linked accounts, a link
  *               challenge, removing one) and /people/link, which takes
  *               its own challenge with any key: the signature Peel would
@@ -468,6 +469,10 @@ export interface FakeState {
   linkChallenges: Map<string, { actor: string; exp: number; used: boolean }>;
   /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
   accountsMissing: boolean;
+  /** Admin actors synced to strut (`PUT /people/roles`), sorted. */
+  admins: string[];
+  /** Set to answer `/people/roles` as a strut from before stakwork/strut#1356: 404. */
+  rolesMissing: boolean;
   /** Set to make strut's /health report a drain. */
   drain: { since: string; reason: string; idle: boolean } | null;
   requests: string[];
@@ -694,6 +699,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     accounts: new Map(),
     linkChallenges: new Map(),
     accountsMissing: false,
+    admins: [],
+    rolesMissing: false,
     drain: null,
     requests: [],
     down: { bifrost: false, strut: false, neo4j: false },
@@ -1047,6 +1054,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     // Peel's own route, open to anyone: the challenge is the credential.
     if (path === "/people/link" && m === "POST") return peelLink(res, body);
     if (!keyed) return send(res, 401, { error: "unauthorized" });
+    if (path === "/people/roles" && m === "PUT") return rolesRoute(res, body);
     if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path);
     if (path === "/auth/ticket" && m === "POST") {
       const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
@@ -1404,6 +1412,32 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return send(res, 200, { removed: true });
     }
     send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * `PUT /people/roles { admins }` (strut specs/API.md §13.3): atomically
+   * replaces the box's admin actors in `people.db` (`roles` table). Full
+   * scope only; validates actor strings and max count (500) like strut.
+   */
+  function rolesRoute(res: ServerResponse, body: any) {
+    if (state.rolesMissing) return send(res, 404, { error: "not found" });
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray(body.admins)) {
+      return send(res, 400, { error: "admins is required: an array of actor strings" });
+    }
+    if (body.admins.length > 500) {
+      return send(res, 400, { error: `at most 500 admins at a time, not ${body.admins.length}` });
+    }
+    const clean: string[] = [];
+    for (const entry of body.admins) {
+      if (typeof entry !== "string") return send(res, 400, { error: "each actor in admins must be a non-empty string" });
+      const actor = entry.trim();
+      if (!actor || actor.length > 512 || /[\r\n]/.test(actor)) {
+        return send(res, 400, { error: "each actor in admins must be a non-empty single-line string (at most 512 characters)" });
+      }
+      clean.push(actor);
+    }
+    state.admins = [...new Set(clean)].sort();
+    return send(res, 200, { admins: [...state.admins] });
   }
 
   /**

@@ -1,8 +1,10 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 import { admit } from "./access";
 import { db } from "./db";
-import { removeUser, setRole } from "./members";
+import { removeUser, setRole, syncRolesToStrut } from "./members";
 
 beforeEach(async () => {
   await db.mothershipUser.deleteMany();
@@ -65,5 +67,76 @@ describe("removeUser", () => {
     const ben = await person("ben@acme.test");
     await setRole(ada, ben.id, "admin");
     expect((await removeUser(ada, ben.id)).ok).toBe(true);
+  });
+});
+
+describe("syncRolesToStrut", () => {
+  let fake: FakeStack;
+  const saved = { ...process.env };
+
+  beforeAll(async () => {
+    fake = await startFakeStack({ token: "members-roles-test-token" });
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+  beforeEach(() => {
+    Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
+    fake.state.admins = [];
+    fake.state.rolesMissing = false;
+    fake.state.down.strut = false;
+    fake.state.requests = [];
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.restoreAllMocks();
+  });
+
+  it("pushes only admin actors and reconciles stale strut state", async () => {
+    const ada = await person("ada@acme.test"); // admin
+    const ben = await person("ben@acme.test"); // member
+    const cy = await person("cy@acme.test");
+    await setRole(ada, cy.id, "admin");
+    fake.state.admins = ["stale-admin", ben.actor];
+
+    expect(await syncRolesToStrut()).toBe(true);
+    expect(fake.state.admins).toEqual([ada.actor, cy.actor].sort());
+  });
+
+  it("treats 404 from an older strut as settled and logs a warning without throwing", async () => {
+    await person("ada@acme.test");
+    fake.state.rolesMissing = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(await syncRolesToStrut()).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("404"));
+  });
+
+  it("returns false while strut is down or unreachable so upkeep retries, then settles when strut recovers", async () => {
+    const ada = await person("ada@acme.test");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    fake.state.down.strut = true;
+    expect(await syncRolesToStrut()).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    fake.state.down.strut = false;
+    process.env.STRUT_URL = "http://127.0.0.1:9";
+    expect(await syncRolesToStrut()).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(2);
+
+    process.env.STRUT_URL = fake.strutUrl;
+    expect(await syncRolesToStrut()).toBe(true);
+    expect(fake.state.admins).toEqual([ada.actor]);
+  });
+
+  it("is a quiet no-op returning true when SHARED_API_TOKEN is unset", async () => {
+    await person("ada@acme.test");
+    delete process.env.SHARED_API_TOKEN;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(await syncRolesToStrut()).toBe(true);
+    expect(fake.state.requests).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

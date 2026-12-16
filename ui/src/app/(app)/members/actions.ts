@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { normaliseEmail } from "@/lib/access";
 import { db } from "@/lib/db";
-import { removeUser, setRole } from "@/lib/members";
+import { removeUser, setRole, syncRolesToStrut } from "@/lib/members";
 import { makePasswordLink } from "@/lib/password";
 import { isRole } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
@@ -62,7 +62,8 @@ export async function changeRole(form: FormData) {
   const id = String(form.get("id"));
   const role = form.get("role");
   if (!isRole(role)) return;
-  await setRole(me, id, role);
+  const changed = await setRole(me, id, role);
+  if (changed.ok) await syncRolesToStrut();
   revalidatePath("/members");
 }
 
@@ -80,5 +81,6 @@ export async function removeMember(form: FormData) {
   await deleteDelegation(target.actor).catch((err) =>
     console.warn(`[members] could not remove Strut delegation for ${target.actor}: ${err instanceof Error ? err.message : String(err)}`),
   );
+  await syncRolesToStrut();
   revalidatePath("/members");
 }

@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { syncRolesToStrut } from "@/lib/members";
+import { isAdmin } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
 import { removeGrant, removeLink, startConnect } from "@/lib/stadeums";
 import { accountChallenge, StrutHttpError, unlinkAccount, type AccountChallenge } from "@/lib/strut/client";
@@ -40,7 +42,9 @@ export async function removeAllowed(form: FormData) {
 export async function linkPeel(): Promise<{ offer?: AccountChallenge; error?: string }> {
   const user = await requireUser();
   try {
-    return { offer: await accountChallenge(user.actor) };
+    const offer = await accountChallenge(user.actor);
+    if (isAdmin(user.role)) await syncRolesToStrut();
+    return { offer };
   } catch (err) {
     console.warn(`[sphinx] no link challenge for ${user.actor}: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`);
     return { error: err instanceof StrutHttpError && err.detail ? err.detail : "Strut isn’t answering. Try again in a moment." };

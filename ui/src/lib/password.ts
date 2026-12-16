@@ -4,6 +4,8 @@ import type { User } from "@prisma/client";
 import { admit, normaliseEmail } from "@/lib/access";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { syncRolesToStrut } from "@/lib/members";
+import { isAdmin } from "@/lib/roles";
 
 /**
  * Sign-in with an email and a password, for a person with neither a Google
@@ -155,6 +157,7 @@ export async function choosePassword(token: unknown, password: unknown, now = ne
   if (!admitted.created && !admitted.user.passwordHash) return { ok: false, reason: "link" };
   await db.user.update({ where: { id: admitted.user.id }, data: { passwordHash } });
   failures.delete(email);
+  if (admitted.created && isAdmin(admitted.user.role)) await syncRolesToStrut();
   return { ok: true, email };
 }
 

@@ -35,11 +35,15 @@ beforeEach(() => {
   Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
   fake.state.accounts.clear();
   fake.state.accountsMissing = false;
+  fake.state.admins = [];
+  fake.state.rolesMissing = false;
+  fake.state.requests = [];
   fake.state.down.strut = false;
   who.user = ADA;
 });
 afterEach(() => {
   process.env = { ...saved };
+  vi.restoreAllMocks();
 });
 
 /** Peel links `key` to `actor`, through a challenge strut minted for them. */
@@ -69,6 +73,29 @@ describe("Link Peel", () => {
   it("says why when strut gives no challenge, and never throws", async () => {
     fake.state.down.strut = true;
     expect(await linkPeel()).toEqual({ error: "down" });
+  });
+
+  it("syncs admin roles to strut when an admin starts linking Peel, and skips it for members", async () => {
+    await db.user.deleteMany();
+    const admin = await db.user.create({ data: { id: "u-adm", email: "adm@acme.test", name: "Adm", role: "admin", actor: "adm-1111" } });
+
+    // Member linking does not push roles.
+    who.user = ADA;
+    expect((await linkPeel()).offer).toBeDefined();
+    expect(fake.state.requests).not.toContain("PUT /strut/people/roles");
+
+    // Admin linking pushes admin roles immediately alongside the challenge.
+    who.user = admin;
+    expect((await linkPeel()).offer).toBeDefined();
+    expect(fake.state.admins).toEqual([admin.actor]);
+
+    // Older strut (404 on /people/roles) still returns the link challenge.
+    fake.state.rolesMissing = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const res = await linkPeel();
+    expect(res.error).toBeUndefined();
+    expect(res.offer?.challenge).toBeTruthy();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("404"));
   });
 });
 

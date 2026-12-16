@@ -1,4 +1,6 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 import { admit } from "./access";
 import { db } from "./db";
@@ -205,5 +207,57 @@ describe("passwordsInUse", () => {
     await choosePassword(token, GOOD);
     expect(await db.passwordLink.count()).toBe(0);
     expect(await passwordsInUse()).toBe(true);
+  });
+});
+
+describe("choosePassword role sync", () => {
+  let fake: FakeStack;
+  const saved = { ...process.env };
+
+  beforeAll(async () => {
+    fake = await startFakeStack({ token: "password-roles-test-token" });
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+  beforeEach(() => {
+    Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
+    fake.state.admins = [];
+    fake.state.rolesMissing = false;
+    fake.state.down.strut = false;
+    fake.state.requests = [];
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.restoreAllMocks();
+  });
+
+  it("syncs admin roles to strut when an invited admin chooses a password, and skips for members or resets", async () => {
+    const ada = await setUp("admin");
+    const token = tokenOf((await makePasswordLink("pat@elsewhere.test"))!);
+    expect(await choosePassword(token, GOOD)).toEqual({ ok: true, email: "pat@elsewhere.test" });
+    const pat = await db.user.findUniqueOrThrow({ where: { email: "pat@elsewhere.test" } });
+    expect(fake.state.admins).toEqual([ada.actor, pat.actor].sort());
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+
+    // Resetting an existing admin's password does not re-sync.
+    const reset = tokenOf((await makePasswordLink("pat@elsewhere.test"))!);
+    expect(await choosePassword(reset, "a newer password")).toEqual({ ok: true, email: "pat@elsewhere.test" });
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+
+    // Admitting an invited member does not sync.
+    await db.invite.create({ data: { email: "ben@elsewhere.test", role: "member" } });
+    const memToken = tokenOf((await makePasswordLink("ben@elsewhere.test"))!);
+    expect(await choosePassword(memToken, GOOD)).toEqual({ ok: true, email: "ben@elsewhere.test" });
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+  });
+
+  it("still completes password setup when strut returns 404 or is down", async () => {
+    await setUp("admin");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    fake.state.rolesMissing = true;
+    const token = tokenOf((await makePasswordLink("pat@elsewhere.test"))!);
+    expect(await choosePassword(token, GOOD)).toEqual({ ok: true, email: "pat@elsewhere.test" });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("404"));
   });
 });

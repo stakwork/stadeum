@@ -16,6 +16,7 @@ import {
   putBrand,
   setAppLive,
   StrutHttpError,
+  syncAdminRoles,
   unlinkAccount,
 } from "./client";
 
@@ -420,6 +421,50 @@ describe("a person's linked accounts", () => {
       await expect(listAccounts(ada.actor)).rejects.toBeInstanceOf(StrutHttpError);
       await expect(accountChallenge(ada.actor)).rejects.toMatchObject({ status: 503 });
       await expect(unlinkAccount(ada.actor, `sphinx:${KEY_A}`)).rejects.toMatchObject({ status: 503 });
+    } finally {
+      fake.state.down.strut = false;
+    }
+  });
+});
+
+describe("syncAdminRoles", () => {
+  beforeEach(() => {
+    configure();
+    fake.state.admins = [];
+    fake.state.rolesMissing = false;
+    fake.state.down.strut = false;
+  });
+
+  it("reconciles the box's admin set atomically via PUT /people/roles", async () => {
+    expect(await syncAdminRoles(["tom-1", "ada-0f3c", "tom-1"])).toEqual(["ada-0f3c", "tom-1"]);
+    expect(fake.state.admins).toEqual(["ada-0f3c", "tom-1"]);
+    expect(fake.state.requests).toContain("PUT /strut/people/roles");
+
+    // Demoting an admin removes them from the synced set; empty array clears all.
+    expect(await syncAdminRoles(["ada-0f3c"])).toEqual(["ada-0f3c"]);
+    expect(fake.state.admins).toEqual(["ada-0f3c"]);
+    expect(await syncAdminRoles([])).toEqual([]);
+    expect(fake.state.admins).toEqual([]);
+  });
+
+  it("returns unsupported on 404 from an older strut", async () => {
+    fake.state.rolesMissing = true;
+    expect(await syncAdminRoles(["ada-0f3c"])).toBe("unsupported");
+  });
+
+  it("refuses without the shared token, on bad input, or when strut is down", async () => {
+    configure({ SHARED_API_TOKEN: undefined });
+    await expect(syncAdminRoles(["ada-0f3c"])).rejects.toBeInstanceOf(MothershipConfigError);
+
+    configure({ SHARED_API_TOKEN: "wrong" });
+    await expect(syncAdminRoles(["ada-0f3c"])).rejects.toMatchObject({ status: 401 });
+
+    configure();
+    await expect(syncAdminRoles([""])).rejects.toMatchObject({ status: 400 });
+
+    fake.state.down.strut = true;
+    try {
+      await expect(syncAdminRoles(["ada-0f3c"])).rejects.toMatchObject({ status: 503 });
     } finally {
       fake.state.down.strut = false;
     }

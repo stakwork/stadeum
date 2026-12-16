@@ -1,7 +1,10 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const set = vi.fn();
 vi.mock("next/headers", () => ({ cookies: async () => ({ set }) }));
+vi.mock("./mothership/delegation", () => ({ ensureDelegation: vi.fn(async () => ({ status: "fresh", actor: "" })) }));
+
+import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 import { admit } from "./access";
 import { db } from "./db";
@@ -69,5 +72,63 @@ describe("checkSignIn", () => {
   it("returns NoEmail and logs it", async () => {
     expect(await checkSignIn({}, null, "google")).toBe("/signin?error=NoEmail");
     expect(logged()).toContain("no-email");
+  });
+});
+
+describe("checkSignIn role sync", () => {
+  let fake: FakeStack;
+  const saved = { ...process.env };
+
+  beforeAll(async () => {
+    fake = await startFakeStack({ token: "signin-roles-test-token" });
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+  beforeEach(() => {
+    Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
+    fake.state.admins = [];
+    fake.state.rolesMissing = false;
+    fake.state.down.strut = false;
+    fake.state.requests = [];
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it("syncs admin roles to strut when admitting a new admin, and skips for members or returning admins", async () => {
+    // First person admitted becomes admin -> synced to Strut.
+    expect(await checkSignIn({ email: "ada@acme.test", name: "Ada" }, "ada@acme.test", "google")).toBe(true);
+    const ada = await db.user.findUniqueOrThrow({ where: { email: "ada@acme.test" } });
+    expect(fake.state.admins).toEqual([ada.actor]);
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+
+    // Returning admin sign-in does not re-push roles.
+    expect(await checkSignIn({ email: "ada@acme.test" }, "ada@acme.test", "google")).toBe(true);
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+
+    // Invited member admitted does not push roles.
+    await db.invite.create({ data: { email: "ben@acme.test", role: "member" } });
+    expect(await checkSignIn({ email: "ben@acme.test" }, "ben@acme.test", "google")).toBe(true);
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(1);
+
+    // Invited admin admitted pushes both admins.
+    await db.invite.create({ data: { email: "cy@acme.test", role: "admin" } });
+    expect(await checkSignIn({ email: "cy@acme.test" }, "cy@acme.test", "google")).toBe(true);
+    const cy = await db.user.findUniqueOrThrow({ where: { email: "cy@acme.test" } });
+    expect(fake.state.admins).toEqual([ada.actor, cy.actor].sort());
+    expect(fake.state.requests.filter((r) => r === "PUT /strut/people/roles")).toHaveLength(2);
+  });
+
+  it("never breaks sign-in when strut is down or returns 404 on /people/roles", async () => {
+    fake.state.rolesMissing = true;
+    expect(await checkSignIn({ email: "ada@acme.test" }, "ada@acme.test", "google")).toBe(true);
+    expect(logged()).toContain("404");
+
+    await db.invite.create({ data: { email: "cy@acme.test", role: "admin" } });
+    fake.state.rolesMissing = false;
+    fake.state.down.strut = true;
+    expect(await checkSignIn({ email: "cy@acme.test" }, "cy@acme.test", "google")).toBe(true);
+    expect(logged()).toContain("could not sync admin roles");
   });
 });

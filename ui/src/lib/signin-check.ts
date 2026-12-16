@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 
 import { admit } from "@/lib/access";
+import { syncRolesToStrut } from "@/lib/members";
 import { ensureDelegation } from "@/lib/mothership/delegation";
+import { isAdmin } from "@/lib/roles";
 import { maskEmail, REJECTED_COOKIE } from "@/lib/signin-message";
 
 export { maskEmail };
@@ -54,5 +56,8 @@ export async function checkSignIn(
   void ensureDelegation(admitted.user).catch((err) =>
     console.warn(`[signin] delegation for ${masked} failed: ${errMsg(err)}`),
   );
+  if (admitted.created && isAdmin(admitted.user.role)) {
+    await syncRolesToStrut();
+  }
   return true;
 }

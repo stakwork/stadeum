@@ -1935,6 +1935,20 @@ export async function unlinkAccount(actor: string, account: string): Promise<boo
   return removed === true;
 }
 
+/**
+ * `PUT /people/roles { admins }` (strut `specs/API.md` §13.3): atomically
+ * replaces the box's admin actors in strut's `people.db`. `"unsupported"`
+ * from a strut older than the route (404).
+ */
+export async function syncAdminRoles(admins: string[]): Promise<string[] | "unsupported"> {
+  const res = await strutFetch("PUT", "/people/roles", { admins });
+  if (res.status === 404) return "unsupported";
+  if (!res.ok) await fail("PUT", "/people/roles", res);
+  const data = (await res.json()) as { admins?: unknown };
+  if (!Array.isArray(data.admins)) throw new Error("PUT /people/roles returned no admins");
+  return data.admins.filter((a): a is string => typeof a === "string");
+}
+
 // ── peers: other Stadeums (lib/stadeums.ts) ─────────────────────────────
 
 /**

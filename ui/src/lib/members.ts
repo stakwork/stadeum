@@ -1,7 +1,10 @@
 import type { User } from "@prisma/client";
 
 import { db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { withLock } from "@/lib/mothership/lock";
 import type { Role } from "@/lib/roles";
+import { syncAdminRoles } from "@/lib/strut/client";
 
 /**
  * Role changes and removals, with the guards: nobody changes their own
@@ -47,4 +50,30 @@ export async function namesOf(actors: Iterable<string | undefined>): Promise<Map
   if (!wanted.length) return new Map();
   const people = await db.user.findMany({ where: { actor: { in: wanted } }, select: { actor: true, name: true, email: true } });
   return new Map(people.map((p) => [p.actor, p.name || p.email]));
+}
+
+/**
+ * Reconciles the box's admin actors with strut (`PUT /people/roles`).
+ * Serialised on one lock so rapid role changes and background upkeep never
+ * overwrite each other out of order. Best-effort: logs warnings and never
+ * throws when strut is unreachable or predates the route (404). Returns
+ * `true` once settled (synced, unsupported, or unconfigured) and `false` on
+ * a transient failure so startup upkeep retries.
+ */
+export function syncRolesToStrut(): Promise<boolean> {
+  return withLock("strut-roles", async () => {
+    if (!env.sharedToken()) return true;
+    try {
+      const admins = (await db.user.findMany({ where: { role: "admin" }, select: { actor: true }, orderBy: { actor: "asc" } })).map((u) => u.actor);
+      const res = await syncAdminRoles(admins);
+      if (res === "unsupported") {
+        console.warn("[roles] strut does not support /people/roles (404); admin roles were not synced");
+        return true;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[roles] could not sync admin roles to strut: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  });
 }

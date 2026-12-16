@@ -1,3 +1,4 @@
+import { syncRolesToStrut } from "@/lib/members";
 import { allowProviderModels, applyModels } from "@/lib/models/apply";
 import { applyGivenProviders, recheckGivenFederation } from "@/lib/models/providers";
 import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
@@ -31,7 +32,11 @@ import { renewLinks } from "@/lib/stadeums";
  *   while strut has none (lib/publisher-name.ts): a new box is named in its
  *   first minutes, one set up before once. Checked again each minute, for a
  *   quarter of an hour, while strut doesn't answer: a new box's strut may
- *   still be starting.
+ *   still be starting;
+ * - the box's admin roles, pushed to strut (`PUT /people/roles`,
+ *   lib/members.ts) so linked Peel accounts on existing boxes pick up admin
+ *   standing without re-linking and any missed write is put right. Checked
+ *   again each minute, for a quarter of an hour, while strut doesn't answer.
  * And every hour, the tokens this box holds on other Stadeums, which last
  * a day, renewed with half their life left (lib/stadeums.ts).
  * `STADEUM_RENEWAL=0` turns it off.
@@ -45,6 +50,7 @@ const warn = (what: string) => (err: unknown) =>
   console.warn(`[upkeep] ${what} failed: ${err instanceof Error ? err.message : String(err)}`);
 
 if (process.env.STADEUM_RENEWAL !== "0") {
+  let rolesSettled = false;
   const tick = async () => {
     await renewAllDelegations().catch(warn("delegation renewal"));
     await ensureGatewayLogRetention().catch(warn("gateway log retention"));
@@ -54,6 +60,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     await applyGivenBackup().catch(warn("given backup destination"));
     await sweepGrantKeys().catch(warn("expired grant keys"));
     await namePublisher().catch(warn("publisher name"));
+    rolesSettled = await syncRolesToStrut().catch((err) => (warn("admin roles")(err), false));
   };
   /** Each minute until `check` says it is settled, at most `left` times. */
   const recheck = (what: string, check: () => Promise<boolean>, left = RECHECKS) => {
@@ -66,6 +73,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
   const first = () => {
     recheck("given federation", recheckGivenFederation);
     recheck("publisher name", namePublisher);
+    if (!rolesSettled) recheck("admin roles", syncRolesToStrut);
   };
   setTimeout(() => tick().then(links).then(first), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
