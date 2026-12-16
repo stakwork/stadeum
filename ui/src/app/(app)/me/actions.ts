@@ -36,11 +36,11 @@ export async function removeAllowed(form: FormData) {
   revalidatePath("/me");
 }
 
-/** Link Peel: a challenge naming the person signed in, for Peel to sign (strut specs/API.md §13.6), or why there is none. */
+/** Link Peel: a challenge naming the person signed in, and their role, for Peel to sign (strut specs/API.md §13.6), or why there is none. */
 export async function linkPeel(): Promise<{ offer?: AccountChallenge; error?: string }> {
   const user = await requireUser();
   try {
-    return { offer: await accountChallenge(user.actor) };
+    return { offer: await accountChallenge(user.actor, user.role) };
   } catch (err) {
     console.warn(`[sphinx] no link challenge for ${user.actor}: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`);
     return { error: err instanceof StrutHttpError && err.detail ? err.detail : "Strut isn’t answering. Try again in a moment." };

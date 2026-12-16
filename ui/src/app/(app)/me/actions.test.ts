@@ -44,7 +44,7 @@ afterEach(() => {
 
 /** Peel links `key` to `actor`, through a challenge strut minted for them. */
 async function linked(actor: string, key: string, name?: string) {
-  expect(await fake.peelLink((await accountChallenge(actor)).challenge, key, name)).toBe(200);
+  expect(await fake.peelLink((await accountChallenge(actor, "member")).challenge, key, name)).toBe(200);
 }
 
 const form = (fields: Record<string, string>) => {
@@ -64,6 +64,13 @@ describe("Link Peel", () => {
     expect(await fake.peelLink(offer!.challenge, KEY_A)).toBe(200);
     expect(await listAccounts(ADA.actor)).toHaveLength(1);
     expect(await listAccounts(BEN.actor)).toEqual([]);
+  });
+
+  it("names the person's role, so strut keeps it on the link: an admin's for an admin, a member's for a member", async () => {
+    who.user = { ...ADA, role: "admin" };
+    expect(fake.state.linkChallenges.get((await linkPeel()).offer!.challenge)?.role).toBe("admin");
+    who.user = ADA;
+    expect(fake.state.linkChallenges.get((await linkPeel()).offer!.challenge)?.role).toBe("member");
   });
 
   it("says why when strut gives no challenge, and never throws", async () => {

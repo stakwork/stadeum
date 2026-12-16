@@ -926,13 +926,22 @@ checked".
   links (`GET /people/accounts`), each with Remove, a server action
   (`DELETE /people/accounts/:account`, which removes nothing that isn't
   theirs). Link Peel, a server action, gets a challenge naming them (`POST
-  /people/accounts/challenge`): strut's QR of its `peel://` link, the link
+  /people/accounts/challenge { role }`): strut's QR of its `peel://` link, the link
   itself to open or copy, and its expiry, ten minutes. While it waits the
   page reads `GET /api/me/sphinx` every 3 s, the person's links through the
   same client, until one newer than the challenge shows. A strut from before
   the routes answers 404, and the section isn't shown. `npm run fake-stack`
   takes its own challenge at `POST /strut/people/link` with any key, so the
   link is made without Peel.
+  - **The role.** `role` on the challenge is the person's role here, as
+    the frame's ticket sends it (`admin` or `member`). Strut keeps it on
+    the link, so an admin's Peel accepts what only an admin does
+    (stakwork/strut#1362; a strut from before ignores it). A role change
+    on the Members page, or removing the person, unlinks every account
+    linked to them (as them, best-effort, like the delegation), which ends
+    the token their Peel holds: after a role change they link Peel again
+    here. Admins who linked Peel before the role was sent link once more
+    to accept as one.
 - **The frame.** Per page load the server mints a sign-in ticket for the
   person (`POST /auth/ticket { actor, role }` → `{ ticket, expiresAt }`, good
   once for 60 s; `role` is the person's stadeum role, `admin` or `member`:
