@@ -250,6 +250,20 @@ quiet_ops() {
   done
 }
 
+# A compose up cut short (another compose beside it, or killed) can leave
+# the container it was recreating under a temporary name, `<12 hex>_<name>`,
+# made and never started. The next up takes it for the service and fails on
+# it, and put_release could take one for ops, so they go. Only once ops is
+# stopped: its own up makes one for a moment.
+clear_leftovers() {
+  local c
+  for c in $(docker ps -a --format '{{.Names}}' --filter label=com.docker.compose.project=stadeum --filter status=created |
+    grep -E '^[0-9a-f]{12}_' || true); do
+    say "removing $c, left by a compose up that was cut short"
+    docker rm "$c" >/dev/null || die "could not remove $c"
+  done
+}
+
 # On the way out: the ops quiet_ops stopped runs again, unless start() has
 # brought it up already.
 restart_ops() {
@@ -925,6 +939,7 @@ main() {
   trap restart_ops EXIT
   trap 'exit 130' INT TERM
   quiet_ops
+  clear_leftovers
   put_release
   if [ "${STADEUM_PREPARE:-}" = 1 ]; then
     prepare

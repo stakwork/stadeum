@@ -443,6 +443,7 @@ echo "ok - a host's Exa key fills the blank, is kept, and is replaced"
 # 16. The install never runs compose beside ops: it waits for a one-off ops
 # (a release going in) to end, then stops the ops service, and brings ops up
 # after the rest. A run that ends before that starts the ops it stopped.
+# What an up cut short left under a temporary name goes first.
 # Docker and compose are fakes that write down what they were asked.
 cat >"$WORK/ops.sh" <<'EOF'
 eval "$(sed '/^main "\$@"$/,$d' "$INSTALL")"
@@ -452,7 +453,12 @@ printf 'stadeum-ops-1\n' >"$OPS_DIR/service"
 docker() {
   printf 'docker %s\n' "$*" >>"$OPS_DIR/log"
   case "$1" in
-    ps) case "$*" in *oneoff=True*) cat "$OPS_DIR/oneoff" ;; *) cat "$OPS_DIR/service" ;; esac ;;
+    ps) case "$*" in
+        # What an up cut short leaves, beside a container made and not started yet.
+        *status=created*) printf 'b39fd50cc8e9_stadeum-strut-1\nstadeum-caddy-1\n' ;;
+        *oneoff=True*) cat "$OPS_DIR/oneoff" ;;
+        *) cat "$OPS_DIR/service" ;;
+      esac ;;
     wait) : >"$OPS_DIR/oneoff" ;;
     stop) : >"$OPS_DIR/service" ;;
     start) printf '%s\n' "$2" >"$OPS_DIR/service" ;;
@@ -466,6 +472,7 @@ pull_images() { :; }
 neo4j_guard() { :; }
 trap restart_ops EXIT
 quiet_ops
+clear_leftovers
 case "$1" in
   early) die "DNS does not point here yet" ;;
   start) start ;;
@@ -477,10 +484,11 @@ opsrun() {
   env -i PATH="$PATH" INSTALL="$ROOT/scripts/install.sh" OPS_DIR="$dir" bash "$WORK/ops.sh" "$1" >"$WORK/out" 2>&1
 }
 opsrun start || fail "an install with ops at work"
-grep -E '^docker (wait|stop|start)|^compose up' "$WORK/ops-start/log" >"$WORK/ops-steps"
-printf '%s\n' 'docker wait stadeum-ops-handover' 'docker stop stadeum-ops-1' 'compose up -d --wait caddy strut' 'compose up -d --wait ops' |
-  cmp -s - "$WORK/ops-steps" || fail "the install ran beside ops, or brought it up before the rest: $(cat "$WORK/ops-steps")"
+grep -E '^docker (wait|stop|start|rm)|^compose up' "$WORK/ops-start/log" >"$WORK/ops-steps"
+printf '%s\n' 'docker wait stadeum-ops-handover' 'docker stop stadeum-ops-1' 'docker rm b39fd50cc8e9_stadeum-strut-1' \
+  'compose up -d --wait caddy strut' 'compose up -d --wait ops' |
+  cmp -s - "$WORK/ops-steps" || fail "the install ran beside ops, kept what an up cut short left, or brought ops up before the rest: $(cat "$WORK/ops-steps")"
 if opsrun early; then fail "a run that ends early"; fi
 [ "$(grep -E '^docker (stop|start)' "$WORK/ops-early/log")" = $'docker stop stadeum-ops-1\ndocker start stadeum-ops-1' ] ||
   fail "a run that ends early did not start ops again: $(cat "$WORK/ops-early/log")"
-echo "ok - the install waits for ops, stops it, and starts it again"
+echo "ok - the install waits for ops, stops it, clears what an up cut short left, and starts ops again"

@@ -1506,7 +1506,12 @@ stack files, it:
 1. waits for any one-off ops container (`compose run`: a release's
    hand-over, or a command someone ran) to end;
 2. stops the ops service, which finishes what it is doing first (above);
-3. looks again, since a hand-over brings up a new ops.
+3. looks again, since a hand-over brings up a new ops;
+4. removes what a compose up cut short left: the container it was
+   recreating, under a temporary name (`<12 hex>_stadeum-strut-1`), made and
+   never started. The next up takes it for the service and fails on it
+   ("has no healthcheck configured"), so a run after an interrupted one
+   would not recover by itself.
 
 It writes the files, `.env` and, on a restore, the volumes, then brings the
 rest of the stack up and ops last, so ops's first pass starts no update or
