@@ -21,6 +21,11 @@ import { currentWindow } from "./window.js";
  * runs, this ops waits. Every 10 minutes between, it asks the registries
  * what the channels name (look): what the Updates page says. The images
  * an admin added are brought to their settings on every tick (added.ts).
+ *
+ * Stopped (stop(): `docker stop`, as scripts/install.sh does before its own
+ * compose), ops finishes the piece of work under way, an update with its
+ * rollback or a backup, and starts no other: not the updates after a
+ * backup, not a release's hand-over. Two composes on one stack break it.
  */
 
 /** How often ops asks the registries what the channels name. */
@@ -84,6 +89,7 @@ export class Ops {
   private latest = new Map<string, Latest>();
   private lookedAt: number | null = null;
   private readonly added: AddedImages;
+  private stopping = false;
 
   constructor(private readonly o: OpsDeps) {
     this.status = { phase: "idle", version: o.version, services: [] };
@@ -129,6 +135,17 @@ export class Ops {
     return this.status;
   }
 
+  /** Finish what is under way, and start nothing more. */
+  stop(): void {
+    this.stopping = true;
+  }
+
+  /** An update not started because ops was stopped, said in the history. */
+  private async notUpdated(detail: string): Promise<void> {
+    const at = this.o.now().toISOString();
+    await this.outbox.record({ kind: "update", outcome: "skipped", startedAt: at, endedAt: at, detail });
+  }
+
   async tick(): Promise<void> {
     // A release is being applied by the ops it brings: it reports, and this one keeps still.
     const handing = await this.o.stack.handingOver().catch(() => false);
@@ -149,6 +166,7 @@ export class Ops {
       settings = this.settings;
     }
     await this.outbox.flush();
+    if (this.stopping) return;
     const added = await this.added.apply(settings.images).catch((err) => (this.o.log(`added images: ${errorText(err)}`), false));
     if (added) await this.refresh();
     // What runs now is the release, or the one it rolled back to: say so.
@@ -177,8 +195,10 @@ export class Ops {
       if (confirm) next = await this.confirm(settings, new Set((confirm.target ?? "").split(",").filter(Boolean)));
       else {
         if (kinds.has("backup")) await this.backup(settings);
-        if (kinds.has("update")) next = await this.update(settings, true);
-        else if (kinds.has("check")) {
+        if (kinds.has("update")) {
+          if (this.stopping) await this.notUpdated("Not updated: ops was stopped before the update began. Press Update now again.");
+          else next = await this.update(settings, true);
+        } else if (kinds.has("check")) {
           await this.report({ phase: "checking", detail: "Asking the registries what the channels name" });
           await this.look();
         }
@@ -197,8 +217,14 @@ export class Ops {
     return { phase: "updating", detail: `Handing ${which} to the ops it brings` };
   }
 
-  /** Hand the release over; one that cannot start is recorded, and ops is idle again. */
+  /** Hand the release over; one that cannot start is recorded, and ops is idle again. Stopped, ops hands nothing over. */
   private async handOver(next: HandOver): Promise<void> {
+    if (this.stopping) {
+      this.o.log("stopped: the release waits for the next update");
+      await this.notUpdated("The release was not applied: ops was stopped first. The next update applies it.");
+      await this.report({ phase: "idle" });
+      return;
+    }
     try {
       await handOver(this.deps, next.checks, next.confirmed);
     } catch (err) {
@@ -219,6 +245,8 @@ export class Ops {
         if (backedUp?.outcome === "failed") {
           const at = this.o.now().toISOString();
           await this.outbox.record({ kind: "update", outcome: "skipped", startedAt: at, endedAt: at, detail: "Updates held back: tonight's backup failed." });
+        } else if (this.stopping) {
+          await this.notUpdated("Updates held back: ops was stopped before they began. They run in the next window, or on Update now.");
         } else {
           next = await this.update(settings, false);
         }
@@ -437,6 +465,10 @@ export class Ops {
     const backedUp = await this.backup(settings);
     if (backedUp?.outcome !== "ok") {
       await say("failed", `Not upgraded: the backup before it failed. ${backedUp?.detail ?? ""}`.trim());
+      return null;
+    }
+    if (this.stopping) {
+      await say("skipped", "Not upgraded: ops was stopped after the backup before it. Confirm it again.");
       return null;
     }
     return this.update(settings, true, targets);

@@ -1271,6 +1271,16 @@ stadeum's release. stadeum-ui keeps the window last run, so a restarted ops
 does not run it twice. While a release is being applied (the one-off below
 runs), the loop keeps still.
 
+**Stopped** (`docker stop`, as the install does, below), ops finishes the
+update (with its rollback) or the backup under way and starts nothing more:
+not the updates after a backup, not a release's hand-over, nor an open
+request. Each update it leaves is said in the history as skipped; a release
+waits for the next update, and an Upgrade Neo4j stopped after its backup
+for the admin to confirm it again. Idle, it goes at once. The service's
+`stop_grace_period` (10 minutes) bounds the wait, and Docker kills it after.
+It runs under `init: true`, so node is not PID 1: a stop that comes before
+its handler is set ends it, rather than going unheard until the kill.
+
 **What the channels name** (`ops/src/registry.ts`, `lookUp` in
 `ops/src/update.ts`): every 10 minutes, on Check now, and after an update,
 ops asks each channel's registry what its tag names, pulling nothing. It
@@ -1485,6 +1495,31 @@ that the release the box's ops runs, so running it again writes back what
 ops last put in place instead of fighting it. A checkout would be a second
 source of the same files, one that `git pull` and ops would both write.
 
+**The install takes turns with ops** (`quiet_ops`, `scripts/install.sh`).
+Both drive compose on the same stack, and two at once break it: an Update
+now once handed a release to its one-off while a host ran the install
+again, both recreated stadeum-ui, the install's `up` stopped on Docker's
+"removal of container … is already in progress", and the box was left with
+its services created but not started. So before the install writes the
+stack files, it:
+
+1. waits for any one-off ops container (`compose run`: a release's
+   hand-over, or a command someone ran) to end;
+2. stops the ops service, which finishes what it is doing first (above);
+3. looks again, since a hand-over brings up a new ops;
+4. removes what a compose up cut short left: the container it was
+   recreating, under a temporary name (`<12 hex>_stadeum-strut-1`), made and
+   never started. The next up takes it for the service and fails on it
+   ("has no healthcheck configured"), so a run after an interrupted one
+   would not recover by itself.
+
+It writes the files, `.env` and, on a restore, the volumes, then brings the
+rest of the stack up and ops last, so ops's first pass starts no update or
+backup while the install's `up` still waits for health. A run that ends
+before that (DNS not pointing here yet, a restore refused, a prepare) starts
+the ops it stopped again. An ops from before this has no handler for the
+stop: Docker kills it after 10 s, as compose itself would.
+
 **Answers replaced** (`STADEUM_REPLACE`). Run again, `scripts/install.sh`
 keeps every value `.env` has: a given answer fills only what is missing. A
 host that gives every box the same answers (its sign-in clients, the
@@ -1503,8 +1538,9 @@ curl -fsSL https://raw.githubusercontent.com/stakwork/stadeum/main/scripts/insta
   asked for. A name the run takes no answer for (not an answer at all, or
   a client secret on a box without that client's ID) stops it before the
   stack starts.
-- The run ends in `compose up -d --wait`, as every run does, so the
-  containers whose settings changed are recreated with them.
+- The run ends in `compose up -d --wait` (the rest of the stack, then ops),
+  as every run does, so the containers whose settings changed are
+  recreated with them.
 
 `scripts/install-test.sh` runs the install's settings step on a box's
 `.env`: a re-run keeps every value, and `STADEUM_REPLACE` changes the ones

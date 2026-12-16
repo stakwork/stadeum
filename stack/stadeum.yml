@@ -616,6 +616,12 @@ services:
     image: ghcr.io/stakwork/stadeum-ops:${STADEUM_IMAGE_TAG:-stable}
     labels:
       stadeum.ops.update: stadeum
+    # Stopped (scripts/install.sh stops it before its own compose), ops
+    # finishes the update or backup under way and starts nothing more. Idle,
+    # it goes at once. Past this, Docker kills it. init: node is not PID 1,
+    # so a stop before its handler is set ends it rather than going unheard.
+    stop_grace_period: 10m
+    init: true
     environment:
       SHARED_API_TOKEN: ${SHARED_API_TOKEN}
       STRUT_URL: http://strut:3000
