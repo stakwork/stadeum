@@ -34,10 +34,13 @@
 # last when it is there, and .env; neither is ever written by a release.
 #
 # Re-running it is safe: it writes back the stack files of the release that
-# runs, and starts the stack again with the same .env. It never changes a
-# value .env has, unless STADEUM_REPLACE names it (below), and never re-pulls
-# an image the box has: ops moves those in its nightly window, with a health
-# check and a rollback. A Neo4j version change waits for a yes on the terminal.
+# runs, and starts the stack again with the same .env. It never runs compose
+# beside ops: it waits for a release ops is applying, and stops ops (which
+# finishes an update or a backup first) until the stack is up again. It
+# never changes a value .env has, unless STADEUM_REPLACE names it (below),
+# and never re-pulls an image the box has: ops moves those in its nightly
+# window, with a health check and a rollback. A Neo4j version change waits
+# for a yes on the terminal.
 #
 # Restore onto a new box: save the Backups page's restore kit on it, then
 #
@@ -212,6 +215,47 @@ install_docker() {
   fi
   docker info >/dev/null 2>&1 || die "Docker is installed but its daemon does not answer (systemctl status docker)."
   say "Docker $(docker version --format '{{.Server.Version}}'), compose $(docker compose version --short)"
+}
+
+# --- ops ---
+
+# ops, the box's upkeep, drives compose itself: an update, a backup, a
+# release's hand-over (docs/stack-spec.md, "ops"). Two composes on one stack
+# break it, so this writes the stack files and runs compose only while ops
+# is stopped: it waits for any one-off ops container (a release being
+# applied) to end, then stops the ops service, which first finishes what it
+# is doing (its stop_grace_period). start() brings ops up last; a run that
+# ends before that starts again the ops it stopped.
+ops_containers() {
+  docker ps --format '{{.Names}}' --filter label=com.docker.compose.project=stadeum \
+    --filter label=com.docker.compose.service=ops --filter "label=com.docker.compose.oneoff=$1"
+}
+
+quiet_ops() {
+  local oneoff ops
+  while :; do
+    oneoff=$(ops_containers True)
+    if [ -n "$oneoff" ]; then
+      say "waiting for ${oneoff//$'\n'/ } to end: ops is applying a release, or a command someone ran"
+      # shellcheck disable=SC2086 # one name a line
+      docker wait $oneoff >/dev/null 2>&1 || sleep 5
+      continue
+    fi
+    ops=$(ops_containers False)
+    [ -n "$ops" ] || return 0
+    say "stopping ops while this runs: it finishes what it is doing first"
+    STOPPED_OPS=$ops
+    # shellcheck disable=SC2086
+    docker stop $ops >/dev/null || die "could not stop ops ($ops)"
+  done
+}
+
+# On the way out: the ops quiet_ops stopped runs again, unless start() has
+# brought it up already.
+restart_ops() {
+  [ -n "${STOPPED_OPS:-}" ] || return 0
+  # shellcheck disable=SC2086
+  docker start $STOPPED_OPS >/dev/null 2>&1 || say "ops did not start again: $(compose_cmd) up -d ops"
 }
 
 # --- The release ---
@@ -789,12 +833,19 @@ prepare() {
 }
 
 start() {
+  local rest
   step "Stack"
   pull_images
   neo4j_guard
   say "starting: the first start seeds the graph and fetches strut's models, a few minutes"
-  compose up -d --wait ||
+  # ops last: its first pass must not start an update or a backup while
+  # this up still waits for the rest.
+  rest=$(compose config --services | grep -vx ops) || die "the compose files do not read (above)"
+  # shellcheck disable=SC2086 # one service a line
+  compose up -d --wait $rest ||
     die "the stack did not come up healthy. See: $(compose_cmd) ps (then … logs <service>)"
+  compose up -d --wait ops || die "ops did not start. See: $(compose_cmd) logs ops"
+  STOPPED_OPS=""
 }
 
 # Caddy on this machine answers NAME with a trusted certificate.
@@ -871,6 +922,9 @@ main() {
     die "STADEUM_PREPARE and STADEUM_RESTORE together: a restore starts stadeum. Prepare first, then run again with STADEUM_RESTORE alone."
   fi
   install_docker
+  trap restart_ops EXIT
+  trap 'exit 130' INT TERM
+  quiet_ops
   put_release
   if [ "${STADEUM_PREPARE:-}" = 1 ]; then
     prepare

@@ -273,6 +273,24 @@ describe("the loop and a release", () => {
     expect(stack.tags.get("ghcr.io/stakwork/stadeum-ops:stable")).toBe("sha256:ops-2");
   });
 
+  it("Upgrade Neo4j, stopped during the backup before it: nothing moves, and the admin confirms again", async () => {
+    const { ops, stack, stadeum, restic } = loop();
+    stack.release("sha256:ops-2", neo4jRelease(), "sha256:ui-2");
+    stadeum.current = settings({ backups: destination, requests: [{ id: "n3", kind: "confirm", target: "neo4j:5.26.40", at: "2026-11-05T11:59:00Z" }] });
+    const backup = restic.backup.bind(restic);
+    restic.backup = async (paths, host, tag) => {
+      ops.stop();
+      return backup(paths, host, tag);
+    };
+    await ops.tick();
+    expect(stack.calls.some((c) => c.startsWith("spawn"))).toBe(false);
+    expect(stack.tags.get("ghcr.io/stakwork/stadeum-ops:stable")).toBe("sha256:ops-1");
+    expect(stadeum.events.map((e) => [e.kind, e.outcome, e.detail])).toEqual([
+      ["backup", "ok", expect.any(String)],
+      ["update", "skipped", "Not upgraded: ops was stopped after the backup before it. Confirm it again."],
+    ]);
+  });
+
   it("does not upgrade Neo4j without a backup destination, or when the backup fails", async () => {
     const { ops, stack, stadeum, restic } = loop();
     stack.release("sha256:ops-2", neo4jRelease(), "sha256:ui-2");

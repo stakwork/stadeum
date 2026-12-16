@@ -94,10 +94,22 @@ async function main(argv: string[]): Promise<number> {
       const beat = () => writeFileSync(HEARTBEAT, new Date().toISOString());
       beat();
       setInterval(beat, 15_000);
-      for (;;) {
+      // `docker stop` (scripts/install.sh, before its own compose): finish
+      // what is under way, start nothing more, and go, within the service's
+      // stop_grace_period. Without this, Docker kills it mid-update.
+      const stopped = new AbortController();
+      process.once("SIGTERM", () => {
+        log("stopping: once what is under way is done");
+        ops.stop();
+        stopped.abort();
+      });
+      while (!stopped.signal.aborted) {
         await ops.tick().catch((err) => log(`tick failed: ${errorText(err)}`));
-        await sleep(TICK_MS);
+        await sleep(TICK_MS, undefined, { signal: stopped.signal }).catch(() => undefined);
       }
+      await ops.flush();
+      log("stopped");
+      return 0;
     }
     case "check": {
       await ops.look();
