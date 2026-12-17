@@ -2,7 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const box = vi.hoisted(() => ({
-  options: { microsoft: false, google: false, dev: false },
+  options: { microsoft: false, google: false, peel: false, dev: false } as {
+    microsoft: boolean;
+    google: boolean;
+    peel?: boolean;
+    dev: boolean;
+  },
   passwords: false,
 }));
 // next-auth's entry imports next/server, which vitest's node env cannot resolve; the page needs only its error classes.
@@ -127,6 +132,20 @@ describe("the sign-in page", () => {
     expect(html).toContain("Pod dev sign-in");
     expect(html).toContain("Turn on the Dev switch");
     expect(html).toContain("test@example.com");
+  });
+
+  it("places Continue with Peel directly below Continue with Google, secondary when Google is configured and primary when alone", async () => {
+    box.options = { microsoft: false, google: true, peel: true, dev: false };
+    const html = await page();
+    const google = button(html, "Continue with Google");
+    const peelBtn = button(html, "Continue with Peel");
+    expect(html.indexOf("Continue with Google")).toBeLessThan(html.indexOf("Continue with Peel"));
+    expect(dark(google)).toBe(true);
+    expect(dark(peelBtn)).toBe(false);
+
+    box.options = { microsoft: false, google: false, peel: true, dev: false };
+    const peelOnly = await page();
+    expect(dark(button(peelOnly, "Continue with Peel"))).toBe(true);
   });
 
   it("tells the user to enter any email in a pod when no admin email is set", async () => {

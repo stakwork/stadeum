@@ -6,19 +6,42 @@ import { normaliseEmail } from "@/lib/access";
 import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
 import { makePasswordLink } from "@/lib/password";
-import { isRole } from "@/lib/roles";
+import { parsePeelPubkey, shortPubkey, sphinxAccount } from "@/lib/peel-key";
+import { isRole, type Role } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { forgetLinks, linksOf } from "@/lib/stadeums";
-import { deleteDelegation, listAccounts, unlinkAccount } from "@/lib/strut/client";
+import { deleteDelegation, linkAccount, listAccounts, lookupAccount, unlinkAccount } from "@/lib/strut/client";
 
 export type FormState = { ok?: string; error?: string };
 
 export async function invite(_prev: FormState, form: FormData): Promise<FormState> {
   const me = await requireAdmin();
-  const email = normaliseEmail(String(form.get("email") ?? ""));
   const role = form.get("role");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: "That doesn't look like an email address." };
   if (!isRole(role)) return { error: "Choose Admin or Member." };
+
+  const method = String(form.get("method") ?? "email");
+  if (method === "peel") {
+    const peelPubkey = parsePeelPubkey(String(form.get("peelPubkey") ?? ""));
+    if (!peelPubkey) return { error: "Enter a 66-hex Peel pubkey (starting with 02 or 03) or full Sphinx address." };
+    if (await db.user.findUnique({ where: { peelPubkey } })) {
+      return { error: `Peel key ${shortPubkey(peelPubkey)} is already a member.` };
+    }
+    const existingLink = await lookupAccount(sphinxAccount(peelPubkey)).catch(() => null);
+    if (existingLink && existingLink !== "unsupported" && existingLink.linked) {
+      const existingUser = await db.user.findUnique({ where: { actor: existingLink.actor } });
+      if (existingUser) return { error: `Peel key ${shortPubkey(peelPubkey)} is already linked to a member.` };
+    }
+    await db.invite.upsert({
+      where: { peelPubkey },
+      create: { peelPubkey, role, invitedById: me.id },
+      update: { role, invitedById: me.id, acceptedAt: null, createdAt: new Date() },
+    });
+    revalidatePath("/members");
+    return { ok: `Invited Peel ${shortPubkey(peelPubkey)}.` };
+  }
+
+  const email = normaliseEmail(String(form.get("email") ?? ""));
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: "That doesn't look like an email address." };
   if (await db.user.findUnique({ where: { email } })) return { error: `${email} is already a member.` };
   await db.invite.upsert({
     where: { email },
@@ -35,7 +58,7 @@ export async function revokeInvite(form: FormData) {
   if (invite) {
     // Its password link goes with it, or the link would still let the person in.
     await db.$transaction([
-      db.passwordLink.deleteMany({ where: { email: invite.email } }),
+      ...(invite.email ? [db.passwordLink.deleteMany({ where: { email: invite.email } })] : []),
       db.invite.deleteMany({ where: { id: invite.id, acceptedAt: null } }),
     ]);
   }
@@ -53,8 +76,9 @@ export async function passwordLink(kind: "member" | "invite", id: string): Promi
     kind === "member"
       ? await db.user.findUnique({ where: { id }, select: { email: true } })
       : await db.invite.findFirst({ where: { id, acceptedAt: null }, select: { email: true } });
-  const url = row && (await makePasswordLink(row.email));
-  return url ? { email: row.email, url } : { error: "No link can be made for this person." };
+  const email = row?.email;
+  const url = email && (await makePasswordLink(email));
+  return email && url ? { email, url } : { error: "No link can be made for this person." };
 }
 
 export async function changeRole(form: FormData) {
@@ -63,8 +87,9 @@ export async function changeRole(form: FormData) {
   const role = form.get("role");
   if (!isRole(role)) return;
   const changed = await setRole(me, id, role);
-  // Their Peel's link keeps the role it was made with: unlinked, they link again as the new one.
-  if (changed.user) await unlinkPeel(changed.user.actor);
+  // Update their Peel link role in place via POST /people/accounts so Peel-only
+  // members are never locked out; fall back to unlink only on older Struts (404).
+  if (changed.user) await syncPeelRole(changed.user.actor, role);
   revalidatePath("/members");
 }
 
@@ -88,11 +113,27 @@ export async function removeMember(form: FormData) {
 }
 
 /**
+ * Update the role on every account linked to `actor` in strut in place
+ * (`POST /people/accounts`). Only falls back to unlinking on an older strut
+ * that does not implement `POST /people/accounts` (404 `"unsupported"`).
+ */
+async function syncPeelRole(actor: string, role: Role) {
+  const warn = (err: unknown) =>
+    console.warn(`[members] could not update ${actor}'s Peel role: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+  const links = await listAccounts(actor).catch(warn);
+  if (!Array.isArray(links)) return;
+  for (const { account } of links) {
+    const updated = await linkAccount(actor, account, { role }).catch(warn);
+    if (updated === "unsupported") {
+      await unlinkAccount(actor, account).catch(warn);
+    }
+  }
+}
+
+/**
  * Unlink every account linked to the person in strut (their Peel, strut
- * specs/API.md §13.6), as them. Strut keeps the role a link was made with
- * (stakwork/strut#1362), so a role change or a removal ends it, and the
- * token Peel holds with it. Best-effort, like the delegation: a strut that
- * fails never fails the change.
+ * specs/API.md §13.6), as them. Best-effort, like the delegation: a strut
+ * that fails never fails the removal.
  */
 async function unlinkPeel(actor: string) {
   const warn = (err: unknown) =>

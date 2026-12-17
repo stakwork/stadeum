@@ -72,6 +72,22 @@ async function password(form: FormData) {
   }
 }
 
+async function peel(form: FormData) {
+  "use server";
+  try {
+    await signIn("peel", {
+      ticket: String(form.get("ticket") ?? ""),
+      redirectTo: landing(form),
+    });
+  } catch (err) {
+    if (!(err instanceof AuthError)) throw err;
+    const query = new URLSearchParams({ error: "SignInFailed" });
+    const next = safeNext(form.get("next"));
+    if (next && next !== "/") query.set("next", next);
+    redirect(`/signin?${query}`);
+  }
+}
+
 async function dev(form: FormData) {
   "use server";
   if (!(await signInOptions()).dev) redirect(signInHref(form.get("next")));
@@ -84,7 +100,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   if (await currentUser()) redirect(next ?? "/");
   const options = await signInOptions();
   const hasPasswords = await passwordsInUse();
-  const hasOtherMethods = options.microsoft || options.google || hasPasswords;
+  const hasOtherMethods = options.microsoft || options.google || !!options.peel || hasPasswords;
   const podDevHint = env.pod() && options.dev;
   const adminEmail = env.adminEmail();
   const message = error
@@ -122,6 +138,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           <SignInChoices
             microsoft={options.microsoft ? microsoft : undefined}
             google={options.google ? google : undefined}
+            peel={options.peel ? peel : undefined}
+            orgName={env.orgName()}
             password={hasPasswords ? password : undefined}
             dev={dev}
             devAvailable={options.dev}

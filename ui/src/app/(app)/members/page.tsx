@@ -6,6 +6,7 @@ import { env } from "@/lib/env";
 import { absoluteTime } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { LINK_DAYS } from "@/lib/password";
+import { personLabel, personSecondary, shortPubkey } from "@/lib/peel-key";
 import { isRole, roleLabel, type Role } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { InviteForm, RowMenu } from "./forms";
@@ -79,7 +80,8 @@ export default async function MembersPage() {
               const ready = status === "fresh" || status === "pushed";
               // You can't change yourself, and the last admin stays (lib/members.ts enforces both).
               const editable = u.id !== me.id && isRole(u.role) && !(u.role === "admin" && admins <= 1);
-              const name = u.name || u.email;
+              const name = personLabel(u);
+              const secondary = personSecondary(u);
               return (
                 <tr key={u.id} className="border-t border-rule-soft">
                   <td className={td}>
@@ -88,7 +90,7 @@ export default async function MembersPage() {
                         {name}
                         {u.id === me.id && <span className="ml-2 text-[12px] font-normal text-ink-3">you</span>}
                       </span>
-                      {u.name && <span className="text-[13px] text-ink-3">{u.email}</span>}
+                      {secondary && <span className="text-[13px] text-ink-3">{secondary}</span>}
                     </div>
                   </td>
                   <td className={td}>{isRole(u.role) ? roleLabel[u.role] : u.role}</td>
@@ -112,22 +114,29 @@ export default async function MembersPage() {
                 </tr>
               );
             })}
-            {invites.map((i) => (
-              <tr key={i.id} className="border-t border-rule-soft text-ink-3">
-                <td className={td}>
-                  <div className="flex flex-col gap-0.5">
-                    <span>{i.email}</span>
-                    <span className="text-[13px]">Invited, not signed in yet</span>
-                  </div>
-                </td>
-                <td className={td}>{isRole(i.role) ? roleLabel[i.role] : i.role}</td>
-                <td className={`${td} text-[13px]`}>—</td>
-                <td className={`${td} text-right`}>—</td>
-                <td className="px-3 py-2">
-                  <RowMenu kind="invite" id={i.id} email={i.email} linkDays={LINK_DAYS} />
-                </td>
-              </tr>
-            ))}
+            {invites.map((i) => {
+              const inviteLabel = i.email ?? (i.peelPubkey ? shortPubkey(i.peelPubkey) : "Unknown");
+              return (
+                <tr key={i.id} className="border-t border-rule-soft text-ink-3">
+                  <td className={td}>
+                    <div className="flex flex-col gap-0.5">
+                      <span title={i.peelPubkey ?? undefined} className={i.email ? undefined : "font-mono text-[13px]"}>
+                        {inviteLabel}
+                      </span>
+                      <span className="text-[13px]">
+                        {i.email ? "Invited, not signed in yet" : "Invited via Peel, not signed in yet"}
+                      </span>
+                    </div>
+                  </td>
+                  <td className={td}>{isRole(i.role) ? roleLabel[i.role] : i.role}</td>
+                  <td className={`${td} text-[13px]`}>—</td>
+                  <td className={`${td} text-right`}>—</td>
+                  <td className="px-3 py-2">
+                    <RowMenu kind="invite" id={i.id} label={inviteLabel} hasEmail={!!i.email} linkDays={LINK_DAYS} />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

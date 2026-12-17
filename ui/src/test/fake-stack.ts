@@ -466,7 +466,7 @@ export interface FakeState {
   /** Sign-in tickets strut minted: who each signs in, as what, by what name, until when, whether spent. */
   tickets: Map<string, { actor: string; role: "admin" | "member"; name?: string; exp: number; used: boolean }>;
   /** The accounts linked to people (strut's `people.db` `accounts`), by `<kind>:<key>`: one person each, and the link as strut lists it. */
-  accounts: Map<string, { actor: string; link: AccountLink }>;
+  accounts: Map<string, { actor: string; role?: "admin" | "member"; link: AccountLink }>;
   /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, the role the host sent (none: strut's member), until when (ms), whether Peel spent it. */
   linkChallenges: Map<string, { actor: string; role?: "admin" | "member"; exp: number; used: boolean }>;
   /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
@@ -1387,15 +1387,64 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    */
   function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
     if (state.accountsMissing) return send(res, 404, { error: "not found" });
+    const m = req.method;
+    if (path === "/people/accounts/lookup" && m === "GET") {
+      const parsed = new URL(req.url ?? path, "http://127.0.0.1");
+      const raw = parsed.searchParams.get("account") ?? "";
+      const account = raw.trim().toLowerCase();
+      if (!/^sphinx:0[23][0-9a-f]{64}$/.test(account) && !/^[a-z]+:\S+$/.test(account)) {
+        return send(res, 400, { error: `"${raw}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      if (account.startsWith("sphinx:") && !/^sphinx:0[23][0-9a-f]{64}$/.test(account)) {
+        return send(res, 400, { error: `"${raw}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      const entry = state.accounts.get(account);
+      if (!entry) return send(res, 200, { linked: false });
+      return send(res, 200, {
+        linked: true,
+        actor: entry.actor,
+        ...(entry.role === "admin" ? { role: "admin" } : {}),
+        ...(entry.link.name ? { name: entry.link.name } : {}),
+        ...(entry.link.address ? { address: entry.link.address } : {}),
+        at: entry.link.at,
+      });
+    }
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
     if (!actor) return send(res, 400, { error: "a person's accounts need x-strut-actor beside the key" });
-    const m = req.method;
     if (path === "/people/accounts" && m === "GET") {
       const links = [...state.accounts.values()]
         .filter((a) => a.actor === actor)
         .map((a) => a.link)
         .sort((a, b) => b.at - a.at);
       return send(res, 200, { links });
+    }
+    if (path === "/people/accounts" && m === "POST") {
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return send(res, 400, { error: "the body is JSON: { account, role?, name?, address? }" });
+      }
+      const rawAccount = typeof body.account === "string" ? body.account.trim().toLowerCase() : "";
+      const mSphinx = /^sphinx:(0[23][0-9a-f]{64})$/.exec(rawAccount);
+      if (!mSphinx) {
+        return send(res, 400, { error: `"${rawAccount}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      const role = body.role ?? "member";
+      if (role !== "admin" && role !== "member") {
+        return send(res, 400, { error: 'role must be "admin" or "member"' });
+      }
+      const held = state.accounts.get(rawAccount);
+      if (held && held.actor !== actor) {
+        return send(res, 409, { error: `linked_elsewhere: ${rawAccount} is linked to another person here` });
+      }
+      const link: AccountLink = {
+        account: rawAccount,
+        kind: "sphinx",
+        key: mSphinx[1]!,
+        ...(body.name !== undefined ? (typeof body.name === "string" && body.name ? { name: body.name } : {}) : held?.link.name ? { name: held.link.name } : {}),
+        ...(body.address !== undefined ? (typeof body.address === "string" && body.address ? { address: body.address } : {}) : held?.link.address ? { address: held.link.address } : {}),
+        at: Date.now(),
+      };
+      state.accounts.set(rawAccount, { actor, ...(role === "admin" ? { role: "admin" } : {}), link });
+      return send(res, 200, { link });
     }
     if (path === "/people/accounts/challenge" && m === "POST") {
       const role = body?.role;
@@ -1439,6 +1488,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     c.used = true;
     state.accounts.set(account, {
       actor: c.actor,
+      ...(c.role === "admin" ? { role: "admin" as const } : {}),
       link: {
         account,
         kind: "sphinx",

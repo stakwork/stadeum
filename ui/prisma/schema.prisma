@@ -10,11 +10,13 @@ datasource db {
 /// A person who can sign in. The first one becomes admin.
 model User {
   id        String   @id @default(cuid())
-  email     String   @unique
+  email     String?  @unique
+  /// Normalized lowercase 66-hex compressed secp256k1 pubkey, when this person signs in with Peel.
+  peelPubkey String? @unique
   name      String?
   /// admin | member (lib/roles.ts)
   role      String   @default("member")
-  /// Stable Strut actor and Bifrost customer name: `<email-local>-<id>`.
+  /// Stable Strut actor and Bifrost customer name: `<email-local>-<id>` or `peel-<8-hex>-<id>`.
   actor     String   @unique
   createdAt DateTime @default(now())
   lastSeenAt DateTime?
@@ -31,7 +33,9 @@ model User {
 
 model Invite {
   id          String    @id @default(cuid())
-  email       String    @unique
+  email       String?   @unique
+  /// Normalized lowercase 66-hex compressed secp256k1 pubkey, for a Peel invite.
+  peelPubkey  String?   @unique
   role        String    @default("member")
   invitedById String?
   invitedBy   User?     @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)

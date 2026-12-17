@@ -28,7 +28,7 @@ async function rememberRejected(masked: string) {
  * normalised on `user`), else the sign-in page's redirect.
  */
 export async function checkSignIn(
-  user: { email?: string | null; name?: string | null },
+  user: { id?: string; email?: string | null; name?: string | null },
   email: string | null,
   provider: string | undefined,
 ): Promise<true | string> {
@@ -49,6 +49,7 @@ export async function checkSignIn(
     await rememberRejected(masked);
     return "/signin?error=NotInvited";
   }
+  user.id = admitted.user.id;
   user.email = admitted.user.email;
   // Never blocks or fails the sign-in; the person's page shows the outcome.
   void ensureDelegation(admitted.user).catch((err) =>

@@ -1,3 +1,4 @@
+import { bootstrapAdminPeel } from "@/lib/access";
 import { allowProviderModels, applyModels } from "@/lib/models/apply";
 import { applyGivenProviders, recheckGivenFederation } from "@/lib/models/providers";
 import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
@@ -54,6 +55,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     await applyGivenBackup().catch(warn("given backup destination"));
     await sweepGrantKeys().catch(warn("expired grant keys"));
     await namePublisher().catch(warn("publisher name"));
+    await bootstrapAdminPeel().catch(warn("initial Peel admin"));
   };
   /** Each minute until `check` says it is settled, at most `left` times. */
   const recheck = (what: string, check: () => Promise<boolean>, left = RECHECKS) => {
@@ -66,7 +68,9 @@ if (process.env.STADEUM_RENEWAL !== "0") {
   const first = () => {
     recheck("given federation", recheckGivenFederation);
     recheck("publisher name", namePublisher);
+    recheck("initial Peel admin", bootstrapAdminPeel);
   };
+  void bootstrapAdminPeel().catch(warn("initial Peel admin"));
   setTimeout(() => tick().then(links).then(first), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
   setInterval(links, HOUR_MS).unref?.();

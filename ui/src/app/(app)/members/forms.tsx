@@ -9,14 +9,63 @@ import { changeRole, invite, passwordLink, removeMember, revokeInvite, type Form
 
 export function InviteForm({ domainNote, placeholderDomain }: { domainNote?: React.ReactNode; placeholderDomain: string }) {
   const [state, action] = useActionState<FormState, FormData>(invite, {});
+  const [method, setMethod] = useState<"email" | "peel">("email");
+
   return (
     <form action={action} className="flex flex-wrap items-end gap-3 rounded-[14px] border border-rule bg-surface p-5 md:p-6">
-      <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1.5">
-        <label htmlFor="invite-email" className="text-[13px] font-medium text-ink">
-          Invite by email
-        </label>
-        <input id="invite-email" name="email" type="email" required placeholder={`name@${placeholderDomain}`} className={fieldClass} />
+      <div className="flex basis-full items-center gap-2">
+        <div role="radiogroup" aria-label="Invite method" className="inline-flex rounded-lg border border-rule bg-raised p-0.5 text-[13px]">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={method === "email"}
+            onClick={() => setMethod("email")}
+            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+              method === "email" ? "bg-surface text-ink shadow-xs" : "text-ink-3 hover:text-ink"
+            }`}
+          >
+            Email
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={method === "peel"}
+            onClick={() => setMethod("peel")}
+            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+              method === "peel" ? "bg-surface text-ink shadow-xs" : "text-ink-3 hover:text-ink"
+            }`}
+          >
+            Peel pubkey
+          </button>
+        </div>
+        <input type="hidden" name="method" value={method} />
       </div>
+
+      {method === "email" ? (
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1.5">
+          <label htmlFor="invite-email" className="text-[13px] font-medium text-ink">
+            Invite by email
+          </label>
+          <input id="invite-email" name="email" type="email" required placeholder={`name@${placeholderDomain}`} className={fieldClass} />
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1.5">
+          <label htmlFor="invite-peel" className="text-[13px] font-medium text-ink">
+            Invite by Peel pubkey
+          </label>
+          <input
+            id="invite-peel"
+            name="peelPubkey"
+            type="text"
+            required
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="02… (66-hex pubkey or full Sphinx address)"
+            className={`${fieldClass} font-mono text-[13px]`}
+          />
+        </div>
+      )}
+
       <div className="flex flex-[0_1_160px] flex-col gap-1.5">
         <label htmlFor="invite-role" className="text-[13px] font-medium text-ink">
           Role
@@ -32,6 +81,8 @@ export function InviteForm({ domainNote, placeholderDomain }: { domainNote?: Rea
           <span className="text-warn">{state.error}</span>
         ) : state.ok ? (
           <span className="text-ok">{state.ok}</span>
+        ) : method === "peel" ? (
+          "Creates a pending invite. Their account and Peel link are created on their first Peel sign-in."
         ) : (
           domainNote
         )}
@@ -86,7 +137,7 @@ function PasswordLinkModal({ email, url, days, onClose }: { email: string; url: 
 export function RowMenu(
   props: (
     | { kind: "member"; id: string; name: string; role: Role; /** They sign in with a password, so a link can give them a new one. */ hasPassword: boolean }
-    | { kind: "invite"; id: string; email: string }
+    | { kind: "invite"; id: string; label: string; hasEmail: boolean }
   ) & {
     /** How long a password link works, in days. */
     linkDays: number;
@@ -139,7 +190,7 @@ export function RowMenu(
     };
   }, [open]);
 
-  const label = props.kind === "member" ? `Options for ${props.name}` : `Options for the invite to ${props.email}`;
+  const label = props.kind === "member" ? `Options for ${props.name}` : `Options for the invite to ${props.label}`;
   const item = "flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-ink hover:bg-raised";
   const linkItem = (
     <>
@@ -179,7 +230,7 @@ export function RowMenu(
       >
         {props.kind === "invite" ? (
           <>
-            {linkItem}
+            {props.hasEmail && linkItem}
             <form action={revokeInvite} onSubmit={() => setOpen(false)}>
               <input type="hidden" name="id" value={props.id} />
               <button type="submit" role="menuitem" className={item}>

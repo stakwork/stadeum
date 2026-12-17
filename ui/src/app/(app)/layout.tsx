@@ -2,6 +2,7 @@ import { Suspense } from "react";
 
 import { CallProvider } from "@/components/call";
 import { describeDelegation } from "@/components/delegation";
+import { personLabel, personSecondary } from "@/lib/peel-key";
 import { Rail } from "@/components/rail";
 import { VisibleViewport } from "@/components/visible-viewport";
 import { adminApps, listApps, railApps } from "@/lib/apps";
@@ -38,8 +39,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           apps={rail.apps.filter((a) => !a.assistant).map((a) => ({ title: a.title, href: a.href }))}
           admin={isAdmin(user.role)}
           person={{
-            name: user.name || user.email,
-            email: user.email,
+            name: personLabel(user),
+            email: personSecondary(user) ?? "",
             role: isRole(user.role) ? roleLabel[user.role] : user.role,
             tone: access.tone,
             state: access.label,

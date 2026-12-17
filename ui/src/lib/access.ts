@@ -4,17 +4,20 @@ import type { User } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { buildActor } from "@/lib/mothership/actor";
-import { isRole, type Role } from "@/lib/roles";
+import { parsePeelPubkey, sphinxAccount } from "@/lib/peel-key";
+import { isAdmin, isRole, type Role } from "@/lib/roles";
+import { linkAccount, StrutHttpError } from "@/lib/strut/client";
 
 /**
  * Who may sign in. Existing people always; otherwise, in order: the first
- * admin (becomes admin), an invited email (the invite's role), an
- * allowlisted domain (member). Everyone else is refused.
+ * admin (becomes admin), an invited email or Peel pubkey (the invite's role),
+ * or an allowlisted email domain (member). Everyone else is refused.
  *
- * The first admin is the person `STADEUM_ADMIN_EMAIL` names, while the box
- * has no admin; with none named, the very first person to sign in. A box
- * whose name is public before its admin arrives names them, so the first
- * stranger through the door is not it.
+ * The first admin is the person `STADEUM_ADMIN_EMAIL` and/or
+ * `STADEUM_ADMIN_PEEL_PUBKEY` names, while the box has no admin; with
+ * neither named, the very first person to sign in. A box whose name is
+ * public before its admin arrives names them, so the first stranger through
+ * the door is not it.
  */
 
 export const normaliseEmail = (e: string) => e.trim().toLowerCase();
@@ -43,9 +46,11 @@ export async function admit(rawEmail: string, name?: string | null): Promise<Adm
 
     let role: Role | null = null;
     const invite = await tx.invite.findUnique({ where: { email } });
-    const named = env.adminEmail();
-    const firstAdmin = named
-      ? email === named && (await tx.user.count({ where: { role: "admin" } })) === 0
+    const namedEmail = env.adminEmail();
+    const namedPeel = env.adminPeelPubkey();
+    const hasNamedAdmin = !!(namedEmail || namedPeel);
+    const firstAdmin = hasNamedAdmin
+      ? !!namedEmail && email === namedEmail && (await tx.user.count({ where: { role: "admin" } })) === 0
       : (await tx.user.count()) === 0;
     if (firstAdmin) role = "admin";
     else if (invite && !invite.acceptedAt) role = isRole(invite.role) ? invite.role : "member";
@@ -53,10 +58,123 @@ export async function admit(rawEmail: string, name?: string | null): Promise<Adm
     if (!role) return { user: null, reason: "not-invited" as const };
 
     const id = newUserId();
+    const peelPubkey = firstAdmin && namedPeel ? namedPeel : null;
     const user = await tx.user.create({
-      data: { id, email, name: name ?? null, role, actor: buildActor(email, id), lastSeenAt: new Date() },
+      data: { id, email, peelPubkey, name: name ?? null, role, actor: buildActor(email, id, peelPubkey), lastSeenAt: new Date() },
     });
     if (invite) await tx.invite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } });
     return { user, created: true };
   });
+}
+
+export type AdmitPeelResult =
+  | { user: User; created: boolean; inviteId?: string }
+  | { user: null; reason: "not-invited" | "invalid-pubkey" };
+
+/**
+ * Admit a person by their verified Peel pubkey (66-hex compressed secp256k1).
+ * Matches an existing `User.peelPubkey`, the named `STADEUM_ADMIN_PEEL_PUBKEY`
+ * initial admin (or first-ever user when no admin is named), or a pending Peel
+ * invite. Existing email users linked in Strut are resolved before calling this.
+ */
+export async function admitPeel(rawPubkey: string, name?: string | null): Promise<AdmitPeelResult> {
+  const pubkey = parsePeelPubkey(rawPubkey);
+  if (!pubkey) return { user: null, reason: "invalid-pubkey" };
+
+  return db.$transaction(async (tx) => {
+    const existing = await tx.user.findUnique({ where: { peelPubkey: pubkey } });
+    if (existing) {
+      const user = await tx.user.update({
+        where: { id: existing.id },
+        data: { lastSeenAt: new Date(), ...(name && !existing.name ? { name } : {}) },
+      });
+      return { user, created: false };
+    }
+
+    let role: Role | null = null;
+    const invite = await tx.invite.findUnique({ where: { peelPubkey: pubkey } });
+    const namedEmail = env.adminEmail();
+    const namedPeel = env.adminPeelPubkey();
+    const hasNamedAdmin = !!(namedEmail || namedPeel);
+    const firstAdmin = hasNamedAdmin
+      ? !!namedPeel && pubkey === namedPeel && (await tx.user.count({ where: { role: "admin" } })) === 0
+      : (await tx.user.count()) === 0;
+    if (firstAdmin) role = "admin";
+    else if (invite && !invite.acceptedAt) role = isRole(invite.role) ? invite.role : "member";
+    if (!role) return { user: null, reason: "not-invited" as const };
+
+    const id = newUserId();
+    const email = firstAdmin && namedEmail ? namedEmail : null;
+    const user = await tx.user.create({
+      data: {
+        id,
+        email,
+        peelPubkey: pubkey,
+        name: name ?? null,
+        role,
+        actor: buildActor(email, id, pubkey),
+        lastSeenAt: new Date(),
+      },
+    });
+    if (invite) await tx.invite.update({ where: { id: invite.id }, data: { acceptedAt: new Date() } });
+    return { user, created: true, ...(invite ? { inviteId: invite.id } : {}) };
+  });
+}
+
+/**
+ * Idempotently bootstrap the initial Peel admin named by `STADEUM_ADMIN_PEEL_PUBKEY`
+ * and register their `sphinx:<pubkey> -> actor` admin link in Strut so they can
+ * sign straight in with Peel on first boot.
+ *
+ * Returns `true` when settled (nothing to do, linked, or Strut returned 404/409),
+ * or `false` when Strut was unreachable so the startup recheck loop retries.
+ */
+export async function bootstrapAdminPeel(): Promise<boolean> {
+  const pubkey = env.adminPeelPubkey();
+  if (!pubkey) return true;
+
+  const namedEmail = env.adminEmail();
+  const admin = await db.$transaction(async (tx) => {
+    const byPubkey = await tx.user.findUnique({ where: { peelPubkey: pubkey } });
+    if (byPubkey) return byPubkey;
+
+    if (namedEmail) {
+      const byEmail = await tx.user.findUnique({ where: { email: namedEmail } });
+      if (byEmail && byEmail.role === "admin") {
+        return byEmail.peelPubkey
+          ? byEmail
+          : tx.user.update({ where: { id: byEmail.id }, data: { peelPubkey: pubkey } });
+      }
+    }
+
+    if ((await tx.user.count({ where: { role: "admin" } })) > 0) return null;
+
+    const id = newUserId();
+    return tx.user.create({
+      data: {
+        id,
+        email: namedEmail ?? null,
+        peelPubkey: pubkey,
+        role: "admin",
+        actor: buildActor(namedEmail ?? null, id, pubkey),
+      },
+    });
+  });
+
+  if (!admin || admin.peelPubkey !== pubkey) return true;
+
+  try {
+    await linkAccount(admin.actor, sphinxAccount(pubkey), {
+      role: isAdmin(admin.role) ? "admin" : "member",
+      ...(admin.name ? { name: admin.name } : {}),
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof StrutHttpError && err.status === 409) {
+      console.warn(`[bootstrap] initial Peel admin key is already linked to another actor in Strut: ${err.detail ?? err.message}`);
+      return true;
+    }
+    console.warn(`[bootstrap] could not register initial Peel admin in Strut: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
 }

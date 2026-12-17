@@ -6,7 +6,9 @@ import { accountChallenge, listAccounts } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 // Who is signed in: the session's person is the only one the page and its actions act as.
-const who = vi.hoisted(() => ({ user: null as null | { id: string; name: string | null; email: string; role: string; actor: string } }));
+const who = vi.hoisted(() => ({
+  user: null as null | { id: string; name: string | null; email: string | null; peelPubkey?: string | null; role: string; actor: string },
+}));
 vi.mock("@/lib/session", () => ({ requireUser: async () => who.user, currentUser: async () => who.user }));
 vi.mock("@/auth", () => ({ auth: async () => null, signOut: async () => undefined }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
@@ -98,6 +100,21 @@ describe("Remove", () => {
     await removeAccount(form({ account: "not an account" }));
     fake.state.down.strut = true;
     await removeAccount(form({ account: `sphinx:${KEY_A}` }));
+  });
+
+  it("blocks unlinking the last Peel link for a Peel-only user, but allows it when they have a second Peel link", async () => {
+    const PEEL_ONLY = { id: "u-peel", name: "Peel User", email: null, peelPubkey: KEY_A, role: "member", actor: "peel-02a1a1a1-u-peel" };
+    who.user = PEEL_ONLY;
+    await linked(PEEL_ONLY.actor, KEY_A);
+
+    // Last Peel link with no email: blocked.
+    await removeAccount(form({ account: `sphinx:${KEY_A}` }));
+    expect(await listAccounts(PEEL_ONLY.actor)).toHaveLength(1);
+
+    // With a second Peel link, unlinking one is allowed.
+    await linked(PEEL_ONLY.actor, KEY_B);
+    await removeAccount(form({ account: `sphinx:${KEY_B}` }));
+    expect(await listAccounts(PEEL_ONLY.actor)).toHaveLength(1);
   });
 });
 

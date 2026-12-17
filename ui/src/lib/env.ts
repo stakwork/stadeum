@@ -1,3 +1,5 @@
+import { parsePeelPubkey } from "@/lib/peel-key";
+
 /**
  * Every setting stadeum-ui reads, in one place. Read at call time (not
  * module load) so tests and phase-2 bootstrap can set env late.
@@ -33,6 +35,8 @@ export const env = {
       .filter(Boolean),
   /** The first admin, named at install: lower-cased, as `admit` compares. */
   adminEmail: () => trimmed("STADEUM_ADMIN_EMAIL")?.toLowerCase(),
+  /** The first admin's Peel pubkey (or full Sphinx address), normalized to 66-hex. */
+  adminPeelPubkey: () => parsePeelPubkey(trimmed("STADEUM_ADMIN_PEEL_PUBKEY")) ?? undefined,
   orgSlug: () => trimmed("STADEUM_ORG_SLUG") ?? "org",
   /**
    * Shown beside the wordmark, on sign-in and to other Stadeums: STADEUM_ORG_NAME,
