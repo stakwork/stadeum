@@ -582,6 +582,7 @@ services:
       STADEUM_DEV_LOGIN: ${STADEUM_DEV_LOGIN:-}
       STADEUM_ALLOWED_DOMAINS: ${STADEUM_ALLOWED_DOMAINS:-}
       STADEUM_ADMIN_EMAIL: ${STADEUM_ADMIN_EMAIL:-}
+      STADEUM_ADMIN_PEEL_PUBKEY: ${STADEUM_ADMIN_PEEL_PUBKEY:-}
       # Model providers the box's host gives (docs/models.md): stadeum-ui
       # alone holds them, and writes them to the gateway.
       STADEUM_MODEL_PROVIDERS: ${STADEUM_MODEL_PROVIDERS:-}

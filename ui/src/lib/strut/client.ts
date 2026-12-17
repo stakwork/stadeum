@@ -1943,6 +1943,69 @@ export async function unlinkAccount(actor: string, account: string): Promise<boo
   return removed === true;
 }
 
+/** Result of `GET /people/accounts/lookup?account=<kind>:<key>`. */
+export type AccountLookup =
+  | { linked: true; actor: string; role?: string; name?: string; address?: string; at: number }
+  | { linked: false }
+  | "unsupported";
+
+/**
+ * `GET /people/accounts/lookup?account=<kind>:<key>` (host-keyed, no actor):
+ * resolves a linked account to its Strut actor and metadata, or `{ linked: false }`.
+ * Returns `"unsupported"` from a strut older than the route (404).
+ */
+export async function lookupAccount(account: string): Promise<AccountLookup> {
+  const path = `/people/accounts/lookup?account=${encodeURIComponent(account)}`;
+  const res = await strutFetch("GET", path);
+  if (res.status === 404) return "unsupported";
+  if (!res.ok) await fail("GET", path, res);
+  const data = (await res.json()) as Partial<{
+    linked: unknown;
+    actor: unknown;
+    role: unknown;
+    name: unknown;
+    address: unknown;
+    at: unknown;
+  }>;
+  if (data.linked === false) return { linked: false };
+  if (data.linked === true && typeof data.actor === "string" && typeof data.at === "number") {
+    return {
+      linked: true,
+      actor: data.actor,
+      ...(typeof data.role === "string" ? { role: data.role } : {}),
+      ...(typeof data.name === "string" ? { name: data.name } : {}),
+      ...(typeof data.address === "string" ? { address: data.address } : {}),
+      at: data.at,
+    };
+  }
+  throw new Error("GET /people/accounts/lookup returned an unexpected body");
+}
+
+/**
+ * `POST /people/accounts` as `actor`: idempotently links or updates `account`
+ * for `actor` in strut's `people.db` (updating `role` in place; omitted `name`/`address`
+ * keeps existing metadata). Throws `StrutHttpError` (status 409) if `account` is linked
+ * to a different actor. Returns `"unsupported"` on an older strut (404).
+ */
+export async function linkAccount(
+  actor: string,
+  account: string,
+  opts: { role?: string; name?: string; address?: string } = {},
+): Promise<AccountLink | "unsupported"> {
+  const body: Record<string, unknown> = {
+    account,
+    role: opts.role !== undefined ? (isAdmin(opts.role) ? "admin" : "member") : "member",
+    ...(opts.name !== undefined ? { name: opts.name } : {}),
+    ...(opts.address !== undefined ? { address: opts.address } : {}),
+  };
+  const res = await strutFetch("POST", "/people/accounts", body, undefined, actor);
+  if (res.status === 404) return "unsupported";
+  if (!res.ok) await fail("POST", "/people/accounts", res);
+  const { link } = (await res.json()) as { link?: unknown };
+  if (!isAccountLink(link)) throw new Error("POST /people/accounts returned no link");
+  return link;
+}
+
 // ── peers: other Stadeums (lib/stadeums.ts) ─────────────────────────────
 
 /**

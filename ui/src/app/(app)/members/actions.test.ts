@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
-import { accountChallenge, listAccounts } from "@/lib/strut/client";
+import { accountChallenge, listAccounts, lookupAccount } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 // The admin acting: requireAdmin hands the action whoever is signed in.
@@ -11,11 +11,12 @@ const who = vi.hoisted(() => ({ user: null as null | User }));
 vi.mock("@/lib/session", () => ({ requireAdmin: async () => who.user }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
-const { changeRole, removeMember } = await import("./actions");
+const { changeRole, invite, removeMember, revokeInvite } = await import("./actions");
 
 const KEY_A = `02${"a1".repeat(32)}`;
 const KEY_B = `03${"b2".repeat(32)}`;
 const KEY_C = `02${"c3".repeat(32)}`;
+const KEY_D = `03${"d4".repeat(32)}`;
 
 let fake: FakeStack;
 const saved = { ...process.env };
@@ -70,18 +71,76 @@ function failUnlinks() {
   );
 }
 
+/** Strut answers `status` to POST /people/accounts, and passes everything else through. */
+function mockPostAccounts(status: number) {
+  const real = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+    init?.method === "POST" && String(input).endsWith("/people/accounts")
+      ? new Response(JSON.stringify({ error: status === 404 ? "not found" : "boom" }), { status })
+      : real(input, init),
+  );
+}
+
+describe("invite by Peel pubkey", () => {
+  it("creates a pending invite from a raw 66-hex pubkey or full Sphinx address, and revokes cleanly", async () => {
+    const res1 = await invite({}, form({ method: "peel", peelPubkey: KEY_D.toUpperCase(), role: "admin" }));
+    expect(res1.ok).toContain("Invited Peel");
+    const row = await db.invite.findUnique({ where: { peelPubkey: KEY_D } });
+    expect(row).toMatchObject({ peelPubkey: KEY_D, email: null, role: "admin", acceptedAt: null });
+
+    // Full Sphinx address normalizes to the same 66-hex pubkey and updates role in place.
+    const fullAddr = `${KEY_D}_03${"99".repeat(32)}_42`;
+    const res2 = await invite({}, form({ method: "peel", peelPubkey: fullAddr, role: "member" }));
+    expect(res2.ok).toContain("Invited Peel");
+    expect((await db.invite.findUnique({ where: { peelPubkey: KEY_D } }))?.role).toBe("member");
+
+    // Revoke removes the pending invite cleanly.
+    await revokeInvite(form({ id: row!.id }));
+    expect(await db.invite.findUnique({ where: { peelPubkey: KEY_D } })).toBeNull();
+  });
+
+  it("rejects invalid pubkeys and keys already linked to a member", async () => {
+    const bad = await invite({}, form({ method: "peel", peelPubkey: "not-a-key", role: "member" }));
+    expect(bad.error).toContain("66-hex");
+
+    await linked(ben, KEY_A);
+    const already = await invite({}, form({ method: "peel", peelPubkey: KEY_A, role: "member" }));
+    expect(already.error).toContain("already linked");
+  });
+});
+
 describe("changeRole", () => {
-  it("unlinks the person's Peel, and no one else's, so they link again as the new role", async () => {
+  it("updates the person's Peel role in place without locking them out", async () => {
     await linked(ben, KEY_A);
     await linked(ben, KEY_B);
     await linked(ada, KEY_C);
+
+    await changeRole(form({ id: ben.id, role: "admin" }));
+    expect(await roleOf(ben.id)).toBe("admin");
+    // Links stay active with the updated admin role.
+    expect(await keysOf(ben)).toEqual([KEY_A, KEY_B]);
+    expect(await lookupAccount(`sphinx:${KEY_A}`)).toMatchObject({ linked: true, actor: ben.actor, role: "admin" });
+    expect(await lookupAccount(`sphinx:${KEY_B}`)).toMatchObject({ linked: true, actor: ben.actor, role: "admin" });
+    expect(await keysOf(ada)).toEqual([KEY_C]);
+
+    // Demoting back to member updates role in place (no admin role).
+    await changeRole(form({ id: ben.id, role: "member" }));
+    expect(await roleOf(ben.id)).toBe("member");
+    expect(await keysOf(ben)).toEqual([KEY_A, KEY_B]);
+    const looked = await lookupAccount(`sphinx:${KEY_A}`);
+    expect(looked).toMatchObject({ linked: true, actor: ben.actor });
+    expect(looked !== "unsupported" && looked.linked ? looked.role : undefined).toBeUndefined();
+  });
+
+  it("falls back to unlinking on an older Strut returning 404 for POST /people/accounts", async () => {
+    await linked(ben, KEY_A);
+    mockPostAccounts(404);
     await changeRole(form({ id: ben.id, role: "admin" }));
     expect(await roleOf(ben.id)).toBe("admin");
     expect(await keysOf(ben)).toEqual([]);
-    expect(await keysOf(ada)).toEqual([KEY_C]);
   });
 
-  it("unlinks nothing when the role is the one they have, or isn't changed", async () => {
+  it("changes nothing in Strut when the role is the one they have, or isn't changed", async () => {
     await linked(ben, KEY_A);
     await changeRole(form({ id: ben.id, role: "member" }));
     // Ada is the last admin: she stays one.
@@ -93,13 +152,13 @@ describe("changeRole", () => {
     expect(await keysOf(ada)).toEqual([KEY_C]);
   });
 
-  it("changes the role when strut fails the unlink", async () => {
+  it("changes the role when strut fails the role update", async () => {
     await linked(ben, KEY_A);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    failUnlinks();
+    mockPostAccounts(500);
     await changeRole(form({ id: ben.id, role: "admin" }));
     expect(await roleOf(ben.id)).toBe("admin");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not unlink ${ben.actor}'s accounts`));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not update ${ben.actor}'s Peel role`));
 
     fake.state.down.strut = true;
     await changeRole(form({ id: ben.id, role: "member" }));

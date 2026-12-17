@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { adminApps, SELLING } from "@/lib/apps";
 import { connectOffers } from "@/lib/connect";
 import { db } from "@/lib/db";
+import { personLabel } from "@/lib/peel-key";
 import { teamRows } from "@/lib/publishing";
 import { requireAdmin } from "@/lib/session";
 import { getPackageCatalog, getPublisher, listPackagePushes, listPackageRepos, listPackageSubscriptions, listPublisherListings, type PackagePush } from "@/lib/strut/client";
@@ -69,10 +70,10 @@ export default async function PublishingPage() {
   );
 }
 
-/** Who pushed, by their actor here: the person's name, else their email. */
+/** Who pushed, by their actor here: the person's name, else email or short Peel pubkey. */
 async function pushers(pushes: PackagePush[]): Promise<Record<string, string>> {
   const actors = [...new Set(pushes.flatMap((p) => (p.actor ? [p.actor] : [])))];
   if (!actors.length) return {};
-  const people = await db.user.findMany({ where: { actor: { in: actors } }, select: { actor: true, name: true, email: true } });
-  return Object.fromEntries(people.map((p) => [p.actor, p.name?.trim() || p.email]));
+  const people = await db.user.findMany({ where: { actor: { in: actors } }, select: { actor: true, name: true, email: true, peelPubkey: true } });
+  return Object.fromEntries(people.map((p) => [p.actor, personLabel(p)]));
 }

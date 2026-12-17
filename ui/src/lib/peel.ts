@@ -1,0 +1,400 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { secp256k1 } from "@noble/curves/secp256k1";
+import type { User } from "@prisma/client";
+import qrcode from "qrcode-generator";
+
+import { admitPeel } from "@/lib/access";
+import { db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { ensureDelegation } from "@/lib/mothership/delegation";
+import { parsePeelPubkey, sphinxAccount, validSphinxAddress } from "@/lib/peel-key";
+import { linkAccount, lookupAccount, StrutHttpError } from "@/lib/strut/client";
+
+/**
+ * Peel sign-in: single-use host-bound HMAC challenges (`strut-visitor.<claims>.<hmac>`),
+ * `ln-message` secp256k1 signature verification, automatic Strut `people.db` resolution
+ * and linking, and single-use sign-in tickets for NextAuth's `peel` Credentials provider.
+ */
+
+export const PEEL_CHALLENGE_TTL_MS = 10 * 60_000;
+export const PEEL_TICKET_TTL_MS = 2 * 60_000;
+const CHALLENGE_PREFIX = "strut-visitor.";
+const LN_MESSAGE_PREFIX = "Lightning Signed Message:";
+
+export const NOT_INVITED_PEEL_MESSAGE =
+  "This Peel account isn't linked or invited here. If you already have an account, sign in with Google and link Peel in Your Settings — otherwise ask an admin to add your Peel pubkey.";
+
+export interface PeelChallengeOffer {
+  challenge: string;
+  exp: number;
+  link: string;
+  qr: string;
+  pollToken: string;
+}
+
+export type PeelPollStatus =
+  | { status: "pending" }
+  | { status: "verified"; ticket: string }
+  | { status: "refused"; error: string; message: string }
+  | { status: "error"; error: string; message: string }
+  | { status: "expired" };
+
+type PendingEntry = {
+  nonce: string;
+  exp: number;
+  status: "pending" | "verified" | "refused" | "error";
+  ticket?: string;
+  error?: string;
+  message?: string;
+};
+
+type PeelState = {
+  pendingByPollToken: Map<string, PendingEntry>;
+  pollTokenByNonce: Map<string, string>;
+  spentNonces: Map<string, number>;
+  tickets: Map<string, { userId: string; exp: number }>;
+};
+
+const globalForPeel = globalThis as unknown as { __stadeumPeelState?: PeelState };
+const state = (): PeelState =>
+  (globalForPeel.__stadeumPeelState ??= {
+    pendingByPollToken: new Map(),
+    pollTokenByNonce: new Map(),
+    spentNonces: new Map(),
+    tickets: new Map(),
+  });
+
+/** Clear in-memory challenge/nonce/ticket state (for tests). */
+export function resetPeelStateForTests() {
+  const s = state();
+  s.pendingByPollToken.clear();
+  s.pollTokenByNonce.clear();
+  s.spentNonces.clear();
+  s.tickets.clear();
+}
+
+function prune(now: number) {
+  const s = state();
+  for (const [token, entry] of s.pendingByPollToken) {
+    if (entry.exp <= now) {
+      s.pendingByPollToken.delete(token);
+      if (s.pollTokenByNonce.get(entry.nonce) === token) s.pollTokenByNonce.delete(entry.nonce);
+    }
+  }
+  for (const [nonce, exp] of s.spentNonces) {
+    if (exp <= now) s.spentNonces.delete(nonce);
+  }
+  for (const [ticket, entry] of s.tickets) {
+    if (entry.exp <= now) s.tickets.delete(ticket);
+  }
+}
+
+function hmacKey(): Buffer | null {
+  const secret = env.authSecret();
+  if (!secret) return null;
+  return createHash("sha256").update(`stadeum-peel-signin:${secret}`).digest();
+}
+
+/** Derive the public origin for Peel sign-in challenges and verification. */
+export function signInOrigin(req: Request): string {
+  const configured = process.env.AUTH_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // fall through
+    }
+  }
+  const url = new URL(req.url);
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(/:$/, "");
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || url.host;
+  return `${proto}://${host}`;
+}
+
+/** Generate a crisp SVG QR code as a data URL with a 4-module quiet zone. */
+export function qrDataUrl(text: string): string {
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const size = count + 8;
+  let d = "";
+  for (let y = 0; y < count; y++) {
+    for (let x = 0; x < count; x++) {
+      if (qr.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="QR code for Peel sign-in"><rect width="${size}" height="${size}" fill="#fff"/><path fill="#000" d="${d}"/></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+/**
+ * Mint a single-use, host-bound HMAC challenge for Peel sign-in.
+ * Uses the `strut-visitor.<base64url-json>.<base64url-hmac>` envelope with
+ * `visitorKey: "root"` so Peel's native WebView bridge (`sign_in`) and mobile
+ * deep-link/QR handler accept the same challenge format.
+ */
+export function mintPeelChallenge(origin: string, now = Date.now()): PeelChallengeOffer | null {
+  const key = hmacKey();
+  if (!key) return null;
+  prune(now);
+
+  const parsed = new URL(origin);
+  const cleanOrigin = parsed.origin;
+  const host = parsed.hostname.toLowerCase();
+  const nonce = randomBytes(16).toString("hex");
+  const exp = now + PEEL_CHALLENGE_TTL_MS;
+
+  const claimsB64 = Buffer.from(JSON.stringify({ host, visitorKey: "root", nonce, exp })).toString("base64url");
+  const sigB64 = createHmac("sha256", key).update(claimsB64).digest("base64url");
+  const challenge = `${CHALLENGE_PREFIX}${claimsB64}.${sigB64}`;
+  const link = `peel://stadeum/signin?url=${encodeURIComponent(cleanOrigin)}&challenge=${encodeURIComponent(challenge)}`;
+  const qr = qrDataUrl(link);
+  const pollToken = randomBytes(24).toString("base64url");
+
+  const s = state();
+  s.pendingByPollToken.set(pollToken, { nonce, exp, status: "pending" });
+  s.pollTokenByNonce.set(nonce, pollToken);
+
+  return { challenge, exp, link, qr, pollToken };
+}
+
+interface ChallengeClaims {
+  host: string;
+  visitorKey: "root";
+  nonce: string;
+  exp: number;
+}
+
+function parseChallenge(challenge: unknown): ChallengeClaims | null {
+  if (typeof challenge !== "string" || !challenge.startsWith(CHALLENGE_PREFIX)) return null;
+  const key = hmacKey();
+  if (!key) return null;
+  const rest = challenge.slice(CHALLENGE_PREFIX.length);
+  const dot = rest.indexOf(".");
+  if (dot <= 0 || rest.indexOf(".", dot + 1) !== -1) return null;
+  const claimsB64 = rest.slice(0, dot);
+  const sigB64 = rest.slice(dot + 1);
+  const expected = createHmac("sha256", key).update(claimsB64).digest();
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(sigB64, "base64url");
+  } catch {
+    return null;
+  }
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(claimsB64, "base64url").toString("utf8")) as Partial<ChallengeClaims>;
+    if (
+      typeof parsed.host !== "string" ||
+      !parsed.host ||
+      parsed.visitorKey !== "root" ||
+      typeof parsed.nonce !== "string" ||
+      !parsed.nonce ||
+      typeof parsed.exp !== "number"
+    ) {
+      return null;
+    }
+    return { host: parsed.host, visitorKey: "root", nonce: parsed.nonce, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+const sha256 = (b: Uint8Array | string) => new Uint8Array(createHash("sha256").update(b).digest());
+
+/**
+ * Verify a Lightning Signed Message (`ln-message`, matching `strut/src/visitors.ts`):
+ * `sigHex` is 65 bytes (`[31 + recoveryId] || r || s`), recoverable ECDSA over
+ * `sha256(sha256("Lightning Signed Message:" || message))`, recovering `keyHex` (33-byte compressed pubkey).
+ */
+export function verifyLnMessageSignature(message: string, keyHex: string, sigHex: string): boolean {
+  if (!/^0[23][0-9a-f]{64}$/i.test(keyHex) || !/^[0-9a-f]{130}$/i.test(sigHex)) return false;
+  try {
+    const keyBytes = new Uint8Array(Buffer.from(keyHex, "hex"));
+    const sigBytes = new Uint8Array(Buffer.from(sigHex, "hex"));
+    const recovery = sigBytes[0]! - 31;
+    if (recovery < 0 || recovery > 3) return false;
+    const prefixed = new Uint8Array([
+      ...new TextEncoder().encode(LN_MESSAGE_PREFIX),
+      ...new TextEncoder().encode(message),
+    ]);
+    const digest = sha256(sha256(prefixed));
+    const recovered = secp256k1.Signature.fromCompact(sigBytes.slice(1))
+      .addRecoveryBit(recovery)
+      .recoverPublicKey(digest)
+      .toRawBytes(true);
+    return Buffer.from(recovered).toString("hex") === Buffer.from(keyBytes).toString("hex");
+  } catch {
+    return false;
+  }
+}
+
+export type VerifyPeelResult =
+  | { ok: true; ticket: string; userId: string }
+  | { ok: false; status: number; error: string; message: string };
+
+function updatePoll(nonce: string, update: Partial<PendingEntry>) {
+  const s = state();
+  const pollToken = s.pollTokenByNonce.get(nonce);
+  if (!pollToken) return;
+  const entry = s.pendingByPollToken.get(pollToken);
+  if (!entry) return;
+  Object.assign(entry, update);
+}
+
+/**
+ * Verify a signed Peel challenge, resolve or admit the Stadeum user, ensure their
+ * Strut `sphinx:<pubkey> -> actor` link is registered, and issue a single-use sign-in ticket.
+ */
+export async function verifyPeelChallenge(
+  input: {
+    challenge: unknown;
+    key: unknown;
+    sig: unknown;
+    name?: unknown;
+    address?: unknown;
+    expectedHost: string;
+  },
+  now = Date.now(),
+): Promise<VerifyPeelResult> {
+  prune(now);
+
+  const claims = parseChallenge(input.challenge);
+  if (!claims) {
+    return { ok: false, status: 401, error: "invalid_challenge", message: "This sign-in challenge is invalid." };
+  }
+  if (claims.host !== input.expectedHost.toLowerCase()) {
+    return { ok: false, status: 401, error: "host_mismatch", message: "This sign-in challenge is for a different server." };
+  }
+  if (claims.exp <= now) {
+    return { ok: false, status: 401, error: "expired_challenge", message: "This sign-in challenge has expired. Request a new one." };
+  }
+  const s = state();
+  if (s.spentNonces.has(claims.nonce)) {
+    return { ok: false, status: 401, error: "used_challenge", message: "This sign-in challenge was already used." };
+  }
+
+  const rawKey = typeof input.key === "string" ? input.key.trim().toLowerCase() : "";
+  const pubkey = /^0[23][0-9a-f]{64}$/.test(rawKey) ? rawKey : parsePeelPubkey(rawKey);
+  if (!pubkey || rawKey !== pubkey) {
+    return { ok: false, status: 400, error: "invalid_key", message: "Key must be a 66-hex compressed secp256k1 public key." };
+  }
+  if (typeof input.sig !== "string" || !verifyLnMessageSignature(input.challenge as string, pubkey, input.sig.trim())) {
+    // Do NOT spend the nonce on a failed signature check.
+    return { ok: false, status: 401, error: "invalid_signature", message: "The Peel signature did not verify." };
+  }
+
+  // Signature is valid: spend the nonce now so the challenge cannot be replayed.
+  s.spentNonces.set(claims.nonce, claims.exp);
+
+  const cleanName = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 120) : undefined;
+  const cleanAddress = validSphinxAddress(input.address, pubkey);
+  const account = sphinxAccount(pubkey);
+
+  // 1. Resolve existing user via Strut's people.db (covers email users who linked Peel in /me).
+  let user: User | null = null;
+  let created = false;
+  let inviteId: string | undefined;
+  let wasLinkedInStrut = false;
+
+  const lookup = await lookupAccount(account).catch((err) => {
+    console.warn(`[peel-signin] Strut lookup failed for ${account}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  });
+
+  if (lookup && lookup !== "unsupported" && lookup.linked) {
+    const existing = await db.user.findUnique({ where: { actor: lookup.actor } });
+    if (existing) {
+      user = await db.user.update({
+        where: { id: existing.id },
+        data: { lastSeenAt: new Date(), ...(cleanName && !existing.name ? { name: cleanName } : {}) },
+      });
+      wasLinkedInStrut = true;
+    }
+  }
+
+  // 2. Otherwise resolve existing User.peelPubkey or admit matching Peel invite / STADEUM_ADMIN_PEEL_PUBKEY.
+  if (!user) {
+    const admitted = await admitPeel(pubkey, cleanName);
+    if (!admitted.user) {
+      updatePoll(claims.nonce, { status: "refused", error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE });
+      return { ok: false, status: 403, error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE };
+    }
+    user = admitted.user;
+    created = admitted.created;
+    inviteId = admitted.inviteId;
+  }
+
+  // Rollback helper if first-time Strut linking fails closed.
+  const rollbackCreated = async () => {
+    if (!created || !user) return;
+    await db.$transaction(async (tx) => {
+      await tx.user.deleteMany({ where: { id: user!.id } });
+      if (inviteId) await tx.invite.updateMany({ where: { id: inviteId }, data: { acceptedAt: null } });
+    });
+  };
+
+  // 3. Ensure Strut's people.db has `sphinx:<pubkey> -> user.actor` (+ role, name, address).
+  try {
+    await linkAccount(user.actor, account, {
+      role: user.role,
+      ...(cleanName ? { name: cleanName } : {}),
+      ...(cleanAddress ? { address: cleanAddress } : {}),
+    });
+  } catch (err) {
+    if (err instanceof StrutHttpError && err.status === 409) {
+      await rollbackCreated();
+      const message = "This Peel account is already linked to another person here.";
+      updatePoll(claims.nonce, { status: "refused", error: "linked_elsewhere", message });
+      return { ok: false, status: 409, error: "linked_elsewhere", message };
+    }
+    console.warn(`[peel-signin] Strut auto-link failed for ${user.actor}: ${err instanceof Error ? err.message : String(err)}`);
+    if (created || !wasLinkedInStrut) {
+      await rollbackCreated();
+      const message = "Could not finish linking Peel right now. Please try again in a moment.";
+      updatePoll(claims.nonce, { status: "error", error: "strut_unavailable", message });
+      return { ok: false, status: 503, error: "strut_unavailable", message };
+    }
+  }
+
+  // 4. Kick off delegation provisioning in the background (same as email sign-in).
+  void ensureDelegation(user).catch((err) =>
+    console.warn(`[peel-signin] delegation for ${user!.actor} failed: ${err instanceof Error ? err.message : String(err)}`),
+  );
+
+  // 5. Issue single-use ticket for NextAuth Credentials("peel").
+  const ticket = randomBytes(24).toString("base64url");
+  s.tickets.set(ticket, { userId: user.id, exp: now + PEEL_TICKET_TTL_MS });
+  updatePoll(claims.nonce, { status: "verified", ticket });
+
+  return { ok: true, ticket, userId: user.id };
+}
+
+/** Poll the status of a Peel sign-in challenge by its `pollToken`. */
+export function pollPeelChallenge(pollToken: string, now = Date.now()): PeelPollStatus {
+  prune(now);
+  const entry = state().pendingByPollToken.get(pollToken);
+  if (!entry || entry.exp <= now) return { status: "expired" };
+  if (entry.status === "verified" && entry.ticket) return { status: "verified", ticket: entry.ticket };
+  if (entry.status === "refused") {
+    return { status: "refused", error: entry.error ?? "refused", message: entry.message ?? NOT_INVITED_PEEL_MESSAGE };
+  }
+  if (entry.status === "error") {
+    return { status: "error", error: entry.error ?? "error", message: entry.message ?? "Sign-in failed. Please try again." };
+  }
+  return { status: "pending" };
+}
+
+/** Redeem a single-use Peel sign-in ticket into the DB `User`. */
+export async function redeemPeelTicket(ticket: unknown, now = Date.now()): Promise<User | null> {
+  if (typeof ticket !== "string" || !ticket) return null;
+  prune(now);
+  const s = state();
+  const entry = s.tickets.get(ticket);
+  if (!entry) return null;
+  s.tickets.delete(ticket);
+  if (entry.exp <= now) return null;
+  return db.user.findUnique({ where: { id: entry.userId } });
+}

@@ -7,11 +7,20 @@ import { db } from "@/lib/db";
 import { PATH_HEADER, signInHref } from "@/lib/next-path";
 import { isAdmin } from "@/lib/roles";
 
+async function findSessionUser(session: { user?: { id?: string | null; email?: string | null } } | null): Promise<User | null> {
+  const id = session?.user?.id;
+  if (id) {
+    const byId = await db.user.findUnique({ where: { id } });
+    if (byId) return byId;
+  }
+  const email = session?.user?.email;
+  return email ? db.user.findUnique({ where: { email } }) : null;
+}
+
 /** The signed-in person, fresh from the DB, with their provider avatar URL if any; redirects to /signin when signed out. */
 export async function requireSession(): Promise<{ user: User; image: string | null }> {
   const session = await auth();
-  const email = session?.user?.email;
-  const user = email ? await db.user.findUnique({ where: { email } }) : null;
+  const user = await findSessionUser(session);
   if (!user) redirect(signInHref(await askedFor()));
   return { user, image: session?.user?.image ?? null };
 }
@@ -32,9 +41,7 @@ async function askedFor(): Promise<string | null> {
 
 export async function currentUser(): Promise<User | null> {
   const session = await auth();
-  const email = session?.user?.email;
-  if (!email) return null;
-  return db.user.findUnique({ where: { email } });
+  return findSessionUser(session);
 }
 
 /** An admin; anyone else is sent home. */

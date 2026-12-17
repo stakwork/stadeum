@@ -477,6 +477,17 @@ check_admin_email() {
   check_email
 }
 
+check_admin_peel_pubkey() {
+  [ -z "$ANSWER" ] && return 0
+  ANSWER=${ANSWER,,}
+  if [[ $ANSWER =~ ^(0[23][0-9a-f]{64})(_0[23][0-9a-f]{64}_[0-9]+)?$ ]]; then
+    ANSWER=${BASH_REMATCH[1]}
+    return 0
+  fi
+  note "a 66-hex compressed Peel pubkey (starts with 02 or 03) or full Sphinx address"
+  return 1
+}
+
 # A JSON list: stadeum-ui reads each entry, and logs any it can't use.
 check_model_providers() {
   [[ $ANSWER == \[*\] ]] && return 0
@@ -609,10 +620,12 @@ configure() {
     provider Google check_google_id AUTH_GOOGLE_ID AUTH_GOOGLE_SECRET
     provider Microsoft check_microsoft_id AUTH_MICROSOFT_ENTRA_ID_ID AUTH_MICROSOFT_ENTRA_ID_SECRET AUTH_MICROSOFT_ENTRA_ID_ISSUER
     [ -z "$(signin_ids)" ] || break
-    [ "$TTY" = 1 ] || die "no sign-in provider: pass STADEUM_AUTH_GOOGLE_ID and STADEUM_AUTH_GOOGLE_SECRET, or Microsoft's STADEUM_AUTH_MICROSOFT_ENTRA_ID_*."
+    [ -z "${STADEUM_ADMIN_PEEL_PUBKEY:-}" ] && [ -z "$(env_get STADEUM_ADMIN_PEEL_PUBKEY)" ] || break
+    [ "$TTY" = 1 ] || die "no sign-in provider: pass STADEUM_AUTH_GOOGLE_ID and STADEUM_AUTH_GOOGLE_SECRET, Microsoft's STADEUM_AUTH_MICROSOFT_ENTRA_ID_*, or STADEUM_ADMIN_PEEL_PUBKEY."
     note "one sign-in provider is needed: a server has no other way in"
   done
   optional STADEUM_ADMIN_EMAIL "The first admin's email (Enter: whoever signs in first becomes admin)" check_admin_email
+  optional STADEUM_ADMIN_PEEL_PUBKEY "The first admin's Peel pubkey or Sphinx address (Enter to skip)" check_admin_peel_pubkey
   optional STADEUM_ORG_NAME "Your organisation's name, shown beside the logo (Enter: the first part of the address)" any
   [ -z "${STADEUM_MODEL_PROVIDERS:-}" ] || setting STADEUM_MODEL_PROVIDERS "Model providers" check_model_providers secret
   [ -z "${STADEUM_SHARED_MODEL_PROVIDERS:-}" ] || setting STADEUM_SHARED_MODEL_PROVIDERS "Shared model providers" check_model_providers secret
@@ -903,8 +916,13 @@ finish() {
   say "  Keep ports 80 and 443 (TCP, and 443 UDP) open to the internet, in the cloud's"
   say "  firewall or security group: Caddy renews the certificates through them."
   admin=$(env_get STADEUM_ADMIN_EMAIL)
-  if [ -n "$admin" ]; then
+  admin_peel=$(env_get STADEUM_ADMIN_PEEL_PUBKEY)
+  if [ -n "$admin" ] && [ -n "$admin_peel" ]; then
+    say "  Sign in as $admin (or with Peel pubkey ${admin_peel:0:8}…${admin_peel: -6}): that person becomes admin."
+  elif [ -n "$admin" ]; then
     say "  Sign in as $admin: that person becomes admin, and nobody else can."
+  elif [ -n "$admin_peel" ]; then
+    say "  Sign in with Peel (${admin_peel:0:8}…${admin_peel: -6}): that person is bootstrapped as admin."
   else
     say "  Sign in first: the first person to sign in becomes admin."
   fi

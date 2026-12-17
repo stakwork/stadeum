@@ -68,7 +68,7 @@ export default async function AllowPage({ searchParams }: { searchParams: Promis
           <a href={cancelUrl(ask)} className={linkClass}>
             Cancel
           </a>
-          <p className="text-[13px] text-ink-3">Signed in as {user.email}</p>
+          <p className="text-[13px] text-ink-3">Signed in as {user.name || user.email || user.actor}</p>
         </>
       )}
     </main>

@@ -77,7 +77,7 @@ export default async function AppVersionsPage({ params }: Params) {
               {app.seeded
                 ? "Built-in apps always run their latest version."
                 : release
-                  ? `Live since ${relativeTime(release.createdAt)}${by ? `, by ${by.name || by.email}` : ""}`
+                  ? `Live since ${relativeTime(release.createdAt)}${by ? `, by ${by.name || by.email || by.actor}` : ""}`
                   : `${app.active}${published ? `, published ${relativeTime(published)}` : ""}`}
             </span>
           </div>
