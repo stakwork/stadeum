@@ -39,18 +39,23 @@ export type PeelPollStatus =
   | { status: "error"; error: string; message: string }
   | { status: "expired" };
 
-type PendingEntry = {
-  nonce: string;
+/** How a signed challenge ended, for the browser polling it. */
+type PollResult = {
   exp: number;
-  status: "pending" | "verified" | "refused" | "error";
+  status: "verified" | "refused" | "error";
   ticket?: string;
   error?: string;
   message?: string;
 };
 
+/**
+ * Nothing is kept for a challenge until Peel's signature on it checks out:
+ * minting is open to anyone, so it stores nothing (its poll token is signed,
+ * not remembered), and only a verified signature adds a result.
+ */
 type PeelState = {
-  pendingByPollToken: Map<string, PendingEntry>;
-  pollTokenByNonce: Map<string, string>;
+  /** By challenge nonce. */
+  results: Map<string, PollResult>;
   spentNonces: Map<string, number>;
   tickets: Map<string, { userId: string; exp: number }>;
 };
@@ -58,8 +63,7 @@ type PeelState = {
 const globalForPeel = globalThis as unknown as { __stadeumPeelState?: PeelState };
 const state = (): PeelState =>
   (globalForPeel.__stadeumPeelState ??= {
-    pendingByPollToken: new Map(),
-    pollTokenByNonce: new Map(),
+    results: new Map(),
     spentNonces: new Map(),
     tickets: new Map(),
   });
@@ -67,19 +71,15 @@ const state = (): PeelState =>
 /** Clear in-memory challenge/nonce/ticket state (for tests). */
 export function resetPeelStateForTests() {
   const s = state();
-  s.pendingByPollToken.clear();
-  s.pollTokenByNonce.clear();
+  s.results.clear();
   s.spentNonces.clear();
   s.tickets.clear();
 }
 
 function prune(now: number) {
   const s = state();
-  for (const [token, entry] of s.pendingByPollToken) {
-    if (entry.exp <= now) {
-      s.pendingByPollToken.delete(token);
-      if (s.pollTokenByNonce.get(entry.nonce) === token) s.pollTokenByNonce.delete(entry.nonce);
-    }
+  for (const [nonce, result] of s.results) {
+    if (result.exp <= now) s.results.delete(nonce);
   }
   for (const [nonce, exp] of s.spentNonces) {
     if (exp <= now) s.spentNonces.delete(nonce);
@@ -93,6 +93,22 @@ function hmacKey(): Buffer | null {
   const secret = env.authSecret();
   if (!secret) return null;
   return createHash("sha256").update(`stadeum-peel-signin:${secret}`).digest();
+}
+
+/** The browser's handle on its challenge: `<nonce>.<exp>.<hmac>`, which only this server can make. */
+function pollTokenFor(key: Buffer, nonce: string, exp: number): string {
+  return `${nonce}.${exp}.${createHmac("sha256", key).update(`poll:${nonce}.${exp}`).digest("base64url")}`;
+}
+
+/** The nonce and expiry a poll token this server made names, or null. */
+function readPollToken(token: string): { nonce: string; exp: number } | null {
+  const key = hmacKey();
+  const [nonce, expText] = token.split(".");
+  const exp = Number(expText);
+  if (!key || !nonce || !Number.isSafeInteger(exp)) return null;
+  const expected = Buffer.from(pollTokenFor(key, nonce, exp));
+  const actual = Buffer.from(token);
+  return actual.length === expected.length && timingSafeEqual(actual, expected) ? { nonce, exp } : null;
 }
 
 /** Derive the public origin for Peel sign-in challenges and verification. */
@@ -150,11 +166,7 @@ export function mintPeelChallenge(origin: string, now = Date.now()): PeelChallen
   const challenge = `${CHALLENGE_PREFIX}${claimsB64}.${sigB64}`;
   const link = `peel://stadeum/signin?url=${encodeURIComponent(cleanOrigin)}&challenge=${encodeURIComponent(challenge)}`;
   const qr = qrDataUrl(link);
-  const pollToken = randomBytes(24).toString("base64url");
-
-  const s = state();
-  s.pendingByPollToken.set(pollToken, { nonce, exp, status: "pending" });
-  s.pollTokenByNonce.set(nonce, pollToken);
+  const pollToken = pollTokenFor(key, nonce, exp);
 
   return { challenge, exp, link, qr, pollToken };
 }
@@ -235,13 +247,9 @@ export type VerifyPeelResult =
   | { ok: true; ticket: string; userId: string }
   | { ok: false; status: number; error: string; message: string };
 
-function updatePoll(nonce: string, update: Partial<PendingEntry>) {
-  const s = state();
-  const pollToken = s.pollTokenByNonce.get(nonce);
-  if (!pollToken) return;
-  const entry = s.pendingByPollToken.get(pollToken);
-  if (!entry) return;
-  Object.assign(entry, update);
+/** Keeps how a signed challenge ended, until the challenge expires. */
+function settle(claims: ChallengeClaims, result: Omit<PollResult, "exp">) {
+  state().results.set(claims.nonce, { exp: claims.exp, ...result });
 }
 
 /**
@@ -297,7 +305,6 @@ export async function verifyPeelChallenge(
   let user: User | null = null;
   let created = false;
   let inviteId: string | undefined;
-  let wasLinkedInStrut = false;
 
   const lookup = await lookupAccount(account).catch((err) => {
     console.warn(`[peel-signin] Strut lookup failed for ${account}: ${err instanceof Error ? err.message : String(err)}`);
@@ -311,7 +318,6 @@ export async function verifyPeelChallenge(
         where: { id: existing.id },
         data: { lastSeenAt: new Date(), ...(cleanName && !existing.name ? { name: cleanName } : {}) },
       });
-      wasLinkedInStrut = true;
     }
   }
 
@@ -319,7 +325,7 @@ export async function verifyPeelChallenge(
   if (!user) {
     const admitted = await admitPeel(pubkey, cleanName);
     if (!admitted.user) {
-      updatePoll(claims.nonce, { status: "refused", error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE });
+      settle(claims, { status: "refused", error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE });
       return { ok: false, status: 403, error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE };
     }
     user = admitted.user;
@@ -347,14 +353,17 @@ export async function verifyPeelChallenge(
     if (err instanceof StrutHttpError && err.status === 409) {
       await rollbackCreated();
       const message = "This Peel account is already linked to another person here.";
-      updatePoll(claims.nonce, { status: "refused", error: "linked_elsewhere", message });
+      settle(claims, { status: "refused", error: "linked_elsewhere", message });
       return { ok: false, status: 409, error: "linked_elsewhere", message };
     }
     console.warn(`[peel-signin] Strut auto-link failed for ${user.actor}: ${err instanceof Error ? err.message : String(err)}`);
-    if (created || !wasLinkedInStrut) {
+    // Only someone this sign-in just created is turned away (and rolled back). A person
+    // already here was matched by their own key, so they sign in while Strut is down
+    // (a Peel-only admin among them) and the link is mended on a later sign-in.
+    if (created) {
       await rollbackCreated();
       const message = "Could not finish linking Peel right now. Please try again in a moment.";
-      updatePoll(claims.nonce, { status: "error", error: "strut_unavailable", message });
+      settle(claims, { status: "error", error: "strut_unavailable", message });
       return { ok: false, status: 503, error: "strut_unavailable", message };
     }
   }
@@ -367,16 +376,18 @@ export async function verifyPeelChallenge(
   // 5. Issue single-use ticket for NextAuth Credentials("peel").
   const ticket = randomBytes(24).toString("base64url");
   s.tickets.set(ticket, { userId: user.id, exp: now + PEEL_TICKET_TTL_MS });
-  updatePoll(claims.nonce, { status: "verified", ticket });
+  settle(claims, { status: "verified", ticket });
 
   return { ok: true, ticket, userId: user.id };
 }
 
-/** Poll the status of a Peel sign-in challenge by its `pollToken`. */
+/** Poll the status of a Peel sign-in challenge by its `pollToken`. A token this server didn't make reads as expired. */
 export function pollPeelChallenge(pollToken: string, now = Date.now()): PeelPollStatus {
   prune(now);
-  const entry = state().pendingByPollToken.get(pollToken);
-  if (!entry || entry.exp <= now) return { status: "expired" };
+  const polled = readPollToken(pollToken);
+  if (!polled || polled.exp <= now) return { status: "expired" };
+  const entry = state().results.get(polled.nonce);
+  if (!entry) return { status: "pending" };
   if (entry.status === "verified" && entry.ticket) return { status: "verified", ticket: entry.ticket };
   if (entry.status === "refused") {
     return { status: "refused", error: entry.error ?? "refused", message: entry.message ?? NOT_INVITED_PEEL_MESSAGE };

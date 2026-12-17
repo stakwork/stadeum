@@ -155,6 +155,23 @@ describe("Peel challenge & verification flow", () => {
     });
   });
 
+  it("keeps nothing for a minted challenge: its poll token is signed, and a forged one reads as expired", () => {
+    const now = 1_700_000_000_000;
+    const kept = () => (globalThis as unknown as { __stadeumPeelState: { results: Map<string, unknown> } }).__stadeumPeelState.results.size;
+    for (let i = 0; i < 50; i++) mintPeelChallenge(ORIGIN, now);
+    expect(kept()).toBe(0);
+
+    const offer = mintPeelChallenge(ORIGIN, now)!;
+    resetPeelStateForTests();
+    expect(pollPeelChallenge(offer.pollToken, now)).toEqual({ status: "pending" });
+
+    const [nonce, exp, mac] = offer.pollToken.split(".");
+    expect(pollPeelChallenge(`${nonce}.${Number(exp) + 60_000}.${mac}`, now)).toEqual({ status: "expired" });
+    expect(pollPeelChallenge(`${"0".repeat(32)}.${exp}.${mac}`, now)).toEqual({ status: "expired" });
+    expect(pollPeelChallenge("not-a-token", now)).toEqual({ status: "expired" });
+    expect(pollPeelChallenge(offer.pollToken, offer.exp)).toEqual({ status: "expired" });
+  });
+
   it("signs an email user who linked Peel in /me straight into their same account", async () => {
     const emailUser = (await admit("ada@acme.test", "Ada")).user!;
     const peel = makePeelSigner("44");
@@ -262,6 +279,24 @@ describe("Peel challenge & verification flow", () => {
       expectedHost: HOST,
     });
     expect(retry.ok).toBe(true);
+  });
+
+  it("signs a returning Peel user in while Strut is down", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const bob = makePeelSigner("bc");
+    await db.invite.create({ data: { peelPubkey: bob.key, role: "member", invitedById: admin.id } });
+    const signIn = () => {
+      const offer = mintPeelChallenge(ORIGIN)!;
+      return verifyPeelChallenge({ challenge: offer.challenge, key: bob.key, sig: bob.sign(offer.challenge), expectedHost: HOST });
+    };
+
+    const first = await signIn();
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    fake.state.down.strut = true;
+    expect(await signIn()).toMatchObject({ ok: true, userId: first.userId });
+    expect(await db.user.count({ where: { peelPubkey: bob.key } })).toBe(1);
   });
 
   it("fails closed on 409 linked_elsewhere", async () => {
