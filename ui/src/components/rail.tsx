@@ -73,69 +73,75 @@ export function Rail({ orgName, logo, home, apps, admin, person }: RailProps) {
       <nav
         id="rail"
         aria-label={current ? "Settings" : "Main"}
-        className={`${open ? "flex" : "hidden"} flex-col gap-6 border-b border-rule px-5 py-6 md:sticky md:top-0 md:flex md:h-dvh md:w-[232px] md:shrink-0 md:overflow-y-auto md:border-r md:border-b-0 md:pt-7 md:pb-4`}
+        className={`${open ? "flex" : "hidden"} flex-col gap-6 border-b border-rule px-5 py-6 md:sticky md:top-0 md:flex md:h-dvh md:w-[232px] md:shrink-0 md:gap-0 md:border-r md:border-b-0 md:pt-7 md:pb-4`}
       >
         {current ? (
           <>
-            <Link
-              href="/"
-              className="flex h-9 items-center gap-2 rounded-lg px-3 text-[14px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
+            <div className="flex flex-col gap-6 md:-mx-5 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-5 md:pb-3">
+              <Link
+                href="/"
+                className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[14px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink"
               >
-                <path d="M10 3.5L5.5 8l4.5 4.5" />
-              </svg>
-              Back to {orgName}
-            </Link>
-            <SettingsSection label="You" items={SETTINGS.you} current={current} />
-            {admin && (
-              <SettingsSection
-                label="Organisation"
-                items={SETTINGS.organisation}
-                current={current}
-              />
-            )}
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden
+                >
+                  <path d="M10 3.5L5.5 8l4.5 4.5" />
+                </svg>
+                Back to {orgName}
+              </Link>
+              <SettingsSection label="You" items={SETTINGS.you} current={current} />
+              {admin && (
+                <SettingsSection
+                  label="Organisation"
+                  items={SETTINGS.organisation}
+                  current={current}
+                />
+              )}
+            </div>
             {showCall && (
-              <div className="mt-auto hidden md:block">
+              <div className="hidden shrink-0 pt-2.5 md:block">
                 <CallRailCard />
               </div>
             )}
           </>
         ) : (
           <>
-            <div className="hidden px-3 md:block">
-              <Wordmark orgName={orgName} logo={logo} />
+            <div className="flex flex-col gap-6 md:min-h-0 md:flex-1">
+              <div className="hidden shrink-0 px-3 md:block">
+                <Wordmark orgName={orgName} logo={logo} />
+              </div>
+
+              <div className="flex shrink-0 flex-col gap-0.5">
+                <Item href="/" active={path === "/"} strong>
+                  {home}
+                </Item>
+                <Item href="/calls" active={path === "/calls"}>
+                  Calls
+                </Item>
+              </div>
+
+              {apps.length > 0 && (
+                <Section label="Apps" className="md:min-h-0 md:flex-1">
+                  <div className="flex flex-col gap-0.5 md:-mx-5 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-5 md:pb-3">
+                    {apps.map((a) => (
+                      <Item key={a.href} href={a.href} active={path === a.href}>
+                        {a.title}
+                      </Item>
+                    ))}
+                  </div>
+                </Section>
+              )}
             </div>
 
-            <div className="flex flex-col gap-0.5">
-              <Item href="/" active={path === "/"} strong>
-                {home}
-              </Item>
-              <Item href="/calls" active={path === "/calls"}>
-                Calls
-              </Item>
-            </div>
-
-            {apps.length > 0 && (
-              <Section label="Apps">
-                {apps.map((a) => (
-                  <Item key={a.href} href={a.href} active={path === a.href}>
-                    {a.title}
-                  </Item>
-                ))}
-              </Section>
-            )}
-
-            <div className="mt-auto flex flex-col gap-2.5">
+            <div className="relative z-10 flex shrink-0 flex-col gap-2.5">
               {showCall && (
                 <div className="hidden md:block">
                   <CallRailCard />
@@ -191,10 +197,18 @@ function Wordmark({ orgName, logo, small }: { orgName: string; logo: string | nu
   );
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+function Section({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-0.5">
-      <span className="px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{label}</span>
+    <div className={`flex flex-col gap-0.5 ${className ?? ""}`}>
+      <span className="shrink-0 px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{label}</span>
       {children}
     </div>
   );
@@ -216,7 +230,7 @@ function Item({
       href={href}
       aria-current={active ? "page" : undefined}
       title={typeof children === "string" ? children : undefined}
-      className={`flex min-w-0 items-center rounded-lg px-3 text-[15px] transition-colors duration-150 ${strong ? "h-10" : "h-9"} ${
+      className={`flex min-w-0 shrink-0 items-center rounded-lg px-3 text-[15px] transition-colors duration-150 ${strong ? "h-10" : "h-9"} ${
         active ? "bg-raised font-medium text-ink" : "text-ink-2 hover:bg-raised hover:text-ink"
       }`}
     >
