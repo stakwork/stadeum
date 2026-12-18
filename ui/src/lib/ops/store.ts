@@ -5,10 +5,10 @@ import { z } from "zod";
 import { decryptField, encryptField } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { imagesForOps } from "./added";
-import type { OpsEvent, OpsSettings, OpsStatus, RequestKind } from "./contract";
+import type { AskedUpdate, OpsEvent, OpsSettings, OpsStatus, RequestKind } from "./contract";
 import { build, isKind, restoreKit, validate, type Kind, type Values } from "./destination";
 import { GIVEN_BACKUP_REFUSAL, givenBackup } from "./given";
-import { ASKED, updatesNow, type Asked, type AskedRow, type UpdatesNow } from "./progress";
+import { ASKED, updatesNow, viewRequest, type Asked, type AskedRow, type UpdatesNow } from "./progress";
 
 /**
  * The box's upkeep as stadeum-ui keeps it: the settings ops reads, the
@@ -189,10 +189,30 @@ export async function markPasswordKept(): Promise<void> {
 
 // ── requests ────────────────────────────────────────────────────────────
 
-/** Ask ops for something; it picks it up within its next tick. One open request of a kind (and target) is enough. */
-export async function request(kind: RequestKind, target?: string): Promise<void> {
-  if (await db.opsRequest.findFirst({ where: { kind, doneAt: null, target: target ?? null } })) return;
-  await db.opsRequest.create({ data: { kind, ...(target ? { target } : {}) } });
+/** Ask ops for something; it picks it up within its next tick. One open request of a kind (and target) is enough: its id. */
+export async function request(kind: RequestKind, target?: string): Promise<string> {
+  const open = await db.opsRequest.findFirst({ where: { kind, doneAt: null, target: target ?? null } });
+  return open?.id ?? (await db.opsRequest.create({ data: { kind, ...(target ? { target } : {}) } })).id;
+}
+
+/**
+ * An Update now asked from the command line (`ops update`, through
+ * `/api/ops/update`), as the Updates page follows its own (progress.ts):
+ * the release's outcome included, recorded by the ops it brings. Null for
+ * no such update.
+ */
+export async function askedUpdate(id: string, now = new Date()): Promise<AskedUpdate | null> {
+  const r = await db.opsRequest.findUnique({ where: { id } });
+  if (!r || r.kind !== "update") return null;
+  const [report, events] = await Promise.all([
+    readStatus(),
+    db.opsEvent.findMany({ where: { createdAt: { gte: r.createdAt } }, orderBy: { createdAt: "asc" }, take: 50 }),
+  ]);
+  const seen = events.map((e) => ({ kind: e.kind as OpsEvent["kind"], outcome: e.outcome as OpsEvent["outcome"], detail: e.detail, createdAt: e.createdAt }));
+  const v = viewRequest({ id, kind: "update", createdAt: r.createdAt, doneAt: r.doneAt }, report, seen, now);
+  if (v.state === "waiting") return { id, state: "waiting", note: v.note };
+  if (v.state === "working") return { id, state: "working", ...v.step };
+  return { id, state: "ended", outcome: v.outcome ?? "nothing updated", label: v.label, notes: v.notes };
 }
 
 export async function openRequests(): Promise<RequestKind[]> {

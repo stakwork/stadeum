@@ -1264,6 +1264,8 @@ key is.
 | GET | `/api/ops/settings` | The window, updates on or off, the destination (decrypted), the admin's open requests (check, update, back up now, and `confirm` with the image references an admin agreed to), the window last run, and the images that failed their health check |
 | PUT | `/api/ops/status` | What ops is doing, every service's running image (with the digests it was pulled as) and, for one on a channel, what its registry said the tag names (`latest`: when, the digest, whether it runs, a newer one's commit and build time, or why the check failed), the release that runs and what the channel's would change (files, pins, what holds it), the newest snapshots, and the requests it answered |
 | POST | `/api/ops/history` | What it did: an update (with each image's from and to), a rollback, a backup (its snapshot), a restore |
+| POST | `/api/ops/update` | An Update now from the command line (`ops update`): the open one, or a new one; its id |
+| GET | `/api/ops/update?id=` | Where that Update now stands, as the Updates page follows it: waiting, the phase ops reports, or what came of it (updated, nothing to update, nothing updated, rolled back, held back, failed) with the history's words |
 
 Caddy answers `/api/ops/*` with 404: the routes are for the box's network
 only.
@@ -1321,6 +1323,20 @@ registries said, and when. ops marks an update done before it hands a
 release over, and says so (updating) until the ops it brings has recorded
 the release's outcome and gone idle, so the page follows the release too,
 across stadeum-ui's own restart.
+
+**`ops update`**, from the command line (`docker exec` in ops's container),
+is the same Update now: it files
+the request through `/api/ops/update` and follows it as the page does,
+never updating beside the loop, where two composes would work one stack.
+It prints the request's id (`update asked: <id>`), each phase, then what
+came of it (`update ended: <outcome>`, and the history's words), and exits
+0 when updated or nothing was to update, 1 when it failed, rolled back or
+updated nothing, 3 when held back for the admin. A release replaces ops's
+container, and a command run in it with it: `ops update <id>`, in the new
+one, follows that request on and asks nothing. `ops update-now` is the
+same under a name an ops from before this refuses (unknown command, exit
+2) rather than updating beside its loop: stadeum-fleet's Update all runs
+that one.
 
 **An update** of a group that follows a channel (strut's):
 

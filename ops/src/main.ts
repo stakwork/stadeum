@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { update } from "./asked.js";
 import { backup, restore, verify, type Verified } from "./backup.js";
 import { ComposeStack, discover } from "./compose.js";
 import type { Destination, OpsEvent } from "./contract.js";
@@ -13,7 +14,6 @@ import { applyRelease } from "./release.js";
 import { destinationFromEnv, Restic } from "./restic.js";
 import { Stadeum } from "./stadeum.js";
 import { Strut } from "./strut.js";
-import { handOver } from "./update.js";
 import { currentWindow } from "./window.js";
 
 /**
@@ -23,7 +23,19 @@ import { currentWindow } from "./window.js";
  *   ops check               ask the registries what the channels name, and
  *                           say what is new (stadeum's release is pulled
  *                           when it moved, to say what it changes)
- *   ops update              update now, as the admin page's "Update now"
+ *   ops update [request]    update now: the admin page's "Update now",
+ *                           asked of the loop that runs (asked.ts), and
+ *                           followed to its end, the release's included:
+ *                           its id first, then what came of it in the
+ *                           history's words. Exits 0 updated or nothing to
+ *                           update, 1 failed, rolled back or nothing
+ *                           updated, 3 held back for the admin. With
+ *                           `request`, follows that one and asks nothing
+ *   ops update-now [request]
+ *                           the same, by a name an ops from before this
+ *                           refuses (unknown command, exit 2) rather than
+ *                           updating beside its loop: what another
+ *                           program runs (stadeum-fleet's Update all)
  *   ops backup              back up now
  *   ops snapshots           list the repository's snapshots
  *   ops verify [n/t] [--json]
@@ -132,12 +144,10 @@ async function main(argv: string[]): Promise<number> {
       if (release?.problem) console.log(`\nThe release: ${release.problem}`);
       return 0;
     }
-    case "update": {
-      const settings = await stadeum.settings();
-      const next = await ops.update(settings, true);
-      if (next) await handOver(ops.deps, next.checks, next.confirmed);
-      return 0;
-    }
+    case "update":
+    case "update-now":
+      // Never beside the loop: two composes on one stack break it.
+      return update(stadeum, { log, now: () => new Date(), sleep: (ms) => sleep(ms) }, arg && !arg.startsWith("--") ? arg : undefined);
     case "backup":
       return say(await backup(d, new Restic(await destination(), run), { host: project.name, envFile: stack.envFiles[0] }));
     case "snapshots": {
@@ -205,7 +215,7 @@ async function main(argv: string[]): Promise<number> {
       return !event || event.outcome === "ok" ? 0 : 1;
     }
     default:
-      console.error(`unknown command ${cmd}: run, check, update, backup, snapshots, verify [n/t] [--json], restore [snapshot]`);
+      console.error(`unknown command ${cmd}: run, check, update [request], update-now [request], backup, snapshots, verify [n/t] [--json], restore [snapshot]`);
       return 2;
   }
 }
