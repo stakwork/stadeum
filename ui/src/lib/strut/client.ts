@@ -1702,6 +1702,87 @@ export async function deleteApp(name: string, actor: string): Promise<void> {
   if (!res.ok) await fail("DELETE", path, res);
 }
 
+// ── the public view (strut specs/API.md §17.1) ──────────────────────────
+
+/** One app anyone may open. `domains`: the names it answers alone at `/`, its own domains. */
+export interface PublicViewApp {
+  name: string;
+  reads?: string[];
+  domains?: string[];
+  peer?: string;
+}
+
+/**
+ * What anyone may see on this box, as strut keeps it. `PUT` replaces the
+ * whole record, so every field stadeum does not change (what anyone may
+ * run, who may sign in, the node types) goes back as it came.
+ */
+export interface PublicViewRecord {
+  concepts: string[];
+  workflows: Array<{ name: string; runs?: boolean }>;
+  steps: string[];
+  apps: PublicViewApp[];
+  [field: string]: unknown;
+}
+
+const listOf = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/** `GET /public-view`: the record as strut keeps it. */
+export async function getPublicView(): Promise<PublicViewRecord> {
+  const res = await strutFetch("GET", "/public-view");
+  if (!res.ok) await fail("GET", "/public-view", res);
+  const { surface } = (await res.json()) as { surface?: Record<string, unknown> };
+  if (!surface || typeof surface !== "object") throw new Error("GET /public-view returned no record");
+  return {
+    ...surface,
+    concepts: listOf(surface.concepts),
+    workflows: listOf(surface.workflows),
+    steps: listOf(surface.steps),
+    apps: listOf(surface.apps),
+  };
+}
+
+/**
+ * `PUT /public-view`, as this admin: strut holds an app it adds at the
+ * version it shows. A refusal throws a StrutHttpError in strut's words: 400
+ * for a record it refuses, 409 on a box whose package writes the record.
+ */
+export async function putPublicView(record: PublicViewRecord, actor: string): Promise<void> {
+  const res = await strutFetch("PUT", "/public-view", record, undefined, actor);
+  if (!res.ok) await fail("PUT", "/public-view", res);
+}
+
+/** One thing making an app public shares with it; strut adds the `checked` ones. */
+export interface PublicViewNeedLine {
+  name: string;
+  checked: boolean;
+  note: string;
+}
+
+/** What making an app public also shares (strut `src/public-view.ts`), at the version live now. */
+export interface PublicViewNeeds {
+  app?: { name: string; version: string; title: string };
+  workflows: Array<PublicViewNeedLine & { runs: boolean }>;
+  steps: PublicViewNeedLine[];
+  reads: PublicViewNeedLine[];
+  concepts: PublicViewNeedLine[];
+}
+
+/** `GET /public-view/needs?app=`; a 404 (no such app, or nothing published) throws with strut's words. */
+export async function getPublicViewNeeds(name: string): Promise<PublicViewNeeds> {
+  const path = `/public-view/needs?${new URLSearchParams({ app: name })}`;
+  const res = await strutFetch("GET", path);
+  if (!res.ok) await fail("GET", path, res);
+  const d = (await res.json()) as Partial<PublicViewNeeds>;
+  return {
+    ...(d.app ? { app: d.app } : {}),
+    workflows: listOf(d.workflows),
+    steps: listOf(d.steps),
+    reads: listOf(d.reads),
+    concepts: listOf(d.concepts),
+  };
+}
+
 // ── the brand (strut specs/API.md §14.12) ───────────────────────────────
 
 /** The look of every app on the box. A field left out is the kit's own. */

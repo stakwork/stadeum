@@ -143,8 +143,10 @@ checked".
   is registered first (`docs/models.md`, "Anthropic without a key").
 - **An app's own domain.** A public app can be the whole of a domain its
   owner has (`example.com` shows the app at `/`): strut's public view keeps
-  the names (an app's `domains`, the Domain box in the Public view tab) and
-  answers a listed host with that app alone. The Caddyfile's last site,
+  the names (an app's `domains`, which an admin types on the app's page,
+  Sharing, `ui/src/app/(app)/apps/public.tsx`, once it is public; strut's own
+  Public view tab writes the same list) and answers a listed host with that
+  app alone. The Caddyfile's last site,
   `https://` with no name, is every name that is none of the box's own: it
   is strut's, the `Host` kept. Its certificate is fetched ON DEMAND, at the
   first request for the name, and only after strut says a public app lists
