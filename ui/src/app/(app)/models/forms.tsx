@@ -76,7 +76,7 @@ function ProviderRow({ p, issuer }: { p: ProviderState; issuer: Issuer | null })
         <div className="flex min-w-[180px] flex-1 flex-col gap-0.5">
           <span className="text-[15px] font-medium text-ink">{p.label}</span>
           {p.note && <span className="text-[13px] text-ink-2">{p.note}</span>}
-          {locked && <span className="text-[13px] text-ink-2">Given by your host.</span>}
+          {locked && p.id !== "numes" && <span className="text-[13px] text-ink-2">Given by your host.</span>}
           {p.own && <span className="text-[13px] text-ink-2">Your own key, in place of your host&rsquo;s.</span>}
           {(p.kind === "other" || locked) && p.baseUrl && <span className="font-mono text-[12.5px] text-ink-3">{p.baseUrl}</span>}
           <span className="font-mono text-[12.5px] text-ink-3">
