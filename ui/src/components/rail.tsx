@@ -129,7 +129,7 @@ export function Rail({ orgName, logo, home, apps, admin, person }: RailProps) {
               </div>
 
               {apps.length > 0 && (
-                <Section label="Apps" className="md:min-h-0 md:flex-1">
+                <Section label="Apps" href={admin ? "/apps" : undefined} className="md:min-h-0 md:flex-1">
                   <div className="flex flex-col gap-0.5 md:-mx-5 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-5 md:pb-3">
                     {apps.map((a) => (
                       <Item key={a.href} href={a.href} active={path === a.href}>
@@ -199,16 +199,28 @@ function Wordmark({ orgName, logo, small }: { orgName: string; logo: string | nu
 
 function Section({
   label,
+  href,
   className,
   children,
 }: {
   label: string;
+  href?: string;
   className?: string;
   children: React.ReactNode;
 }) {
+  const heading = "shrink-0 px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase";
   return (
     <div className={`flex flex-col gap-0.5 ${className ?? ""}`}>
-      <span className="shrink-0 px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{label}</span>
+      {href ? (
+        <Link
+          href={href}
+          className={`${heading} self-start underline decoration-rule-strong underline-offset-4 transition-colors duration-150 hover:text-ink hover:decoration-ink-3`}
+        >
+          {label}
+        </Link>
+      ) : (
+        <span className={heading}>{label}</span>
+      )}
       {children}
     </div>
   );
