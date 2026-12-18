@@ -9,7 +9,8 @@
  *               handlers); and, unauthenticated, the issuer documents a
  *               mothership gateway publishes (`state.issuer`)
  *   /strut    — strut: /health, /apps (the list, each app's versions,
- *               usage, what is live and the pin), /brand, /auth/ticket and
+ *               usage, what is live and the pin), /public-view (the
+ *               record, and what making an app public brings along), /brand, /auth/ticket and
  *               the app page a ticket opens (it posts `strut:ready` to its
  *               host, as strut's does, and `strut:open` for a chat in
  *               Jamie from a button), /llm/delegations, /llm/models,
@@ -202,6 +203,20 @@ export interface FakeAppRecord {
   /** `GET /apps/:name/usage`'s warnings; `GET /apps` counts the live version's. */
   warnings: Array<{ kind: string; version: string; times: number; lastAt: string; message: string; fix: string }>;
 }
+
+/** Strut's public view (§17.1), the fields its checks read; the rest is kept as sent. */
+export interface FakePublicView {
+  concepts: string[];
+  workflows: Array<{ name: string; runs?: boolean }>;
+  steps: string[];
+  types: string[];
+  apps: Array<{ name: string; reads?: string[]; domains?: string[] }>;
+  runnable: unknown[];
+  [field: string]: unknown;
+}
+
+/** A host name as strut's public view takes one (`src/public-surface.ts`). */
+const PUBLIC_HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 const seededRecord = (): FakeAppRecord => ({ versions: { v1: { createdAt: "2026-11-05T12:00:00.000Z", source: "seed" } }, releases: [], warnings: [] });
 const versionNumber = (v: string) => Number(v.replace(/^v/, "")) || 0;
@@ -425,6 +440,8 @@ export interface FakeState {
   appRecords: Map<string, FakeAppRecord>;
   /** Set to make the next `PUT /apps/:name/active { release }` a 409 with this message. */
   refuseRelease: string | null;
+  /** `GET /public-view`'s record (strut §17.1): `PUT` replaces it whole, holding an app it adds that follows latest. */
+  publicView: FakePublicView;
   /** `GET /brand`'s record, as strut keeps it (normalized). */
   brand: StrutBrand;
   /** The indexes strut can reach, by key: where each card is served and what it lists. Following one by another key or address reads no card. */
@@ -675,6 +692,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     apps: SEEDED_APPS.map((a) => ({ ...a })),
     appRecords: new Map(SEEDED_APPS.map((a) => [a.name, seededRecord()])),
     refuseRelease: null,
+    publicView: { concepts: [], workflows: [], steps: [], types: [], apps: [], runnable: [] },
     brand: {},
     indexes: fakeIndexes(),
     followed: [],
@@ -1087,6 +1105,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     }
     const one = path.match(/^\/apps\/([^/]+)\/(versions|usage|active|pin)$/);
     if (one) return appRoute(req, res, decodeURIComponent(one[1]!), one[2]!, body);
+    if (path.startsWith("/public-view")) return publicViewRoute(req, res, path, url, body);
     // Unpublish (strut §14): the app leaves the list; strut keeps its files.
     const gone = m === "DELETE" && path.match(/^\/apps\/([^/]+)$/);
     if (gone) {
@@ -2707,6 +2726,59 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         app.pinned = true;
       } else delete app.pinned;
       return send(res, 200, { ok: true, name, pinned: body.pinned, live: app.live ?? "latest", ...(made ? { release: made } : {}) });
+    }
+    send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * Strut's public view (§17.1): the record, replaced whole by `PUT` (an
+   * app it adds that follows latest is held at the version it shows), and
+   * what making an app public brings along: each workflow it grants, with
+   * its runs, and each step it grants as a read.
+   */
+  function publicViewRoute(req: IncomingMessage, res: ServerResponse, path: string, url: URL, body: any) {
+    const m = req.method;
+    const missing = { workflows: [], steps: [], concepts: [], apps: [] };
+    if (path === "/public-view" && m === "GET") return send(res, 200, { surface: state.publicView, missing });
+    if (path === "/public-view" && m === "PUT") {
+      if (!body || typeof body !== "object" || !Array.isArray(body.apps)) return send(res, 400, { error: "apps is a list of { name, reads?, domains?, peer? }" });
+      for (const a of body.apps) {
+        if (a?.domains !== undefined && (!Array.isArray(a.domains) || !a.domains.every((d: unknown) => typeof d === "string" && PUBLIC_HOST.test(d)))) {
+          return send(res, 400, { error: `apps "${a?.name}": domains is a list of lowercase host names (openlaw.ai)` });
+        }
+      }
+      const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
+      const before = new Set(state.publicView.apps.map((a) => a.name));
+      const held: Array<{ app: string; version: string; release: string }> = [];
+      for (const a of body.apps as FakePublicView["apps"]) {
+        const app = state.apps.find((x) => x.name === a.name);
+        const rec = state.appRecords.get(a.name);
+        if (before.has(a.name) || !app || !rec || app.live || rec.versions[app.activeVersion]?.source === "seed") continue;
+        const r = { id: `r${rec.releases.length + 1}`, version: app.activeVersion, createdAt: new Date().toISOString(), ...(actor ? { by: actor } : {}) };
+        rec.releases.push(r);
+        app.live = r.id;
+        held.push({ app: a.name, version: r.version, release: r.id });
+      }
+      state.publicView = { concepts: [], workflows: [], steps: [], types: [], runnable: [], ...body };
+      return send(res, 200, { surface: state.publicView, missing, ...(held.length ? { held } : {}) });
+    }
+    if (path === "/public-view/needs" && m === "GET") {
+      const name = url.searchParams.get("app") ?? "";
+      const app = state.apps.find((a) => a.name === name);
+      if (!app?.activeVersion) return send(res, 404, { error: `no app "${name}" on this strut server` });
+      return send(res, 200, {
+        app: { name, version: app.activeVersion, title: app.title },
+        workflows: app.grants.workflows.map((w) => ({
+          name: w,
+          runs: true,
+          checked: true,
+          note: "its definition and versions, and every run, whole: its input, outputs, agents' transcripts and files",
+        })),
+        steps: [],
+        reads: app.grants.steps.map((s) => ({ name: s, checked: true, note: "reads what this server keeps" })),
+        concepts: [],
+        perRun: [],
+      });
     }
     send(res, 404, { error: "not found" });
   }

@@ -8,7 +8,7 @@ import { Modal } from "@/components/modal";
 import type { LiveTarget } from "@/lib/strut/client";
 import { makeLive, pin, remove, type ChangeResult } from "./actions";
 
-const small =
+export const small =
   "inline-flex h-8 items-center justify-center rounded-lg border border-rule-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:border-ink-3 disabled:pointer-events-none disabled:opacity-50";
 
 /**
@@ -17,7 +17,7 @@ const small =
  * confirmed. A refusal shows in strut's words; a refused Restore offers
  * to make that version live as it is now.
  */
-function Confirm(props: {
+export function Confirm(props: {
   label: string;
   note: string;
   confirmLabel: string;

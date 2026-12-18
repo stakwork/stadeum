@@ -143,17 +143,25 @@ checked".
   is registered first (`docs/models.md`, "Anthropic without a key").
 - **An app's own domain.** A public app can be the whole of a domain its
   owner has (`example.com` shows the app at `/`): strut's public view keeps
-  the names (an app's `domains`, the Domain box in the Public view tab) and
-  answers a listed host with that app alone. The Caddyfile's last site,
+  the names (an app's `domains`, which an admin types on the app's page,
+  Sharing, `ui/src/app/(app)/apps/public.tsx`, once it is public; strut's own
+  Public view tab writes the same list) and answers a listed host with that
+  app alone. The Caddyfile's last site,
   `https://` with no name, is every name that is none of the box's own: it
   is strut's, the `Host` kept. Its certificate is fetched ON DEMAND, at the
   first request for the name, and only after strut says a public app lists
   it (`on_demand_tls`'s `ask`, strut's open `GET /public/domain?domain=`,
   called on the box's network). So:
   - The owner does two things and an operator none: type the domain in,
-    and point its DNS at the box (an `A` record at the address `{HOST}`
-    has; a subdomain can be a `CNAME` to `{HOST}`). The first visit waits
-    while the certificate is fetched. Nothing in `.env` changes.
+    and point its DNS at the box with one record: a subdomain a `CNAME` to
+    `{HOST}`, which follows the box if its address changes; a registered
+    domain itself (`example.com`, `example.co.uk`: the public suffix list,
+    `tldts`) an `A` record at the address `{HOST}` has, since it cannot be a
+    `CNAME`. The app's page shows each domain's record under "How to point
+    a domain here", and whether the domain reaches the box now, by its
+    `CNAME` or its address (`ui/src/lib/domain-dns.ts`, looked up when the
+    page loads). The first visit waits while the certificate is fetched.
+    Nothing in `.env` changes.
   - A name nothing lists gets no certificate, whoever points it here, so
     its https never connects; its plain http is sent on to https like any
     other. Taking a domain off the app stops the next certificate, not the

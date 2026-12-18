@@ -50,6 +50,9 @@
  * Run here. Run here, stadeum/notes has a change made here, with Commit…. The pushers are `ana-dev` and `bo-dev`: a person with that
  * actor in ui's database is named.
  *
+ * Apps: acme/books (Book Scanner) is the box's own and not public, so its
+ * page's Sharing section can make it public and give it a domain.
+ *
  * Publishing: strut/selling is listed, so its section frames the stand-in
  * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
  * here, with a new app, an edited workflow and a deleted step since its
@@ -110,6 +113,9 @@ if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error
 if (FAKE_READY_AFTER) fake.state.readyAfter = Number(FAKE_READY_AFTER);
 // Strut's Selling app (strut/selling), framed on Publishing, as a strut that ships it lists it.
 fake.state.apps.push({ name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view", "selling/save"], sqlite: false, automations: [] }, publisher: "strut", admin: true });
+// An app of the box's own, not public yet: its page's Sharing section makes it public, with the workflow and read it grants, and gives it a domain.
+fake.publish("acme/books", "Book Scanner");
+fake.state.apps.find((a) => a.name === "acme/books")!.grants = { workflows: ["scan-book"], steps: ["books/list"], sqlite: false, automations: [] };
 fake.state.installMs = Number(process.env.FAKE_INSTALL_MS ?? 8000);
 // The canvas, opened to edit as Edit here opens one, then changed here.
 const opened = await fetch(`${fake.strutUrl}/packages/repos`, {

@@ -5,13 +5,19 @@ import { revalidatePath } from "next/cache";
 import { setAppPinned } from "@/lib/app-pins";
 import { isSeeded } from "@/lib/app-versions";
 import { isAssistant, isOpened } from "@/lib/apps";
+import { env } from "@/lib/env";
+import { domainProblem, ownNames, setDomains, typedDomains, withNeeds, withoutApp } from "@/lib/public-view";
 import { requireAdmin } from "@/lib/session";
 import {
   BrandUnsupportedError,
   deleteApp,
   getAppVersions,
   getBrand,
+  getPublicView,
+  getPublicViewNeeds,
+  listApps,
   putBrand,
+  putPublicView,
   setAppLive,
   StrutHttpError,
   type LiveTarget,
@@ -40,6 +46,64 @@ export async function makeLive(name: string, target: LiveTarget, instead?: strin
     return { error: refusal(err), ...(instead && "release" in target && VERSION_RE.test(instead) ? { instead } : {}) };
   }
   // Every page: the rail lists the apps too.
+  revalidatePath("/", "layout");
+  return {};
+}
+
+/** Whether anyone may be shown the app: one a person opens, not the assistant (the home) nor an admin's own. Its title, for the words. */
+async function shareable(name: unknown): Promise<{ titleOf: (n: string) => string } | null> {
+  if (typeof name !== "string" || name.length > 200 || !isOpened(name) || isAssistant(name)) return null;
+  const apps = await listApps();
+  const app = apps.find((a) => a.name === name);
+  if (!app || app.admin) return null;
+  return { titleOf: (n) => apps.find((a) => a.name === n)?.title ?? n };
+}
+
+/** Make the app public, with what its live version needs (the lines strut adds on an admin's yes to `app/make-public`). Strut holds it at that version. */
+export async function makePublic(name: string): Promise<ChangeResult> {
+  const me = await requireAdmin();
+  try {
+    if (!(await shareable(name))) return { error: "That change isn’t allowed." };
+    const [view, needs] = await Promise.all([getPublicView(), getPublicViewNeeds(name)]);
+    if (!needs.app) return { error: "Strut has no version of it to show." };
+    await putPublicView(withNeeds(view, needs), me.actor);
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+  revalidatePath("/", "layout");
+  return {};
+}
+
+/** Take the app out of the public view, its domains with it. What it shared stays, as in strut's own tab. */
+export async function stopSharing(name: string): Promise<ChangeResult> {
+  const me = await requireAdmin();
+  try {
+    if (!(await shareable(name))) return { error: "That change isn’t allowed." };
+    const view = await getPublicView();
+    if (view.apps.some((a) => a.name === name)) await putPublicView(withoutApp(view, name), me.actor);
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+  revalidatePath("/", "layout");
+  return {};
+}
+
+/** The app's own domains, as typed (commas or spaces between); an empty box takes them away. */
+export async function setAppDomains(name: string, text: string): Promise<ChangeResult> {
+  const me = await requireAdmin();
+  if (typeof text !== "string" || text.length > 2000) return { error: "That change isn’t allowed." };
+  try {
+    const ok = await shareable(name);
+    if (!ok) return { error: "That change isn’t allowed." };
+    const view = await getPublicView();
+    if (!view.apps.some((a) => a.name === name)) return { error: "Make it public first." };
+    const domains = typedDomains(text);
+    const problem = domainProblem(domains, name, view, ownNames(env.publicUrl()), ok.titleOf);
+    if (problem) return { error: problem };
+    await putPublicView(setDomains(view, name, domains), me.actor);
+  } catch (err) {
+    return { error: refusal(err) };
+  }
   revalidatePath("/", "layout");
   return {};
 }
