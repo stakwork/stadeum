@@ -3,8 +3,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { GET as getSettings } from "@/app/api/ops/settings/route";
 import { POST as postHistory } from "@/app/api/ops/history/route";
 import { PUT as putStatus } from "@/app/api/ops/status/route";
+import { GET as getUpdate, POST as postUpdate } from "@/app/api/ops/update/route";
 import { db } from "@/lib/db";
-import type { OpsSettings, OpsStatus } from "./contract";
+import type { AskedUpdate, OpsSettings, OpsStatus } from "./contract";
 import { GIVEN_BACKUP_REFUSAL } from "./given";
 import {
   applyGivenBackup,
@@ -188,6 +189,65 @@ describe("the ops routes", () => {
     const [entry] = await history(["update"]);
     expect(entry).toMatchObject({ outcome: "rolled-back", changes: event.changes });
     expect((await postHistory(call("POST", { ...event, kind: "party" }))).status).toBe(400);
+  });
+});
+
+describe("Update now from the command line", () => {
+  const ask = async () => (await (await postUpdate(call("POST"))).json()) as { id: string };
+  const asked = async (id: string) => {
+    const res = await getUpdate(new Request(`http://stadeum-ui:3000/api/ops/update?id=${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } }));
+    return res.status === 200 ? ((await res.json()) as AskedUpdate) : res.status;
+  };
+  const event = (outcome: string, detail: string) => ({ kind: "update", outcome, startedAt: "2026-12-18T14:00:00.000Z", endedAt: "2026-12-18T14:01:00.000Z", detail });
+
+  it("asks the loop as the Updates page does, the open one again while it waits", async () => {
+    expect((await postUpdate(call("POST", undefined, "wrong"))).status).toBe(401);
+    const { id } = await ask();
+    expect((await ask()).id).toBe(id);
+    await request("update");
+    expect((await settings()).requests).toEqual([{ id, kind: "update", at: expect.any(String) }]);
+    expect(await asked(id)).toEqual({ id, state: "waiting", note: "ops has not reported yet. Is its container running?" });
+  });
+
+  it("is followed while ops works on it, and ends with what came of it in the history's words", async () => {
+    const { id } = await ask();
+    await putStatus(call("PUT", status({ phase: "updating", detail: "strut 1ca5b53 → 9603d68" })));
+    expect(await asked(id)).toMatchObject({ id, state: "working", phase: "updating", detail: "strut 1ca5b53 → 9603d68" });
+    await postHistory(call("POST", event("ok", "Updated strut 1ca5b53 → 9603d68 in 41 s.")));
+    // Done, and handing a release over: still worked on, until the ops it brings records it and is idle.
+    await putStatus(call("PUT", status({ phase: "updating", detail: "Handing release 97c785f → a1b2c3d to the ops it brings", done: [id] })));
+    expect(await asked(id)).toMatchObject({ state: "working", detail: "Handing release 97c785f → a1b2c3d to the ops it brings" });
+    await postHistory(call("POST", event("ok", "Updated stadeum-ui 97c785f → a1b2c3d in 52 s.")));
+    await putStatus(call("PUT", status()));
+    expect(await asked(id)).toEqual({
+      id,
+      state: "ended",
+      outcome: "updated",
+      label: "Updated",
+      notes: ["Done: Updated strut 1ca5b53 → 9603d68 in 41 s.", "Done: Updated stadeum-ui 97c785f → a1b2c3d in 52 s."],
+    });
+    // Ended, it is asked again anew.
+    expect((await ask()).id).not.toBe(id);
+  });
+
+  it("says a release held for its admin, and what failed", async () => {
+    const { id } = await ask();
+    await postHistory(call("POST", event("skipped", "A release is waiting: it upgrades neo4j 5.19 → 5.26, which cannot be undone.")));
+    await putStatus(call("PUT", status({ done: [id] })));
+    expect(await asked(id)).toMatchObject({ state: "ended", outcome: "held back", notes: ["A release is waiting: it upgrades neo4j 5.19 → 5.26, which cannot be undone."] });
+    const failed = (await ask()).id;
+    await postHistory(call("POST", event("failed", "strut did not come up healthy, and putting the old images back failed too.")));
+    await putStatus(call("PUT", status({ done: [failed] })));
+    expect(await asked(failed)).toMatchObject({ state: "ended", outcome: "failed", label: "Update failed" });
+  });
+
+  it("knows no other request, and answers only the deployment key", async () => {
+    expect(await asked("nope")).toBe(404);
+    await request("check");
+    const [check] = (await settings()).requests;
+    expect(await asked(check!.id)).toBe(404);
+    const { id } = await ask();
+    expect((await getUpdate(new Request(`http://stadeum-ui:3000/api/ops/update?id=${id}`))).status).toBe(401);
   });
 });
 

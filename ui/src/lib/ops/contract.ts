@@ -7,6 +7,8 @@
  *   GET  /api/ops/settings  → OpsSettings
  *   PUT  /api/ops/status    ← OpsStatus
  *   POST /api/ops/history   ← OpsEvent
+ *   POST /api/ops/update    → { id }: an Update now (`ops update`)
+ *   GET  /api/ops/update?id → AskedUpdate
  */
 
 /** The daily window updates and backups run in: `HH:MM`, IANA time zone. */
@@ -186,3 +188,16 @@ export interface OpsEvent {
   changes?: Array<{ service: string; from?: ImageRef; to: ImageRef }>;
   snapshot?: Snapshot;
 }
+
+/** What came of an Update now, in the Updates page's words. */
+export type UpdateOutcome = "updated" | "nothing to update" | "nothing updated" | "rolled back" | "held back" | "failed";
+
+/**
+ * An Update now asked from the command line (`ops update`), as the Updates
+ * page follows its own: waiting for the loop to take it up, worked on, or
+ * ended with what came of it in the history's words.
+ */
+export type AskedUpdate =
+  | { id: string; state: "waiting"; note: string }
+  | { id: string; state: "working"; phase: Phase; detail?: string; at: string }
+  | { id: string; state: "ended"; outcome: UpdateOutcome; label: string; notes: string[] };

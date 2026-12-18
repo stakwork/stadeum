@@ -1,4 +1,6 @@
-import type { OpsEvent, OpsSettings, OpsStatus } from "./contract.js";
+import type { AskApi } from "./asked.js";
+import type { AskedUpdate, OpsEvent, OpsSettings, OpsStatus } from "./contract.js";
+import { errorText } from "./deps.js";
 
 /**
  * ops's stadeum-ui client (`src/contract.ts`). stadeum-ui is restarted by
@@ -15,7 +17,7 @@ export interface StadeumApi {
 
 const TIMEOUT_MS = 10_000;
 
-export class Stadeum implements StadeumApi {
+export class Stadeum implements StadeumApi, AskApi {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
@@ -43,6 +45,19 @@ export class Stadeum implements StadeumApi {
 
   async record(event: OpsEvent): Promise<void> {
     await this.call("POST", "/api/ops/history", event);
+  }
+
+  async askUpdate(): Promise<string> {
+    return ((await (await this.call("POST", "/api/ops/update")).json()) as { id: string }).id;
+  }
+
+  async askedUpdate(id: string): Promise<AskedUpdate | null> {
+    try {
+      return (await (await this.call("GET", `/api/ops/update?id=${encodeURIComponent(id)}`)).json()) as AskedUpdate;
+    } catch (err) {
+      if (/ returned 404$/.test(errorText(err))) return null;
+      throw err;
+    }
   }
 }
 
