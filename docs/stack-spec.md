@@ -153,9 +153,15 @@ checked".
   it (`on_demand_tls`'s `ask`, strut's open `GET /public/domain?domain=`,
   called on the box's network). So:
   - The owner does two things and an operator none: type the domain in,
-    and point its DNS at the box (an `A` record at the address `{HOST}`
-    has; a subdomain can be a `CNAME` to `{HOST}`). The first visit waits
-    while the certificate is fetched. Nothing in `.env` changes.
+    and point its DNS at the box with one record: a subdomain a `CNAME` to
+    `{HOST}`, which follows the box if its address changes; a registered
+    domain itself (`example.com`, `example.co.uk`: the public suffix list,
+    `tldts`) an `A` record at the address `{HOST}` has, since it cannot be a
+    `CNAME`. The app's page shows each domain's record under "How to point
+    a domain here", and whether the domain reaches the box now, by its
+    `CNAME` or its address (`ui/src/lib/domain-dns.ts`, looked up when the
+    page loads). The first visit waits while the certificate is fetched.
+    Nothing in `.env` changes.
   - A name nothing lists gets no certificate, whoever points it here, so
     its https never connects; its plain http is sent on to https like any
     other. Taking a domain off the app stops the next certificate, not the

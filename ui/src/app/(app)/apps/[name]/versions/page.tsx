@@ -17,6 +17,7 @@ import {
 } from "@/lib/app-versions";
 import { isAssistant, listApps } from "@/lib/apps";
 import { db } from "@/lib/db";
+import { domainDns, type DomainDns } from "@/lib/domain-dns";
 import { env } from "@/lib/env";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { publicLink, sharedWith, staysPublic } from "@/lib/public-view";
@@ -106,7 +107,6 @@ export default async function AppVersionsPage({ params }: Params) {
             needsError={sharing.needsError}
             holdsAt={!app.held && !app.seeded ? app.active : undefined}
             link={publicLink(env.strutPublicUrl(), app.name)}
-            boxHost={new URL(env.publicUrl()).hostname}
           />
         </section>
       )}
@@ -189,13 +189,14 @@ export default async function AppVersionsPage({ params }: Params) {
 }
 
 /**
- * The app in strut's public view: its domains and what taking it out
- * leaves public when it is there, else what making it public would share. Null when strut can't say (it isn't
+ * The app in strut's public view: its domains (each with its record and
+ * whether it points here) and what taking it out leaves public when it is
+ * there, else what making it public would share. Null when strut can't say (it isn't
  * answering, or is older than the public view): the section is left out.
  */
 async function publicState(
   name: string,
-): Promise<{ shared: { domains: string[]; stays: string[] } | null; needs?: PublicViewNeeds; needsError?: string } | null> {
+): Promise<{ shared: { domains: string[]; dns: DomainDns[]; stays: string[] } | null; needs?: PublicViewNeeds; needsError?: string } | null> {
   const view = await getPublicView().catch((err: unknown) => {
     console.warn(`[apps] GET /public-view failed: ${err instanceof Error ? err.message : String(err)}`);
     return null;
@@ -203,8 +204,9 @@ async function publicState(
   if (!view) return null;
   const listed = view.apps.find((a) => a.name === name);
   if (listed) {
-    const needs = await getPublicViewNeeds(name).catch(() => null);
-    return { shared: { domains: listed.domains ?? [], stays: needs ? staysPublic(view, needs) : [] } };
+    const domains = listed.domains ?? [];
+    const [needs, dns] = await Promise.all([getPublicViewNeeds(name).catch(() => null), domainDns(domains, env.publicUrl())]);
+    return { shared: { domains, dns, stays: needs ? staysPublic(view, needs) : [] } };
   }
   try {
     return { shared: null, needs: await getPublicViewNeeds(name) };

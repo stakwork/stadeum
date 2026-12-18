@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Modal } from "@/components/modal";
+import type { DomainDns } from "@/lib/domain-dns";
 import { andWords, typedDomains, type SharedLine } from "@/lib/public-view";
 import { makePublic, setAppDomains, stopSharing } from "./actions";
 import { Confirm, small } from "./manage";
@@ -12,13 +13,14 @@ import { Confirm, small } from "./manage";
 /**
  * Whether anyone may open the app, and its own domains: an admin's, on the
  * app's page. Make public shows what else it shares first, as strut's
- * `app/make-public` card does; a domain works once its DNS points at the box.
+ * `app/make-public` card does. Each domain says whether it points at the box
+ * yet, and the one record it needs is under "How to point a domain here".
  */
 export function PublicSection(props: {
   name: string;
   title: string;
-  /** In the public view, with its domains and what taking it out leaves public; null when it is not. */
-  shared: { domains: string[]; stays: string[] } | null;
+  /** In the public view: its domains, each with its record and whether it points here, and what taking it out leaves public. Null when it is not. */
+  shared: { domains: string[]; dns: DomainDns[]; stays: string[] } | null;
   /** What making it public also shares, by kind. */
   needs: Array<{ label: string; lines: SharedLine[] }>;
   /** Why strut can't make it public now, in its words. */
@@ -26,7 +28,6 @@ export function PublicSection(props: {
   /** The version strut holds it at once it is public, when it follows every publish now. */
   holdsAt?: string;
   link: string;
-  boxHost: string;
 }) {
   const { name, shared } = props;
   return (
@@ -54,7 +55,7 @@ export function PublicSection(props: {
           <MakePublic {...props} />
         )}
       </div>
-      {shared && <Domains name={name} domains={shared.domains} boxHost={props.boxHost} />}
+      {shared && <Domains name={name} domains={shared.domains} dns={shared.dns} />}
     </div>
   );
 }
@@ -148,7 +149,7 @@ function MakePublic(props: { name: string; title: string; needs: Array<{ label: 
   );
 }
 
-function Domains({ name, domains, boxHost }: { name: string; domains: string[]; boxHost: string }) {
+function Domains({ name, domains, dns }: { name: string; domains: string[]; dns: DomainDns[] }) {
   const [text, setText] = useState(domains.join(", "));
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -191,16 +192,51 @@ function Domains({ name, domains, boxHost }: { name: string; domains: string[]; 
           {pending ? "Saving…" : "Save"}
         </button>
       </div>
-      {error ? (
+      {error && (
         <p role="alert" className="text-[13px] text-warn">
           {error}
         </p>
-      ) : (
-        domains.length > 0 && (
-          <p className="text-[13px] text-ink-3">
-            Point {domains.length > 1 ? "their" : "its"} DNS at the same address as {boxHost}.
-          </p>
-        )
+      )}
+      {dns.length > 0 && (
+        <>
+          <ul className="flex flex-col gap-1 text-[13px]">
+            {dns.map((d) => (
+              <li key={d.domain} className="flex flex-wrap gap-x-2">
+                <span className="text-ink">{d.domain}</span>
+                <span className={d.here ? "text-ok" : "text-ink-3"}>{d.here ? "Points here" : "Not pointed here yet"}</span>
+              </li>
+            ))}
+          </ul>
+          <details className="text-[13px]">
+            <summary className="cursor-pointer text-ink-2 select-none hover:text-ink">How to point a domain here</summary>
+            <div className="mt-3 flex flex-col gap-3 text-ink-2">
+              <p>Where the domain’s DNS is managed, add {dns.length > 1 ? "one record for each domain" : "this one record"}:</p>
+              <div className="overflow-x-auto rounded-lg border border-rule-soft">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead className="text-[12px] text-ink-3">
+                    <tr>
+                      {dns.length > 1 && <th className="px-3 py-2 font-medium">Domain</th>}
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 font-medium">Name</th>
+                      <th className="px-3 py-2 font-medium">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dns.map((d) => (
+                      <tr key={d.domain} className="border-t border-rule-soft">
+                        {dns.length > 1 && <td className="px-3 py-2 break-all text-ink">{d.domain}</td>}
+                        <td className="px-3 py-2 font-mono text-ink">{d.record.type}</td>
+                        <td className="px-3 py-2 font-mono text-ink select-all">{d.record.name}</td>
+                        <td className="px-3 py-2 font-mono break-all text-ink select-all">{d.record.value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-ink-3">On Cloudflare, set it to DNS only. The first visit takes a few seconds while the certificate is made.</p>
+            </div>
+          </details>
+        </>
       )}
     </form>
   );
