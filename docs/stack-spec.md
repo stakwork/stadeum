@@ -628,6 +628,10 @@ checked".
 - `ghcr.io/stakwork/stadeum-ui:${STADEUM_IMAGE_TAG:-stable}`, built from
   `ui/`, port 3000, volume `/data` (`stadeum.db`), the `org` volume
   read-only. Healthcheck: `GET /api/health` (the database answers).
+- Stops at once: the image runs its migrations, then `exec`s node, and the
+  service runs under `init: true`. Before (2026-12-18) sh was PID 1 and
+  Docker's SIGTERM went unheard, so every stop, a nightly backup's among
+  them, waited the 2 minutes ops gives it and ended in a kill.
 - `STRUT_URL=http://strut:3000` (every API call) and
   `STRUT_PUBLIC_URL=https://strut.${HOST}` (the frame).
 - One strut client, `ui/src/lib/strut/client.ts`, with
