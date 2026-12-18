@@ -2,7 +2,7 @@ import type { AskedUpdate, UpdateOutcome } from "./contract.js";
 import { errorText } from "./deps.js";
 
 /**
- * `ops update`: an Update now asked of the loop that runs, as the Updates
+ * `ops update` (and `ops update-now`, the same): an Update now asked of the loop that runs, as the Updates
  * page asks it (`request("update")` in stadeum-ui), never an update beside
  * the loop's own. The loop takes it on its next tick, in line with the
  * daily pass and anything an admin asked, and records what came of it; this
@@ -12,7 +12,9 @@ import { errorText } from "./deps.js";
  * A release replaces ops's own container as it goes in, and a command run
  * in it (`docker exec`) ends with it. So the first line names the request,
  * and `ops update <request>`, run again in the new one, follows it on and
- * asks nothing.
+ * asks nothing. A program runs `update-now`: an ops from before this
+ * refuses that name (unknown command, exit 2) where it would run `update`
+ * beside its loop.
  */
 
 /** stadeum-ui's side of it (stadeum.ts). */

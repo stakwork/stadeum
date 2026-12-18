@@ -31,6 +31,11 @@ import { currentWindow } from "./window.js";
  *                           update, 1 failed, rolled back or nothing
  *                           updated, 3 held back for the admin. With
  *                           `request`, follows that one and asks nothing
+ *   ops update-now [request]
+ *                           the same, by a name an ops from before this
+ *                           refuses (unknown command, exit 2) rather than
+ *                           updating beside its loop: what another
+ *                           program runs (stadeum-fleet's Update all)
  *   ops backup              back up now
  *   ops snapshots           list the repository's snapshots
  *   ops verify [n/t] [--json]
@@ -140,6 +145,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "update":
+    case "update-now":
       // Never beside the loop: two composes on one stack break it.
       return update(stadeum, { log, now: () => new Date(), sleep: (ms) => sleep(ms) }, arg && !arg.startsWith("--") ? arg : undefined);
     case "backup":
@@ -209,7 +215,7 @@ async function main(argv: string[]): Promise<number> {
       return !event || event.outcome === "ok" ? 0 : 1;
     }
     default:
-      console.error(`unknown command ${cmd}: run, check, update [request], backup, snapshots, verify [n/t] [--json], restore [snapshot]`);
+      console.error(`unknown command ${cmd}: run, check, update [request], update-now [request], backup, snapshots, verify [n/t] [--json], restore [snapshot]`);
       return 2;
   }
 }
