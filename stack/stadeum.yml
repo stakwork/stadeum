@@ -542,6 +542,8 @@ services:
     labels:
       stadeum.ops.update: stadeum
       stadeum.ops.backup: stop
+    # tini as PID 1, so a stop reaches node at once (the image execs node).
+    init: true
     depends_on:
       strut: { condition: service_healthy }
       bifrost: { condition: service_healthy }
