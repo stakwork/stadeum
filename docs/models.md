@@ -261,7 +261,7 @@ STADEUM_MODEL_PROVIDERS='[{"provider":"anthropic","key":"sk-…","url":"https://
 
   `workspace_id` only when the rule is in more than one workspace.
 - **Shown, and the admin's own key may take its place.** The Models page
-  marks each one "Given by your host", with its address, and offers Test
+  marks each one "Given by your host" (all but Numes), with its address, and offers Test
   and "Use your own key". Removing its key is refused. The admin still
   picks which of its models people may use, and each person's limit.
 - **The admin's own key.** "Use your own key" (or, for Anthropic, its
