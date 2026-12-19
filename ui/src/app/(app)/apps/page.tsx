@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
-import { Dot } from "@/components/state";
 import { adminAppHref, appHref } from "@/lib/apps";
 import { canDelete, canPin, managedApps, versionsHref, type ManagedApp } from "@/lib/app-admin";
 import { liveLabel, pinNote } from "@/lib/app-versions";
 import { requireAdmin } from "@/lib/session";
 import { DeleteApp, PinToggle } from "./manage";
+import { WarningsPopover } from "./warnings";
 
 export const metadata: Metadata = { title: "Apps" };
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ export default async function AppsAdminPage() {
                 <th scope="col" className="w-[76px] px-5 py-3 font-medium">
                   Drafts
                 </th>
-                <th scope="col" className="w-[120px] px-5 py-3 font-medium">
+                <th scope="col" className="w-[180px] px-5 py-3 font-medium">
                   Warnings
                 </th>
                 <th scope="col" className="w-[260px] px-5 py-3 font-medium">
@@ -83,7 +83,16 @@ function Row({ app: a }: { app: ManagedApp }) {
       <td className={`${td} text-[13.5px] text-ink-2`}>{a.seeded ? `Built in, ${a.active}` : liveLabel(a.active, a.live)}</td>
       <td className={`${td} tabular text-ink-2`}>{a.drafts || "—"}</td>
       <td className={`${td} text-[13px]`}>
-        {a.warnings ? <Dot tone="attention" label={a.warnings === 1 ? "1 warning" : `${a.warnings} warnings`} /> : <span className="text-ink-3">{"—"}</span>}
+        {a.warnings ? (
+          <WarningsPopover
+            title={a.title}
+            count={a.warnings}
+            warnings={a.warningDetails}
+            detailsHref={`${versionsHref(a.name)}#warnings`}
+          />
+        ) : (
+          <span className="text-ink-3">{"—"}</span>
+        )}
       </td>
       <td className="px-5 py-2 text-right">
         <div className="flex justify-end gap-1.5">
