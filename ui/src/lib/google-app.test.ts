@@ -152,7 +152,7 @@ describe("what the Google page saves", () => {
   it("takes a client, its secret, a return address and what it is for", () => {
     expect(readInput(form({ clientId: " cabal.apps.googleusercontent.com ", clientSecret: "GOCSPX-c", returnUrl: "https://oauth.cabal.test/", signIn: "on" }), false)).toEqual({
       ok: true,
-      input: { clientId: "cabal.apps.googleusercontent.com", clientSecret: "GOCSPX-c", returnUrl: "https://oauth.cabal.test", signIn: true, gmail: false },
+      input: { clientId: "cabal.apps.googleusercontent.com", clientSecret: "GOCSPX-c", returnUrl: "https://oauth.cabal.test", signIn: true, gmail: false, appClientIds: [] },
     });
   });
 
