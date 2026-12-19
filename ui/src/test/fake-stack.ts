@@ -201,7 +201,22 @@ export interface FakeAppRecord {
   /** Oldest first. Strut keeps every release. */
   releases: Array<{ id: string; version: string; createdAt: string; by?: string }>;
   /** `GET /apps/:name/usage`'s warnings; `GET /apps` counts the live version's. */
-  warnings: Array<{ kind: string; version: string; times: number; lastAt: string; message: string; fix: string }>;
+  warnings: Array<{
+    kind: string;
+    version: string;
+    perViewer?: boolean;
+    type?: string;
+    window?: string;
+    peak?: number;
+    distinct?: number;
+    times: number;
+    firstAt?: string;
+    lastAt: string;
+    message: string;
+    fix: string;
+    example?: string;
+    error?: string;
+  }>;
 }
 
 /** Strut's public view (§17.1), the fields its checks read; the rest is kept as sent. */

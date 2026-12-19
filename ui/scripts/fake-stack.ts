@@ -113,9 +113,24 @@ if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error
 if (FAKE_READY_AFTER) fake.state.readyAfter = Number(FAKE_READY_AFTER);
 // Strut's Selling app (strut/selling), framed on Publishing, as a strut that ships it lists it.
 fake.state.apps.push({ name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view", "selling/save"], sqlite: false, automations: [] }, publisher: "strut", admin: true });
+fake.state.appRecords.set("strut/selling", { versions: { v1: { createdAt: "2026-11-05T12:00:00.000Z", source: "seed" } }, releases: [], warnings: [] });
 // An app of the box's own, not public yet: its page's Sharing section makes it public, with the workflow and read it grants, and gives it a domain.
 fake.publish("acme/books", "Book Scanner");
 fake.state.apps.find((a) => a.name === "acme/books")!.grants = { workflows: ["scan-book"], steps: ["books/list"], sqlite: false, automations: [] };
+fake.state.appRecords.get("acme/books")!.warnings.push({
+  kind: "fanout",
+  version: "v1",
+  type: "books/list",
+  window: "10s",
+  peak: 64,
+  distinct: 32,
+  times: 3,
+  firstAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  lastAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+  message: "books/list called 64 times in 10 s from one page, with 32 different configs — a loop that makes one call per item",
+  fix: "Gather what the view needs in one call: a step or a workflow that returns it all (granted in app.yaml), instead of a books/list per item.",
+  example: '{"shelf":"fiction","limit":1}',
+});
 fake.state.installMs = Number(process.env.FAKE_INSTALL_MS ?? 8000);
 // The canvas, opened to edit as Edit here opens one, then changed here.
 const opened = await fetch(`${fake.strutUrl}/packages/repos`, {

@@ -26,6 +26,7 @@ import { getPublicView, getPublicViewNeeds, StrutHttpError, type PublicViewNeeds
 import { appName } from "../../app-name";
 import { LiveChange, PinToggle } from "../../manage";
 import { PublicSection } from "../../public";
+import { WarningList } from "../../warnings";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,8 @@ export default async function AppVersionsPage({ params }: Params) {
   const by = release?.by ? await db.user.findUnique({ where: { actor: release.by } }) : null;
   const published = versions.versions[app.active]?.createdAt;
   const sharing = app.admin || isAssistant(app.name) ? null : await publicState(app.name);
+  const currentWarnings = usage.filter((w) => w.version === app.active);
+  const earlierWarnings = usage.filter((w) => w.version !== app.active);
 
   return (
     <>
@@ -95,6 +98,19 @@ export default async function AppVersionsPage({ params }: Params) {
             ))}
         </div>
       </section>
+
+      {usage.length > 0 && (
+        <section aria-labelledby="warnings" className="flex flex-col gap-3">
+          <SectionLabel id="warnings">Usage warnings, last day</SectionLabel>
+          {currentWarnings.length > 0 && <WarningList warnings={currentWarnings} />}
+          {earlierWarnings.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {currentWarnings.length > 0 && <span className="text-[12.5px] font-medium text-ink-3">Earlier versions</span>}
+              <WarningList warnings={earlierWarnings} earlier />
+            </div>
+          )}
+        </section>
+      )}
 
       {sharing && (
         <section aria-labelledby="sharing" className="flex flex-col gap-3">
@@ -167,23 +183,6 @@ export default async function AppVersionsPage({ params }: Params) {
           </table>
         </div>
       </section>
-
-      {usage.length > 0 && (
-        <section aria-labelledby="warnings" className="flex flex-col gap-3">
-          <SectionLabel id="warnings">Usage warnings, last day</SectionLabel>
-          <ul className="flex flex-col gap-2">
-            {usage.map((w, i) => (
-              <li key={i} className="flex flex-col gap-1.5 rounded-xl border border-rule bg-surface px-5 py-4">
-                <span className="text-[14px] text-ink">{w.message}</span>
-                <span className="text-[13px] text-ink-2">{w.fix}</span>
-                <span className="text-[12.5px] text-ink-3">
-                  {w.version} · {w.times === 1 ? "once" : `${w.times} times`}, last {relativeTime(w.lastAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </>
   );
 }

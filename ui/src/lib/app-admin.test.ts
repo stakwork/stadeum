@@ -33,19 +33,37 @@ describe("managedApps", () => {
     // Legal held at v1; Books out of the rail.
     await setAppLive("acme/legal", { version: "v1" }, "ada-0f3c");
     await setAppPinned("acme/books", false);
-    fake.state.appRecords.get("acme/legal")!.warnings.push({ kind: "repeat", version: "v1", times: 2, lastAt: new Date().toISOString(), message: "m", fix: "f" });
+    fake.state.appRecords.get("acme/legal")!.warnings.push({
+      kind: "repeat",
+      version: "v1",
+      type: "graph/graph-get",
+      times: 2,
+      firstAt: new Date(Date.now() - 600_000).toISOString(),
+      lastAt: new Date().toISOString(),
+      message: "the same graph/graph-get call, config and all, 145 times in a minute from one page",
+      fix: "Poll less often or share one query between components.",
+      example: '{"node_type":"Concept","name":"Home"}',
+    });
 
     const apps = await managedApps();
     // Earnings is an admin's app (§14.14), and this page is an admin's: it is listed.
     expect(apps.map((a) => a.name)).toEqual(["strut/jamie", "acme/books", "strut/earnings", "acme/legal"]);
-    expect(apps[0]).toMatchObject({ title: "Jamie", seeded: true, held: false, drafts: 0 });
+    expect(apps[0]).toMatchObject({ title: "Jamie", seeded: true, held: false, drafts: 0, warningDetails: [] });
     // v2, v3 and v4 are newer than the held v1 and were never made live: drafts, as strut's rows count them.
-    expect(apps[1]).toMatchObject({ title: "Books", active: "v1", held: true, drafts: 3, pinned: false, warnings: 0 });
+    expect(apps[1]).toMatchObject({ title: "Books", active: "v1", held: true, drafts: 3, pinned: false, warnings: 0, warningDetails: [] });
     // Every app takes a pin, seeded or admin-only, and is pinned until an admin unpins it; the assistant is the home.
     expect(apps[2]).toMatchObject({ title: "Earnings", seeded: true, admin: true, pinned: true });
     expect(apps[3]).toMatchObject({ title: "Legal", active: "v1", live: "r1", held: true, drafts: 0, pinned: true, warnings: 1, seeded: false });
+    expect(apps[3]!.warningDetails).toHaveLength(1);
+    expect(apps[3]!.warningDetails[0]).toMatchObject({
+      kind: "repeat",
+      type: "graph/graph-get",
+      example: '{"node_type":"Concept","name":"Home"}',
+    });
     expect(apps.map(canPin)).toEqual([false, true, true, true]);
     expect(fake.state.requests).toContain("GET /strut/apps/acme%2Fbooks/versions");
+    expect(fake.state.requests).toContain("GET /strut/apps/acme%2Flegal/usage");
+    expect(fake.state.requests).not.toContain("GET /strut/apps/acme%2Fbooks/usage");
     expect(fake.state.requests).not.toContain("GET /strut/apps/strut%2Fviews/versions");
   });
 });

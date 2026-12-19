@@ -1663,11 +1663,18 @@ export async function getAppVersions(name: string): Promise<StrutAppVersions> {
 export interface StrutAppWarning {
   kind: string;
   version: string;
+  perViewer?: boolean;
   type?: string;
+  window?: string;
+  peak?: number;
+  distinct?: number;
   times: number;
+  firstAt?: string;
   lastAt: string;
   message: string;
   fix: string;
+  example?: string;
+  error?: string;
 }
 
 /** `GET /apps/:name/usage`: the last day's warnings. */
