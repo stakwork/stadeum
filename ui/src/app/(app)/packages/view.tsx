@@ -441,6 +441,7 @@ function OnThisStadeum(props: {
       secretsKnown={props.secretsKnown}
       read={reads.get(f.id) ?? (props.reading.includes(f.id) ? { ...(f.checkedAt ? { before: f.checkedAt } : {}) } : undefined)}
       connect={props.connect}
+      settled={!props.statusLoading}
       // Commit… on a linked Stadeum's package changed here (Decided 15): one from a repository isn't changed here.
       {...(f.peer && f.package && (changes[f.package] ?? 0) > 0 ? { onCommit: () => setCommitting(f.package!) } : {})}
       onGone={(uninstalled) => {
@@ -475,7 +476,8 @@ function OnThisStadeum(props: {
               version={r.p.version}
               home={homeWords(r.p.home, peers)}
               state={packageState(r.p, changes[r.p.package] ?? 0) ?? { tone: "ok", label: "Installed" }}
-              open={r.p.needs.length > 0 || r.p.imageNeeds.some((n) => n.state !== "added")}
+              // The keys it needs are the light list's guess until the full status is read.
+              open={(!props.statusLoading && r.p.needs.length > 0) || r.p.imageNeeds.some((n) => n.state !== "added")}
             >
               <PackageDetails p={r.p} secretsKnown={props.secretsKnown} />
               {r.p.door !== "distro" && (
@@ -517,13 +519,19 @@ function OnThisStadeum(props: {
 /**
  * A row: the package, where it is kept, and how it stands; behind it, what
  * it holds and needs and what can be done. It opens by itself when it needs
- * the admin.
+ * the admin, on the first look or once a later one says so, and stays as
+ * the admin leaves it.
  */
 function Row(props: { id?: string; name: string; mono?: boolean; version?: string; home: string; state: RowState; open?: boolean; action?: React.ReactNode; children: React.ReactNode }) {
-  const [open] = useState(!!props.open);
+  const [open, setOpen] = useState(!!props.open);
+  const [opened, setOpened] = useState(!!props.open);
+  if (props.open && !opened) {
+    setOpened(true);
+    setOpen(true);
+  }
   return (
     <li id={props.id} className="scroll-mt-6">
-      <details open={open} className="group">
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="group">
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3.5 transition-colors duration-150 hover:bg-raised/60 [&::-webkit-details-marker]:hidden">
           <span className={`min-w-0 flex-[2_1_14rem] break-all text-ink ${props.mono === false ? "text-[14.5px]" : "font-mono text-[14px]"}`}>
             {props.name}
@@ -787,6 +795,8 @@ function FollowedRow(props: {
   secretsKnown: boolean;
   read?: { before?: string };
   connect: ConnectOffer[];
+  /** The full status is read: until then what its packages need is the light list's guess. */
+  settled: boolean;
   onGone: (uninstalled: string[]) => void;
   /** Commit…, on a row with changes made here. */
   onCommit?: () => void;
@@ -861,7 +871,8 @@ function FollowedRow(props: {
   const installing = install && f.parts ? followedBySource([f], install.ref)?.part : undefined;
   const details = (p: Followed) =>
     p.packages.flatMap((x) => props.pkgs.find((i) => i.package === x.package) ?? []).map((i) => <PackageDetails key={i.package} p={i} secretsKnown={props.secretsKnown} named={!!f.parts} />);
-  const needsMe = state.tone === "attention";
+  // What strut says of the read opens it at once; what its packages need, once the full status says so.
+  const needsMe = state.tone === "attention" && (props.settled || followedState(f).tone === "attention");
 
   return (
     <Row

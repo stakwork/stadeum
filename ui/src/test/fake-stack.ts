@@ -410,6 +410,8 @@ export interface FakeState {
   strutEnv: Set<string>;
   /** Set to answer `GET /packages` as a strut from before stakwork/strut#829: no `missing`. */
   packagesOmitMissing: boolean;
+  /** Set to answer `GET /packages?light=1` as strut does: no `missing`, which is the full list's status. */
+  lightOmitsMissing: boolean;
   /** What each linked Stadeum keeps on its latest, by strut's peer id: what Find lists of it and a subscription through it installs. */
   peerCatalogs: Map<string, FakeRelease[]>;
   /** What is edited, made or set aside here, by package (strut `PackageChange`): the full `GET /packages` says it, never the light one. */
@@ -689,6 +691,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
+    lightOmitsMissing: false,
     peerCatalogs: new Map(),
     changesHere: new Map(),
     peerSettings: new Map(),
@@ -1749,7 +1752,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         ? { ...sub, read: { seq: 1, digest: `sha256:${"c".repeat(64)}`, at: new Date().toISOString(), url: sub.urls[0], publishers: new Set(ix.releases.map((r) => r.publisher)).size } }
         : { ...sub, error: `package_index_unreachable: no card for ${sub.key.slice(0, 8)}… at ${sub.urls.join(", ")}` };
     };
-    const listed = (rec: (typeof state.installed)[number]) => {
+    const listed = (rec: (typeof state.installed)[number], light = false) => {
       const full = (i: FakeRelease["items"][number]) => (i.kind === "concept" ? i.name : `${rec.release.package}/${i.name}`);
       return {
         package: rec.release.package,
@@ -1761,7 +1764,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         ...(rec.release.requires?.optional?.length ? { optional: rec.release.requires.optional } : {}),
         ...(rec.release.provides ? { provides: rec.release.provides } : {}),
         // Strut's word on what it has no value for: its store, then its environment.
-        ...(state.packagesOmitMissing
+        ...(state.packagesOmitMissing || (light && state.lightOmitsMissing)
           ? {}
           : {
               missing: {
@@ -1795,7 +1798,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       const repoOf = (ref: string) => ref.replace(/^git\+[a-z]+:\/\//i, "").replace(/[@#].*$/, "").replace(/\/+$/, "").replace(/\.git$/, "");
       return send(res, 200, {
         packages: state.installed.map((rec) => {
-          const out = listed(rec);
+          const out = listed(rec, light);
           const ref = out.source.ref;
           const sub = ref.startsWith("subscription:") ? subOf(ref.slice("subscription:".length)) : undefined;
           const home =

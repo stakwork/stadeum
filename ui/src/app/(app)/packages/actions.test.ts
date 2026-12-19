@@ -114,6 +114,7 @@ beforeEach(async () => {
   fake.state.deploymentSecrets.clear();
   fake.state.strutEnv.clear();
   fake.state.packagesOmitMissing = false;
+  fake.state.lightOmitsMissing = false;
   fake.state.imagesAnswering.clear();
   fake.state.secrets.clear();
   fake.state.apps = fake.state.apps.filter((a) => a.name.startsWith("strut/"));
@@ -416,16 +417,23 @@ describe("a missing secret", () => {
     fake.state.strutEnv.add("PODS_URL");
     fake.state.strutEnv.add("PODS_TOKEN");
     expect((await listPackages())[0]).toMatchObject({ package: "stadeum/pods", secrets: ["PODS_TOKEN", "PODS_URL"], missing: { secrets: [] } });
+    // The full status, which the page reads after it draws, asks for neither.
+    const needs = async () => ((await (await packagesStatus()).json()) as { needs: Record<string, string[]> }).needs["stadeum/pods"];
+    expect(await needs()).toEqual([]);
+
+    // The page draws from the light list, which doesn't say what is missing (strut keeps that for the full
+    // list): its guess, from the store's names, says both, and the row waits for the full status to open.
+    fake.state.lightOmitsMissing = true;
+    expect((await listPackages({ light: true }))[0]?.missing).toBeUndefined();
     let html = await page();
-    expect(html).not.toContain('for="secret-PODS_URL"');
-    expect(html).not.toContain('for="secret-PODS_TOKEN"');
-    expect(html).toContain("Keys set");
+    expect(html).toContain("Checking what each package still needs…");
+    expect(html).toContain("<details");
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
 
     // One gone from strut's environment: only that one is asked for.
     fake.state.strutEnv.delete("PODS_TOKEN");
-    html = await page();
-    expect(html).toContain('for="secret-PODS_TOKEN"');
-    expect(html).not.toContain('for="secret-PODS_URL"');
+    expect(await needs()).toEqual(["PODS_TOKEN"]);
+    fake.state.lightOmitsMissing = false;
 
     // A strut from before it said what is missing: the store's names, as before.
     fake.state.packagesOmitMissing = true;
@@ -1152,9 +1160,10 @@ describe("one list, by home; Find over the store and the linked Stadeums", () =>
     const rows = list(html);
     expect(rows.match(/<details/g)).toHaveLength(3);
     expect(head(rows, CITATIONS.package)).toBe("legal/citations Legal Benchmarks Up to date");
-    // The key it needs is its state, and its row opens to the fields; set, it is installed.
+    // The key it needs is its state, with the fields behind it; the row opens to them once the full status
+    // says so, not on the first draw from the light list. Set, it is installed.
     expect(head(rows, "openlaw/legal-desk")).toBe("openlaw/legal-desk 1.0.0 Store Needs COURTLISTENER_API_KEY and 2 more");
-    expect(rows).toMatch(/<details open=""[^>]*><summary[^>]*><span[^>]*>openlaw\/legal-desk/);
+    expect(rows).not.toMatch(/<details open=""/);
     for (const name of ["COURTLISTENER_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON", "SERPA_API_KEY"]) expect(await setSecret(name, "v")).toEqual({});
     expect(head(list(await page()), "openlaw/legal-desk")).toBe("openlaw/legal-desk 1.0.0 Store Installed");
     expect(head(rows, "stadeum/code")).toBe("stadeum/code github.com/stakwork/strut-code Up to date");
