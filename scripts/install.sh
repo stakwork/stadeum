@@ -869,10 +869,25 @@ start() {
   # this up still waits for the rest.
   rest=$(compose config --services | grep -vx ops) || die "the compose files do not read (above)"
   # shellcheck disable=SC2086 # one service a line
-  compose up -d --wait $rest ||
-    die "the stack did not come up healthy. See: $(compose_cmd) ps (then … logs <service>)"
+  compose up -d --wait $rest || without_treasury "$rest"
   compose up -d --wait ops || die "ops did not start. See: $(compose_cmd) logs ops"
   STOPPED_OPS=""
+}
+
+# The treasury connects out to its LSP. While it can't reach it, it restarts
+# and is never healthy, and the rest of the box works without it: only the
+# wallet, Support and @jamie in tribes are down. So that alone is a warning,
+# and a host's re-run (new answers, a move) still lands (2026-12-21, when
+# the LSP was closed to the boxes). Anything else unhealthy stops the install.
+without_treasury() {
+  local others
+  others=$(grep -vx treasury <<<"$1") || true
+  # shellcheck disable=SC2086 # one service a line
+  if [ "$others" = "$1" ] || ! compose up -d --wait $others; then
+    die "the stack did not come up healthy. See: $(compose_cmd) ps (then … logs <service>)"
+  fi
+  [ "$(compose ps --format '{{.Health}}' treasury)" = healthy ] ||
+    say "warning: the treasury (the wallet, Support, @jamie in tribes) is not up, most likely because its LSP can't be reached. Everything else is. See: $(compose_cmd) logs treasury"
 }
 
 # Caddy on this machine answers NAME with a trusted certificate.

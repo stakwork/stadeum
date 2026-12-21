@@ -492,3 +492,37 @@ if opsrun early; then fail "a run that ends early"; fi
 [ "$(grep -E '^docker (stop|start)' "$WORK/ops-early/log")" = $'docker stop stadeum-ops-1\ndocker start stadeum-ops-1' ] ||
   fail "a run that ends early did not start ops again: $(cat "$WORK/ops-early/log")"
 echo "ok - the install waits for ops, stops it, clears what an up cut short left, and starts ops again"
+
+# 17. The treasury alone not healthy (its LSP out of reach) is a warning:
+# the rest is waited for again without it, and ops still comes up. Anything
+# else not healthy stops the install, and ops is not brought up.
+# Compose is a fake whose $BAD service never turns healthy.
+cat >"$WORK/treasury.sh" <<'EOF'
+eval "$(sed '/^main "\$@"$/,$d' "$INSTALL")"
+BOX=$T_DIR
+compose() {
+  printf 'compose %s\n' "$*" >>"$T_DIR/log"
+  case "$1" in
+    config) printf 'caddy\nops\nstrut\ntreasury\n' ;;
+    ps) if [ "$BAD" = treasury ]; then echo unhealthy; else echo healthy; fi ;;
+    up) shift 3; for s in "$@"; do [ "$s" != "$BAD" ] || return 1; done ;;
+  esac
+}
+pull_images() { :; }
+neo4j_guard() { :; }
+start
+EOF
+trun() {
+  mkdir -p "$WORK/t-$1"
+  env -i PATH="$PATH" INSTALL="$ROOT/scripts/install.sh" T_DIR="$WORK/t-$1" BAD="$1" bash "$WORK/treasury.sh" >"$WORK/out" 2>&1
+}
+trun treasury || fail "an install whose treasury can't reach its LSP"
+grep -q '^warning: the treasury' "$WORK/out" || fail "a treasury that is not up gives no warning"
+printf '%s\n' 'compose up -d --wait caddy strut treasury' 'compose up -d --wait caddy strut' 'compose up -d --wait ops' |
+  cmp -s - <(grep '^compose up' "$WORK/t-treasury/log") || fail "the rest not waited for without the treasury, or ops not brought up: $(cat "$WORK/t-treasury/log")"
+if trun strut; then fail "an install whose strut is not healthy"; fi
+grep -q 'did not come up healthy' "$WORK/out" || fail "a strut that is not healthy does not say so"
+if grep -q '^compose up -d --wait ops' "$WORK/t-strut/log"; then fail "ops brought up beside a strut that is not healthy"; fi
+trun none || fail "an install that comes up healthy"
+if grep -q 'warning' "$WORK/out"; then fail "an install that comes up healthy warns"; fi
+echo "ok - the treasury alone not healthy is a warning; anything else stops the install"

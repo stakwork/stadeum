@@ -559,7 +559,10 @@ checked".
   token alone
   (`DAEMON_CALLBACK_URL=http://treasury:8095`; the daemon makes the token
   once and keeps it in `/data`). It connects out to its LSP (the image's
-  default, `broker.v2.sphinx.chat`), the tribes it joins, and strut.
+  default, `mqtt-broker.v2.sphinx.chat:8883`), the tribes it joins, and
+  strut. While it can't reach the LSP it restarts and is never healthy;
+  the box works without it, and the install only warns ("The install
+  takes turns with ops", below).
 - **What it calls.** strut, at `http://strut:3000` (`DAEMON_STRUT_URL`),
   with `STRUT_HOST_KEY` as `DAEMON_STRUT_KEY`, strut's `sphinx` host key:
   it hands strut's `support/receive` every DM, in order, a worker's file
@@ -1543,7 +1546,11 @@ stack files, it:
 
 It writes the files, `.env` and, on a restore, the volumes, then brings the
 rest of the stack up and ops last, so ops's first pass starts no update or
-backup while the install's `up` still waits for health. A run that ends
+backup while the install's `up` still waits for health. A treasury that
+is the only service not healthy, as while it can't reach its LSP, is a
+warning: the rest is waited for again without it and the run goes on, so a
+host's re-run (new answers, a move) still lands on a box whose wallet is
+down. Anything else not healthy stops the run. A run that ends
 before that (DNS not pointing here yet, a restore refused, a prepare) starts
 the ops it stopped again. An ops from before this has no handler for the
 stop: Docker kills it after 10 s, as compose itself would.
