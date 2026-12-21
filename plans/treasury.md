@@ -41,6 +41,7 @@ first boot, with nothing to set up, as a swarm can.
 | Existing boxes | **agreed (2026-11-12).** There is one box; its admin runs the installer (`scripts/install.sh`) again once after the release, which runs the release's `init-env.sh`. Ops does not write `.env`. |
 | The alias | **Replaced (2026-11-16)** by strut's `plans/support-chat.md`, ruling 2: plain **"Support"** on every box, the contact workers DM from Peel. **Then (2026-11-19)** the org's name and "Support" (`STADEUM_ORG_NAME`, e.g. "Stakwork Support"; plain "Support" without one), so a worker in two boxes tells them apart. Was: `treasury` on every box (agreed 2026-11-12). |
 | The LSP | **agreed (2026-11-12).** The image's default broker; no `SPHINX_LSP` setting until a box needs one (rule 10). |
+| An invite | **agreed (2026-12-21).** The v2 LSP's replacement requires an invite for a new account (stakwork/sphinx#465). A host gives one at install, `STADEUM_DAEMON_INVITE` → `DAEMON_INVITE`, read on the treasury's first start alone (`docs/stack-spec.md`, "treasury"). stadeum-fleet makes a 1-sat one per claim from its own wallet; a box's first sats still come as a deposit, so strut's Earnings counts them. |
 
 ## 1. The service
 

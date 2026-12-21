@@ -614,6 +614,17 @@ checked".
   `wallet.jsonl` is appended as payments settle. Lose the volume and every
   snapshot of it, and the sats are gone. `scripts/backup-restore-e2e.sh`
   checks the account (`GET /me`'s public key) comes back.
+- **From an invite.** An LSP that requires invites (`INVITE_PRICE` on the
+  mixer, stakwork/sphinx#465) registers no new account without one, and
+  the treasury then never comes up: it waits 45 s for the registration,
+  logs `could not reach the LSP`, exits and starts again. `DAEMON_INVITE`,
+  a Sphinx invite link a host gives at install (`STADEUM_DAEMON_INVITE`),
+  is the one the account starts from: its LSP and its sats. The daemon
+  reads it only on the first start, the one that makes the account, so it
+  must be in `.env` before the treasury first starts; after that it is
+  ignored (`invite.ignored`). A host makes it ready first: an invite the
+  LSP has not yet taken the payment for fails the registration the same
+  way. Existing accounts, restores and moves need none.
 - **One container per account.** A second daemon on the same seed knocks
   the first off the broker, so a box restored from a backup must not run
   beside the box it came from. `scripts/install.sh`'s restore and the

@@ -188,6 +188,17 @@ if grep -q 'tenant-token-1' "$WORK/out"; then fail "the pods token was printed";
 if rerun pods-bad.env STADEUM_PODS_URL=http://pods.example.com; then fail "a pods URL that isn't https was taken"; fi
 echo "ok - pods a host gives are added, the token unprinted"
 
+# 9. The treasury's invite, as a host gives it at a claim: added when .env
+# lacks it (unprinted, quoted for compose); a value that is not an invite
+# link stops the install.
+INVITE='sphinx.chat://?action=i&d=AbC-12_xyz&c=Zz9-q_8'
+rerun invite.env "STADEUM_DAEMON_INVITE=$INVITE" || fail "a re-run given the treasury's invite"
+grep -qxF "DAEMON_INVITE='$INVITE'" "$WORK/invite.env" || fail "DAEMON_INVITE: $(grep '^DAEMON_INVITE=' "$WORK/invite.env")"
+if grep -q 'AbC-12_xyz' "$WORK/out"; then fail "the treasury's invite was printed"; fi
+cmp -s "$WORK/before.env" <(without DAEMON_INVITE "$WORK/invite.env") || fail "adding the invite changed another value"
+if rerun invite-bad.env STADEUM_DAEMON_INVITE=https://example.com/invite; then fail "a value that isn't an invite link was taken"; fi
+echo "ok - the treasury's invite a host gives is added, unprinted"
+
 # 9. The GitHub App a host gives for the connect seam: added when .env lacks
 # it (the secret unprinted), kept on a re-run, its secret rotated by
 # STADEUM_REPLACE alone; a client ID without its secret, or a slug that is

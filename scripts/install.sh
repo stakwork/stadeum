@@ -95,6 +95,10 @@
 #   STADEUM_PODS_URL, STADEUM_PODS_TOKEN (optional, never asked: a host that
 #                             runs a pods service gives the box its tenant;
 #                             plans/pods.md)
+#   STADEUM_DAEMON_INVITE     optional, never asked: a Sphinx invite a host
+#                             gives, which the treasury's new account starts
+#                             from: an LSP that requires one registers no new
+#                             account without it (.env.example)
 #   STADEUM_CONNECT_GITHUB_CLIENT_ID, STADEUM_CONNECT_GITHUB_CLIENT_SECRET,
 #   STADEUM_CONNECT_GITHUB_SLUG (optional, never asked: a GitHub App a host
 #                             gives, for people to connect GitHub; its
@@ -515,6 +519,14 @@ check_pods_url() {
   return 1
 }
 
+# A Sphinx invite link; the daemon reads the rest of it.
+check_daemon_invite() {
+  local link='^sphinx\.chat://\?action=i&[^[:space:]]+$'
+  [[ $ANSWER =~ $link ]] && return 0
+  note "a Sphinx invite link, sphinx.chat://?action=i&…"
+  return 1
+}
+
 check_github_client_id() {
   [[ $ANSWER =~ ^[A-Za-z0-9._-]+$ ]] && return 0
   note "the GitHub App's Client ID, on its settings page (e.g. Iv23li…)"
@@ -648,6 +660,9 @@ configure() {
   # (plans/pods.md). Each taken only when given.
   [ -z "${STADEUM_PODS_URL:-}" ] || setting PODS_URL "Pods service" check_pods_url
   [ -z "${STADEUM_PODS_TOKEN:-}" ] || setting PODS_TOKEN "Pods token" any secret
+  # The invite the treasury's new account starts from, a host's: taken only
+  # when given.
+  [ -z "${STADEUM_DAEMON_INVITE:-}" ] || setting DAEMON_INVITE "Treasury invite" check_daemon_invite secret
   # GitHub for the connect seam: a GitHub App a host gives, taken only when
   # given, its client secret with its client ID.
   [ -z "${STADEUM_CONNECT_GITHUB_CLIENT_ID:-}" ] || setting CONNECT_GITHUB_CLIENT_ID "GitHub App client ID" check_github_client_id
