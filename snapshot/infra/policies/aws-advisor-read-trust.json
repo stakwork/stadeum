@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyStadeumDevSourceIp",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "IpAddress": {
+          "aws:SourceIp": "${stadeum_dev_ip}/32"
+        }
+      }
+    },
+    {
+      "Sid": "AllowSnapshotLambdaAssumeRole",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "${lambda_role_arn}"
+      },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "${lambda_role_arn}"
+        },
+        "StringEquals": {
+          "aws:PrincipalOrgID": "${org_id}"
+        }
+      }
+    }
+  ]
+}

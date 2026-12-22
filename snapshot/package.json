@@ -1,0 +1,37 @@
+{
+  "name": "stadeum-cloud-snapshot",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Configuration-only cloud snapshot collector Lambda with pluggable multi-cloud provider interface.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cloudtrail": "3.1195.0",
+    "@aws-sdk/client-config-service": "3.1195.0",
+    "@aws-sdk/client-ec2": "3.1195.0",
+    "@aws-sdk/client-ecs": "3.1195.0",
+    "@aws-sdk/client-iam": "3.1195.0",
+    "@aws-sdk/client-kms": "3.1195.0",
+    "@aws-sdk/client-lambda": "3.1195.0",
+    "@aws-sdk/client-rds": "3.1195.0",
+    "@aws-sdk/client-resource-explorer-2": "3.1195.0",
+    "@aws-sdk/client-s3": "3.1195.0",
+    "@aws-sdk/client-secrets-manager": "3.1195.0",
+    "@aws-sdk/client-ssm": "3.1195.0",
+    "@aws-sdk/client-sts": "3.1195.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyStadeumDevSourceIp",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "kms:*",
+      "Resource": "*",
+      "Condition": {
+        "IpAddress": {
+          "aws:SourceIp": "${stadeum_dev_ip}/32"
+        }
+      }
+    },
+    {
+      "Sid": "DenyWriterDecrypt",
+      "Effect": "Deny",
+      "Principal": {
+        "AWS": "${lambda_role_arn}"
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:ScheduleKeyDeletion",
+        "kms:DisableKey"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AllowAccountRootAdministration",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::${account_id}:root"
+      },
+      "Action": "kms:*",
+      "Resource": "*"
+    },
+    {
+      "Sid": "AllowSnapshotLambdaEncryptOnly",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "${lambda_role_arn}"
+      },
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Encrypt"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "${lambda_role_arn}"
+        },
+        "StringEquals": {
+          "aws:PrincipalOrgID": "${org_id}"
+        }
+      }
+    }
+  ]
+}
