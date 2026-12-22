@@ -279,6 +279,10 @@ services:
       # (mothership.HOST, the Caddyfile). docs/models.md, "A grant's key".
       STRUT_MOTHERSHIP_GRANTS_URL: http://stadeum-ui:3000/api/mothership/keys
       STRUT_PUBLIC_URL: https://strut.${HOST}
+      # Where a person who opens strut.HOST itself signs in: stadeum-ui,
+      # which sends them back with a ticket. Without it strut asks for the
+      # key, which nobody has. A strut from before this ignores it.
+      STRUT_SIGN_IN_URL: https://${HOST}/strut
       # Optional: web search when a call is routed through the gateway.
       EXA_API_KEY: ${EXA_API_KEY:-}
       # The org's model (docs/models.md). Strut's shipped workflows (job,

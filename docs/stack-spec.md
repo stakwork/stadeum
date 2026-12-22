@@ -331,6 +331,8 @@ checked".
   it as `STADEUM_EXA_API_KEY`; a key saved in strut's secrets comes first.
 - `STRUT_PUBLIC_URL=https://strut.${HOST}`: the base of the links strut hands
   a caller outside its UI (MCP artifact links, `ui` deep links).
+- `STRUT_SIGN_IN_URL=https://${HOST}/strut`: where strut's own UI, opened
+  directly with no session, sends a person to sign in ("The frame", below).
 - Volumes: `strut-workspace` (runs, chats, artifacts, apps, the secret
   stores) and `strut-models` (`STRUT_MODEL_DIR`: the embedding model,
   fetched on first boot, and the speech models, fetched on first use: Kroko
@@ -986,6 +988,10 @@ checked".
   session is shorter than stadeum's (12 hours), so a page left open
   outlives it: the framed page then posts `strut:signed-out`, and stadeum
   opens the frame again with a new ticket, where the person was.
+  `strut.${HOST}` opened directly, with no session, comes to `GET
+  /strut?next=<path>` (`ui/src/app/(app)/strut/route.ts`): the person signs
+  in here if they aren't, and goes back to `next` on strut, and no other
+  host, with a ticket in their role.
 - **Packages** (admins; `ui/src/app/(app)/packages/`, strut `specs/API.md`
   §16). Installed: each package, its version, apps, workflows, steps and
   Concepts (an item edited here is marked), and the secrets it requires
