@@ -118,7 +118,7 @@ describe("Remove", () => {
   });
 });
 
-describe("the Sphinx section", () => {
+describe("the Peel section", () => {
   const page = async () => renderToStaticMarkup(await MePage());
 
   it("sits between Profile and AI access, and lists the person's own links alone", async () => {
@@ -127,9 +127,10 @@ describe("the Sphinx section", () => {
     const html = await page();
     const at = (id: string) => html.indexOf(`id="${id}"`);
     expect(at("profile")).toBeGreaterThan(-1);
-    expect(at("sphinx")).toBeGreaterThan(at("profile"));
-    expect(at("access")).toBeGreaterThan(at("sphinx"));
-    expect(html).toContain('aria-labelledby="sphinx"');
+    expect(at("peel")).toBeGreaterThan(at("profile"));
+    expect(at("access")).toBeGreaterThan(at("peel"));
+    expect(html).toContain('aria-labelledby="peel"');
+    expect(html).toContain(">Peel<");
     expect(html).toContain("Ada’s phone");
     expect(html).toContain(`${KEY_A.slice(0, 8)}…${KEY_A.slice(-6)}`);
     expect(html).toContain(`value="sphinx:${KEY_A}"`);
@@ -147,7 +148,7 @@ describe("the Sphinx section", () => {
   it("is hidden on a strut from before the routes (404)", async () => {
     fake.state.accountsMissing = true;
     const html = await page();
-    expect(html).not.toContain('id="sphinx"');
+    expect(html).not.toContain('id="peel"');
     expect(html).toContain('id="profile"');
     expect(html).toContain('id="access"');
   });
@@ -155,7 +156,7 @@ describe("the Sphinx section", () => {
   it("says strut isn't answering when the links can't be read", async () => {
     fake.state.down.strut = true;
     const html = await page();
-    expect(html).toContain('id="sphinx"');
+    expect(html).toContain('id="peel"');
     expect(html).toContain("Strut isn’t answering, so your links can’t be shown.");
     expect(html).not.toContain(">Link Peel<");
   });

@@ -76,8 +76,8 @@ export default async function MePage() {
 
       {/* A strut from before the accounts routes answers 404: nothing to show. */}
       {accounts !== "unsupported" && (
-        <section aria-labelledby="sphinx" className="flex max-w-3xl flex-col gap-3">
-          <SectionLabel id="sphinx">Sphinx</SectionLabel>
+        <section aria-labelledby="peel" className="flex max-w-3xl flex-col gap-3">
+          <SectionLabel id="peel">Peel</SectionLabel>
           <div className="flex flex-col gap-4 rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
             <p className="max-w-xl text-[14.5px] text-ink-2">
               {sphinx.length > 0
