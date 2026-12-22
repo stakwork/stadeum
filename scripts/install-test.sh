@@ -274,7 +274,36 @@ if docker compose version >/dev/null 2>&1; then
     docker compose --env-file "$WORK/$env.env" -f "$ROOT/stack/stadeum.yml" config --quiet 2>"$WORK/compose.err" ||
       fail "the stack file doesn't read with a box's $env .env: $(cat "$WORK/compose.err")"
   done
-  echo "ok - the stack file reads with a new .env, and with one from before its CloudWatch settings"
+  { cat "$WORK/older.env"; echo COMPOSE_PROFILES=cloudwatch; } >"$WORK/cw-default.env"
+  cw_default=$(docker compose --env-file "$WORK/cw-default.env" -f "$ROOT/stack/stadeum.yml" config --format json 2>"$WORK/compose.err") ||
+    fail "the stack file doesn't read with cloudwatch defaults: $(cat "$WORK/compose.err")"
+  python3 -c '
+import json, sys
+env = json.loads(sys.argv[1])["services"]["fluent-bit"]["environment"]
+assert env["CLOUDWATCH_LOG_GROUP"] == "/stadeum/stadeum.localhost", env
+assert env["CLOUDWATCH_RETENTION_DAYS"] == "7", env
+assert env["AWS_PROFILE"] == "", env
+' "$cw_default" || fail "fluent-bit defaults with an older .env did not match"
+  {
+    cat "$WORK/older.env"
+    printf '%s\n' \
+      COMPOSE_PROFILES=cloudwatch \
+      CLOUDWATCH_REGION=us-east-1 \
+      CLOUDWATCH_LOG_GROUP=/stadeum/stadeum-dev \
+      CLOUDWATCH_RETENTION_DAYS=14 \
+      CLOUDWATCH_AWS_PROFILE=stadeum-cloudwatch
+  } >"$WORK/cw-profile.env"
+  cw_profile=$(docker compose --env-file "$WORK/cw-profile.env" -f "$ROOT/stack/stadeum.yml" config --format json 2>"$WORK/compose.err") ||
+    fail "the stack file doesn't read with cloudwatch profile settings: $(cat "$WORK/compose.err")"
+  python3 -c '
+import json, sys
+env = json.loads(sys.argv[1])["services"]["fluent-bit"]["environment"]
+assert env["CLOUDWATCH_REGION"] == "us-east-1", env
+assert env["CLOUDWATCH_LOG_GROUP"] == "/stadeum/stadeum-dev", env
+assert env["CLOUDWATCH_RETENTION_DAYS"] == "14", env
+assert env["AWS_PROFILE"] == "stadeum-cloudwatch", env
+' "$cw_profile" || fail "fluent-bit profile settings did not reach compose"
+  echo "ok - the stack file reads with a new .env, an older .env, and CloudWatch profile settings"
 elif [ -n "${CI:-}" ]; then
   fail "docker compose is not here to read the stack file with"
 else
@@ -537,3 +566,51 @@ if grep -q '^compose up -d --wait ops' "$WORK/t-strut/log"; then fail "ops broug
 trun none || fail "an install that comes up healthy"
 if grep -q 'warning' "$WORK/out"; then fail "an install that comes up healthy warns"; fi
 echo "ok - the treasury alone not healthy is a warning; anything else stops the install"
+
+# 18. CloudWatch logging settings, as a host gives them: added when .env lacks
+# them (or has blank lines from init-env.sh), kept on a re-run, replaced only
+# when named in STADEUM_REPLACE, and invalid values refused.
+cp "$WORK/kept.env" "$WORK/before.env"
+printf '%s\n' COMPOSE_PROFILES= CLOUDWATCH_REGION= CLOUDWATCH_LOG_GROUP= CLOUDWATCH_STREAM_PREFIX= CLOUDWATCH_RETENTION_DAYS= CLOUDWATCH_AWS_PROFILE= >>"$WORK/before.env"
+CW=(
+  STADEUM_COMPOSE_PROFILES=cloudwatch
+  STADEUM_CLOUDWATCH_REGION=us-east-1
+  STADEUM_CLOUDWATCH_LOG_GROUP=/stadeum/stadeum-dev
+  STADEUM_CLOUDWATCH_STREAM_PREFIX=stadeum-dev-
+  STADEUM_CLOUDWATCH_RETENTION_DAYS=7
+  STADEUM_CLOUDWATCH_AWS_PROFILE=stadeum-cloudwatch
+)
+rerun cw.env "${CW[@]}" || fail "a re-run given CloudWatch settings"
+for line in \
+  COMPOSE_PROFILES=cloudwatch \
+  CLOUDWATCH_REGION=us-east-1 \
+  CLOUDWATCH_LOG_GROUP=/stadeum/stadeum-dev \
+  CLOUDWATCH_STREAM_PREFIX=stadeum-dev- \
+  CLOUDWATCH_RETENTION_DAYS=7 \
+  CLOUDWATCH_AWS_PROFILE=stadeum-cloudwatch; do
+  grep -qxF "$line" "$WORK/cw.env" || fail "CloudWatch ${line%%=*}: $(grep "^${line%%=*}=" "$WORK/cw.env")"
+done
+cmp -s <(without COMPOSE_PROFILES CLOUDWATCH_REGION CLOUDWATCH_LOG_GROUP CLOUDWATCH_STREAM_PREFIX CLOUDWATCH_RETENTION_DAYS CLOUDWATCH_AWS_PROFILE "$WORK/before.env") \
+  <(without COMPOSE_PROFILES CLOUDWATCH_REGION CLOUDWATCH_LOG_GROUP CLOUDWATCH_STREAM_PREFIX CLOUDWATCH_RETENTION_DAYS CLOUDWATCH_AWS_PROFILE "$WORK/cw.env") ||
+  fail "adding CloudWatch settings changed another value"
+cp "$WORK/cw.env" "$WORK/before.env"
+CW_NEW=(
+  STADEUM_CLOUDWATCH_LOG_GROUP=/stadeum/stadeum-prod
+  STADEUM_CLOUDWATCH_RETENTION_DAYS=14
+  STADEUM_CLOUDWATCH_AWS_PROFILE=cw-prod
+)
+rerun cw-kept.env "${CW_NEW[@]}" || fail "a re-run with CloudWatch settings already set"
+cmp -s "$WORK/before.env" "$WORK/cw-kept.env" || fail "a re-run changed CloudWatch settings without STADEUM_REPLACE: $(diff "$WORK/before.env" "$WORK/cw-kept.env")"
+rerun cw-replaced.env "${CW_NEW[@]}" "STADEUM_REPLACE=CLOUDWATCH_LOG_GROUP CLOUDWATCH_RETENTION_DAYS STADEUM_CLOUDWATCH_AWS_PROFILE" ||
+  fail "a re-run replacing CloudWatch settings"
+for line in CLOUDWATCH_LOG_GROUP=/stadeum/stadeum-prod CLOUDWATCH_RETENTION_DAYS=14 CLOUDWATCH_AWS_PROFILE=cw-prod; do
+  grep -qxF "$line" "$WORK/cw-replaced.env" || fail "replaced CloudWatch ${line%%=*}: $(grep "^${line%%=*}=" "$WORK/cw-replaced.env")"
+done
+cmp -s <(without CLOUDWATCH_LOG_GROUP CLOUDWATCH_RETENTION_DAYS CLOUDWATCH_AWS_PROFILE "$WORK/before.env") \
+  <(without CLOUDWATCH_LOG_GROUP CLOUDWATCH_RETENTION_DAYS CLOUDWATCH_AWS_PROFILE "$WORK/cw-replaced.env") ||
+  fail "replacing CloudWatch settings changed another value"
+if rerun cw-bad-profile.env "STADEUM_COMPOSE_PROFILES=bad profile" STADEUM_REPLACE=COMPOSE_PROFILES; then fail "an invalid COMPOSE_PROFILES was taken"; fi
+if rerun cw-bad-region.env STADEUM_CLOUDWATCH_REGION=not_a_region STADEUM_REPLACE=CLOUDWATCH_REGION; then fail "an invalid CLOUDWATCH_REGION was taken"; fi
+if rerun cw-bad-group.env "STADEUM_CLOUDWATCH_LOG_GROUP=/stadeum/bad group" STADEUM_REPLACE=CLOUDWATCH_LOG_GROUP; then fail "an invalid CLOUDWATCH_LOG_GROUP was taken"; fi
+if rerun cw-bad-retention.env STADEUM_CLOUDWATCH_RETENTION_DAYS=10 STADEUM_REPLACE=CLOUDWATCH_RETENTION_DAYS; then fail "an invalid CLOUDWATCH_RETENTION_DAYS was taken"; fi
+echo "ok - CloudWatch settings are added, kept, replaced, and validated"

@@ -1731,7 +1731,7 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   `service` and `project` the compose labels give. Example:
 
   ```json
-  {"log":"GET /health 200\n","stream":"stdout","time":"2025-01-01T12:00:00.123456789Z","service":"org","project":"stadeum","source":"stadeum","log_group":"stadeum","host":"box1"}
+  {"log":"GET /health 200\n","stream":"stdout","time":"2025-01-01T12:00:00.123456789Z","service":"org","project":"stadeum","source":"stadeum","log_group":"/stadeum/box1","host":"box1"}
   ```
 
   `log` is the original line, unchanged (ANSI colour codes kept). No field
@@ -1762,8 +1762,14 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   other service.
 - **Turn it on.** In `.env`: `COMPOSE_PROFILES=cloudwatch`, `CLOUDWATCH_REGION`
   (e.g. `us-east-1`), and optionally `CLOUDWATCH_LOG_GROUP` (default
-  `stadeum`, created when missing), `CLOUDWATCH_STREAM_PREFIX` and
-  `CLOUDWATCH_RETENTION_DAYS` (default `7`). Then
+  `/stadeum/<HOST>`, created when missing; fleet boxes use `/stadeum/<box-name>`
+  with a leading slash so log-analysis pipelines auto-subscribe `/stadeum/`
+  log groups), `CLOUDWATCH_STREAM_PREFIX`, `CLOUDWATCH_RETENTION_DAYS`
+  (default `7`) and `CLOUDWATCH_AWS_PROFILE`. A scripted install takes the same
+  settings as `STADEUM_COMPOSE_PROFILES`, `STADEUM_CLOUDWATCH_REGION`,
+  `STADEUM_CLOUDWATCH_LOG_GROUP`, `STADEUM_CLOUDWATCH_STREAM_PREFIX`,
+  `STADEUM_CLOUDWATCH_RETENTION_DAYS` and `STADEUM_CLOUDWATCH_AWS_PROFILE`
+  (never prompted interactively; replaceable via `STADEUM_REPLACE`). Then
   `docker compose --env-file .env -f stack/stadeum.yml up -d`. ops reads the
   same `.env`, so it keeps the sidecar updated with the release's pin.
   Blank means off.
@@ -1772,16 +1778,22 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653 (it does
   not check them: CloudWatch rejects others). It applies only to a group the
   sidecar creates (`auto_create_group`). A group that already exists (e.g.
-  `stadeum`, made earlier on a box) keeps its retention, usually never expire;
+  `/stadeum/box1`, made earlier on a box) keeps its retention, usually never expire;
   change it once with `aws logs put-retention-policy --log-group-name <group>
   --retention-in-days 7`.
-- **Credentials.** Blank `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
-  use the EC2 instance role through the metadata service (recommended; set
-  IMDSv2's hop limit to 2 so a container can reach it). Off AWS, give an IAM
+- **Credentials.** Recommended on EC2 fleet hosts: keep IMDSv2's hop limit at
+  `1`, have the host refresh short-lived STS credentials for a scoped
+  CloudWatch Logs role into a directory mounted read-only at `/root/.aws` on
+  `fluent-bit` in `stack/local.yml`, and name its profile in
+  `CLOUDWATCH_AWS_PROFILE` (passed as `AWS_PROFILE` to `fluent-bit`, matching
+  how `strut` uses `STRUT_ARCHIVE_S3_PROFILE`). With `CLOUDWATCH_AWS_PROFILE`,
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` all blank, `fluent-bit` tries
+  the `default` profile in `/root/.aws` and then falls back to the EC2 instance
+  role through IMDS (which requires IMDSv2 hop limit `2`). Off AWS, give an IAM
   user's keys.
 - **IAM permissions**: `logs:CreateLogGroup`, `logs:CreateLogStream`,
   `logs:PutLogEvents`, `logs:DescribeLogStreams`, `logs:PutRetentionPolicy`, on the log group's ARN
-  (`arn:aws:logs:REGION:ACCOUNT:log-group:stadeum:*`; CreateLogGroup on the
+  (`arn:aws:logs:REGION:ACCOUNT:log-group:/stadeum/*`; CreateLogGroup on the
   group itself). Docker 20.10+ is not required.
 
 ## The shared token
