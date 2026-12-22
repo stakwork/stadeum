@@ -20,6 +20,7 @@ services:
   strut:
     environment:
       STRUT_PUBLIC_URL: http://strut.${HOST}
+      STRUT_SIGN_IN_URL: http://${HOST}/strut
 
   voice:
     environment:

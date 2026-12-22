@@ -191,6 +191,7 @@ services:
       stadeum.ops.update: ""
     environment:
       STRUT_PUBLIC_URL: http://strut.stadeum.localhost:$PORT
+      STRUT_SIGN_IN_URL: http://stadeum.localhost:$PORT/strut
   stadeum-ui:
     image: $REG/stadeum-ui:stable
     environment:

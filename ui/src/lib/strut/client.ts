@@ -2197,7 +2197,27 @@ export async function embedArtifactUrl(person: FramedPerson, path: string): Prom
   return framed(person, { artifact: path });
 }
 
-async function framed({ actor, role, name }: FramedPerson, open: Record<string, string>): Promise<string> {
+/**
+ * Strut's own UI for one person, as a page of its own: `next` (a path and
+ * query on strut, `/` for anything that leads elsewhere) with a sign-in
+ * ticket. `embed_origin` goes with it so the session this makes, which
+ * replaces the frame's, is still one stadeum may frame.
+ */
+export async function strutPageUrl(person: FramedPerson, next: string): Promise<string> {
+  const home = new URL(`${env.strutPublicUrl()}/`);
+  let url = home;
+  try {
+    const asked = new URL(next, home);
+    if (asked.origin === home.origin && !asked.username && !asked.password) url = asked;
+  } catch {
+    // Not an address: strut's home.
+  }
+  url.searchParams.set("ticket", await signInTicket(person));
+  url.searchParams.set("embed_origin", new URL(env.publicUrl()).origin);
+  return url.toString();
+}
+
+async function signInTicket({ actor, role, name }: FramedPerson): Promise<string> {
   const res = await strutFetch("POST", "/auth/ticket", {
     actor,
     role: isAdmin(role) ? "admin" : "member",
@@ -2206,7 +2226,11 @@ async function framed({ actor, role, name }: FramedPerson, open: Record<string, 
   if (!res.ok) await fail("POST", "/auth/ticket", res);
   const { ticket } = (await res.json()) as { ticket?: unknown };
   if (typeof ticket !== "string" || !ticket) throw new Error("POST /auth/ticket returned no ticket");
+  return ticket;
+}
 
+async function framed(person: FramedPerson, open: Record<string, string>): Promise<string> {
+  const ticket = await signInTicket(person);
   const url = new URL(`${env.strutPublicUrl()}/`);
   url.searchParams.set("ticket", ticket);
   for (const k of ["app", "artifact"]) if (open[k]) url.searchParams.set(k, open[k]);
