@@ -674,6 +674,15 @@ checked".
   the admin as `x-strut-actor`, `POST /packages/subscriptions/:id/sync`,
   `DELETE /packages/subscriptions/:id?uninstall=1`,
   `GET /secrets` (names) and `PUT /secrets/:name`.
+- **Removing a person ends their model access** (`removeMember`,
+  `ui/src/lib/mothership/revoke.ts`). The gateway checks a delegation by
+  itself, so it is told as well as strut: a cutoff for their actor
+  (`PUT /_plugin/revoke/user/:actor`), which refuses every delegation
+  issued to it so far, and their virtual keys deleted, grants' among them.
+  The removal records what is owed in the same transaction (`Revocation`),
+  and the row goes once the gateway has done both; until then stadeum-ui
+  tries again each minute. Invited again, the person has a new actor, which
+  the cutoff doesn't name.
 - **Sign-in comes back.** A signed-out visitor is sent to
   `/signin?next=<the page, query and all>` and lands there after signing
   in. The middleware (`ui/src/middleware.ts`) hands each page its own
@@ -717,6 +726,33 @@ checked".
   - A person's email is their identity whichever way they sign in: Google
     signs the same person in as a password does, when it vouches for the
     same address.
+- **Sign-in with Microsoft** (`ui/src/auth.ts`, `microsoftEmails`). A
+  person's email is their identity here, and in Microsoft's tokens it is
+  whatever the person's tenant wrote. So it depends on the issuer
+  (`AUTH_MICROSOFT_ENTRA_ID_ISSUER`):
+  - **One tenant** (`https://login.microsoftonline.com/<tenant-id>/v2.0`):
+    Auth.js takes only that tenant's tokens (their `iss` must be the
+    issuer), so its addresses are the org's own: `email`, else
+    `preferred_username`, else `upn`.
+  - **Any other** (`.../organizations/v2.0`, `.../common/v2.0`, or blank,
+    which is Auth.js's `common`): every tenant's people may ask. Only
+    `email` counts, and only when the token carries `xms_edov`, Microsoft's
+    word that the email's domain owner is verified: `true`, though some
+    tokens carry it as `"1"`. Without it the sign-in is refused ("No
+    verified email came back from the sign-in provider."), and the log says
+    whether the claim was missing or false.
+  - **The claim is optional**, so the app registration asks for it. On the
+    app's Manifest page in the Entra admin center, under `optionalClaims`:
+
+    ```json
+    "idToken": [
+      { "name": "email", "essential": false },
+      { "name": "xms_edov", "essential": false }
+    ]
+    ```
+
+    Leave `acceptMappedClaims` unset in such an app, as Microsoft asks of
+    every multi-tenant one.
 - **Sign-in through a bounce** (`STADEUM_SIGNIN_BOUNCE`,
   `ui/src/lib/signin-bounce.ts`). Google takes no wildcard in a redirect
   URL and has no API to add one, so boxes under one domain can't each

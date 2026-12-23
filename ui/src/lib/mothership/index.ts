@@ -13,3 +13,4 @@ export { mintDelegation, MintError } from "./mint";
 export { buildActor } from "./actor";
 export { MothershipConfigError } from "./admin-credentials";
 export { renewAllDelegations } from "./renew";
+export { endModelAccess, settleRevocations } from "./revoke";

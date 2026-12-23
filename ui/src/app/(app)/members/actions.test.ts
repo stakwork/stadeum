@@ -3,6 +3,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
+import { STRUT_DELEGATION_TTL_SECONDS } from "@/lib/mothership/constants";
+import { ensureDelegation } from "@/lib/mothership/delegation";
+import { createGrantKey } from "@/lib/mothership/grant-key";
+import { settleRevocations } from "@/lib/mothership/revoke";
 import { accountChallenge, listAccounts, lookupAccount } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
@@ -31,10 +35,20 @@ afterAll(async () => {
   await db.$disconnect();
 });
 beforeEach(async () => {
-  Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl, STADEUM_ALLOWED_DOMAINS: "acme.test" });
+  Object.assign(process.env, {
+    SHARED_API_TOKEN: fake.token,
+    STRUT_URL: fake.strutUrl,
+    BIFROST_URL: fake.bifrostUrl,
+    BIFROST_ADMIN_PASS: fake.adminPass,
+    STADEUM_ALLOWED_DOMAINS: "acme.test",
+  });
+  fake.state.down.bifrost = false;
   fake.state.accounts.clear();
   fake.state.accountsMissing = false;
   fake.state.down.strut = false;
+  // Its record of the gateway's trust is of another file's gateway.
+  await db.org.deleteMany();
+  await db.revocation.deleteMany();
   await db.mothershipUser.deleteMany();
   await db.invite.deleteMany();
   await db.user.deleteMany();
@@ -167,6 +181,42 @@ describe("changeRole", () => {
 });
 
 describe("removeMember", () => {
+  it("ends the person's model access at the gateway, and nobody else's", async () => {
+    for (const person of [ada, ben]) expect(await ensureDelegation(person)).toMatchObject({ status: "pushed" });
+    await createGrantKey(ben.actor, { name: "job-1", macaroon: "bWFj", max_cost_usd: 5, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+    const issued = Date.parse(fake.state.delegations.get(ben.actor)!.exp) - STRUT_DELEGATION_TTL_SECONDS * 1000;
+    const customerOf = (person: User) => fake.state.customers.find((c) => c.name === person.actor)!.id;
+    const keysIn = (customer: string) => fake.state.vks.filter((v) => v.customer_id === customer).length;
+    expect(keysIn(customerOf(ben))).toBe(2);
+
+    await removeMember(form({ id: ben.id }));
+    expect(Date.parse(fake.state.cutoffs.get(ben.actor)!)).toBeGreaterThan(issued);
+    expect(keysIn(customerOf(ben))).toBe(0);
+    expect(fake.state.delegations.has(ben.actor)).toBe(false);
+    expect(await db.revocation.count()).toBe(0);
+
+    expect(fake.state.cutoffs.has(ada.actor)).toBe(false);
+    expect(keysIn(customerOf(ada))).toBe(1);
+    expect(fake.state.delegations.has(ada.actor)).toBe(true);
+  });
+
+  it("removes the person while the gateway is down, and keeps what it owes until it is back", async () => {
+    expect(await ensureDelegation(ben)).toMatchObject({ status: "pushed" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    fake.state.down.bifrost = true;
+    await removeMember(form({ id: ben.id }));
+    expect(await db.user.findUnique({ where: { id: ben.id } })).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not end ${ben.actor}'s model access yet`));
+    await expect(settleRevocations()).rejects.toThrow("503");
+    expect(await db.revocation.findMany()).toMatchObject([{ userId: ben.id, actor: ben.actor }]);
+
+    fake.state.down.bifrost = false;
+    await settleRevocations();
+    expect(fake.state.cutoffs.has(ben.actor)).toBe(true);
+    expect(fake.state.vks.some((v) => v.name === ben.actor)).toBe(false);
+    expect(await db.revocation.count()).toBe(0);
+  });
+
   it("unlinks the person's Peel, so it stops renewing its token", async () => {
     await linked(ben, KEY_A);
     await linked(ada, KEY_C);
