@@ -77,6 +77,8 @@
  * prints the CONNECT_GITHUB_* lines for ui/.env. Its one callback URL is
  * FAKE_GITHUB_CALLBACK_URL (default stadeum-ui's on localhost:3000): set it
  * to a bounce's to see the bounce's redirect URI accepted.
+ * FAKE_GITHUB_EXPIRES=1 turns the App's token expiry on: a connect brings an
+ * eight-hour token and a refresh token, good once.
  *
  * A fake Google answers it too (`/api/connect/google`): it prints the
  * CONNECT_GOOGLE_* lines. Its access tokens last an hour, and its token URL
@@ -100,7 +102,7 @@ import {
 import { publishRelease, pushRelease, releaseDigest } from "../src/test/strut-pushes";
 
 const port = Number(process.env.FAKE_STACK_PORT ?? 4555);
-const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, FAKE_VOICE, FAKE_READY_AFTER, STRUT_VOICE_URL, STRUT_VOICE_TOKEN, FAKE_GITHUB_CALLBACK_URL, FAKE_GOOGLE_CALLBACK_URL } =
+const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, FAKE_VOICE, FAKE_READY_AFTER, STRUT_VOICE_URL, STRUT_VOICE_TOKEN, FAKE_GITHUB_CALLBACK_URL, FAKE_GITHUB_EXPIRES, FAKE_GOOGLE_CALLBACK_URL } =
   process.env;
 const livekit = LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET ? { url: LIVEKIT_URL, apiKey: LIVEKIT_API_KEY, apiSecret: LIVEKIT_API_SECRET } : DEV_LIVEKIT;
 // The five providers the real gateway has, each with its empty env key slot.
@@ -109,7 +111,7 @@ const fake = await startFakeStack(
     token: process.env.SHARED_API_TOKEN ?? "fake-shared-token",
     providers: ["anthropic", "openai", "gemini", "xai", "openrouter"],
     livekit,
-    github: { callbackUrl: FAKE_GITHUB_CALLBACK_URL ?? FAKE_GITHUB_APP.callbackUrl },
+    github: { callbackUrl: FAKE_GITHUB_CALLBACK_URL ?? FAKE_GITHUB_APP.callbackUrl, expires: FAKE_GITHUB_EXPIRES === "1" },
     google: { callbackUrl: FAKE_GOOGLE_CALLBACK_URL ?? FAKE_GOOGLE_CLIENT.callbackUrl },
   },
   port,
@@ -225,7 +227,7 @@ console.log(`publishing: stadeum/canvas from ${STRUT_CANVAS_REPO}@main, changed 
 console.log(`calls: ${STRUT_VOICE_URL ? `handed to ${STRUT_VOICE_URL}` : `tokens for ${livekit.url}`}${FAKE_VOICE ? `, FAKE_VOICE=${FAKE_VOICE}` : ""}`);
 const app = fake.state.github.app;
 console.log(
-  `github: an App calling back to ${app.callbackUrl}; in ui/.env:\n` +
+  `github: an App calling back to ${app.callbackUrl}${app.expires ? ", its tokens good for eight hours" : ""}; in ui/.env:\n` +
     `  CONNECT_GITHUB_CLIENT_ID=${app.clientId}\n  CONNECT_GITHUB_CLIENT_SECRET=${app.clientSecret}\n` +
     `  CONNECT_GITHUB_SLUG=${app.slug}\n  CONNECT_GITHUB_URL=${fake.githubUrl}`,
 );

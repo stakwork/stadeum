@@ -52,7 +52,7 @@ const slackLike: Connectable = {
 
 describe("the provider table", () => {
   it("has GitHub only when its client id and secret are both set", async () => {
-    expect(await github()).toMatchObject({ id: "github", clientId: "Iv23.client", clientSecret: "gh-secret", scopes: [], secrets: { GITHUB_TOKEN: ["access_token"] } });
+    expect(await github()).toMatchObject({ id: "github", clientId: "Iv23.client", clientSecret: "gh-secret", scopes: [], secrets: { GITHUB_TOKEN: ["access_token"] }, refresh: "when sent", refused: "bad_refresh_token" });
     delete process.env.CONNECT_GITHUB_CLIENT_SECRET;
     expect(await connectable("github")).toBeUndefined();
     process.env.CONNECT_GITHUB_CLIENT_SECRET = "gh-secret";
@@ -83,10 +83,9 @@ describe("the provider table", () => {
       scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
       params: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
       secrets: { GOOGLE_TOKEN: ["access_token"] },
-      refresh: true,
+      refresh: "always",
     });
     expect(google.base).toBeUndefined();
-    expect((await github()).refresh).toBeUndefined();
 
     const url = new URL(startUrl(google, { state: "s.t", scopes: google.scopes, install: false }));
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
@@ -154,7 +153,7 @@ describe("a host's connect service", () => {
     delete process.env.CONNECT_GITHUB_CLIENT_ID;
     delete process.env.CONNECT_GITHUB_CLIENT_SECRET;
     expect(await github()).toMatchObject(its);
-    expect(await connectable("google")).toMatchObject({ ...its, base: "https://connect.example.com/google", token: "/token", refresh: true });
+    expect(await connectable("google")).toMatchObject({ ...its, base: "https://connect.example.com/google", token: "/token", refresh: "always" });
     expect((await connectOffers()).map((o) => o.id)).toEqual(["github", "google"]);
     expect(await connectable("slack")).toBeUndefined();
   });

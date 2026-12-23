@@ -271,11 +271,12 @@ The first time, GitHub shows a consent page. After that it doesn't.
 - **Exchange.** The box exchanges every code itself:
   `POST https://github.com/login/oauth/access_token` with the client id,
   the secret and the code.
-- **No refresh.** With expiry off, GitHub sends no refresh token and no
-  `expires_in`, so there is no refresh code. A response that does carry
-  `refresh_token` means the App's expiry is on. The box then stores
-  nothing and tells the admin; this can only happen with an org's own App
-  (§7).
+- **Refresh, when GitHub sends one.** With expiry off, GitHub sends no
+  refresh token and no `expires_in`, and the token is kept alone. An App
+  registered from 5 January 2027 can't turn expiry off, so an org's own
+  App (§7) may send both: the token lasts eight hours, and strut renews it
+  through the box (`docs/stack-spec.md`, "The connect seam"). One without
+  the other is refused.
 - **One token per person.** A new token replaces the old one, and the box
   revokes the old one with `DELETE /applications/{client_id}/token` (basic
   auth with the client id and secret). It revokes that token only, never
@@ -387,9 +388,8 @@ The GitHub page offers **Use your own GitHub App**. Here is how it works:
    secret encrypted (rule 4). It drops the private key and the webhook
    secret: it mints no installation tokens and takes no App webhooks. An
    admin can make a new key on GitHub if a later step ever needs one.
-5. No manifest field turns off token expiry. The page links to the App's
-   settings (Optional features, User-to-server token expiration, Opt out)
-   and says that until then the box refuses tokens (§4.3).
+5. No manifest field turns off token expiry, and an App registered from
+   5 January 2027 can't. It may stay on: the box renews the tokens (§4.3).
 
 Everything then runs as §4, against the org's own App:
 

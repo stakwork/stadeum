@@ -44,6 +44,8 @@ beforeEach(() => {
   fake.state.secrets.clear();
   fake.state.secretRefresh.clear();
   fake.state.google.omit = [];
+  fake.state.github.omit = [];
+  fake.state.github.app.expires = false;
   fake.state.deploymentSecrets.clear();
   fake.state.github.app.callbackUrl = `${BOX}/api/connect/github/callback`;
   fake.state.down.strut = false;
@@ -92,8 +94,44 @@ describe("GET /api/connect/:provider/callback", () => {
     expect([...fake.state.secrets]).toEqual([["ada-c1/GITHUB_TOKEN", fake.state.github.tokens.at(-1)]]);
     expect(fake.state.deploymentSecrets.size).toBe(0);
     expect(fake.state.requests).toContain("PUT /strut/actors/ada-c1/secrets/GITHUB_TOKEN");
-    // GitHub's tokens never expire: strut gets the value alone.
+    // The App's expiry is off: strut gets the value alone.
     expect(fake.state.secretRefresh.size).toBe(0);
+  });
+
+  it("gives strut a GitHub token that expires with its expiry, its refresh token and the provider, from an install too", async () => {
+    fake.state.github.app.expires = true;
+    for (const query of ["", "?install=1"]) {
+      fake.state.secretRefresh.clear();
+      expect((await land(await authorize(query))).status).toBe(302);
+      expect([...fake.state.secrets]).toEqual([["ada-c1/GITHUB_TOKEN", fake.state.github.tokens.at(-1)]]);
+      const refresh = fake.state.secretRefresh.get("ada-c1/GITHUB_TOKEN");
+      expect(refresh).toEqual({ expires_in: 28800, refresh_token: expect.stringMatching(/^ghr_/), provider: "github" });
+      expect(fake.state.github.refreshTokens.get(refresh!.refresh_token)).toEqual({ token: fake.state.github.tokens.at(-1), used: false });
+    }
+  });
+
+  it("drops the refresh strut held when a GitHub token that lasts takes its place", async () => {
+    fake.state.github.app.expires = true;
+    await land(await authorize(""));
+    expect(fake.state.secretRefresh.size).toBe(1);
+    fake.state.github.app.expires = false;
+    await land(await authorize(""));
+    expect(fake.state.secrets.get("ada-c1/GITHUB_TOKEN")).toBe(fake.state.github.tokens.at(-1));
+    expect(fake.state.secretRefresh.size).toBe(0);
+  });
+
+  it("is a failure when GitHub gives an expiry with no refresh token, or the other way round, and strut gets nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fake.state.github.app.expires = true;
+    for (const left of ["refresh_token", "expires_in"] as const) {
+      fake.state.github.omit = [left];
+      const res = await land(await authorize(""));
+      expect(res.status, left).toBe(502);
+      expect(await res.text()).toContain(`no ${left}`);
+      expect(fake.state.secrets.size).toBe(0);
+    }
+    const logged = warn.mock.calls.flat().join(" ");
+    for (const token of [...fake.state.github.tokens, ...fake.state.github.refreshTokens.keys()]) expect(logged).not.toContain(token);
   });
 
   it("gives strut a Google token with its expiry, its refresh token and the provider, so strut can refresh it", async () => {
@@ -277,6 +315,16 @@ describe("GET /api/connect/:provider/callback, through a host's connect service"
   it("connects GitHub from an install", async () => {
     expect((await land(await authorize("?install=1"))).status).toBe(302);
     expect(fake.state.secrets.get("ada-c1/GITHUB_TOKEN")).toBe(fake.state.github.tokens.at(-1));
+  });
+
+  it("connects GitHub with tokens that expire, and strut gets the refresh token as the service sealed it", async () => {
+    fake.state.github.app.expires = true;
+    expect((await land(await authorize(""))).status).toBe(302);
+    expect(fake.state.secrets.get("ada-c1/GITHUB_TOKEN")).toBe(fake.state.github.tokens.at(-1));
+    const refresh = fake.state.secretRefresh.get("ada-c1/GITHUB_TOKEN")!;
+    expect(refresh).toMatchObject({ expires_in: 28800, provider: "github" });
+    expect(fake.state.github.refreshTokens.has(refresh.refresh_token)).toBe(false);
+    expect(fake.state.service.sealed.get(refresh.refresh_token)).toMatchObject({ box: id, provider: "github" });
   });
 
   it("connects Gmail, and strut gets the refresh token as the service sealed it", async () => {

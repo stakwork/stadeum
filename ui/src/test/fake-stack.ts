@@ -113,6 +113,8 @@ export interface FakeGithubApp {
   clientSecret: string;
   slug: string;
   callbackUrl: string;
+  /** Its "User-to-server token expiration": tokens last eight hours, and come with a refresh token. */
+  expires: boolean;
 }
 
 /** The fake App's defaults: what `npm run fake-stack` prints for ui/.env. */
@@ -121,6 +123,7 @@ export const FAKE_GITHUB_APP: FakeGithubApp = {
   clientSecret: "fake-github-client-secret",
   slug: "stadeum-dev",
   callbackUrl: "http://localhost:3000/api/connect/github/callback",
+  expires: false,
 };
 
 /** A Google OAuth client as Google holds it: its id, its secret, and the one redirect URI registered for it. */
@@ -552,14 +555,20 @@ export interface FakeState {
   };
   /**
    * GitHub: the App, the account that authorizes it, each code given (one
-   * use, ten minutes, bound to its client and `redirect_uri`) and each
-   * token traded for one.
+   * use, ten minutes, bound to its client and `redirect_uri`), each token
+   * that works, and each refresh token an App with expiry on gave, with the
+   * token it came with. Using one ends both.
+   * `omit` leaves fields out of the token URL's answer; `down` answers it
+   * with a 503 page.
    */
   github: {
     app: FakeGithubApp;
     login: string;
     codes: Map<string, { clientId: string; redirectUri?: string; exp: number; used: boolean }>;
     tokens: string[];
+    refreshTokens: Map<string, { token: string; used: boolean }>;
+    omit: Array<"expires_in" | "refresh_token">;
+    down: boolean;
   };
   /**
    * Google: the client, the account that consents, each code given (one
@@ -777,7 +786,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     down: { bifrost: false, strut: false, neo4j: false },
     readyAfter: 0,
     voice: { livekit: opts.livekit ?? DEV_LIVEKIT, refuse: null, forward: null, calls: [] },
-    github: { app: { ...FAKE_GITHUB_APP, ...opts.github }, login: "octocat", codes: new Map(), tokens: [] },
+    github: { app: { ...FAKE_GITHUB_APP, ...opts.github }, login: "octocat", codes: new Map(), tokens: [], refreshTokens: new Map(), omit: [], down: false },
     google: {
       client: { ...FAKE_GOOGLE_CLIENT, ...opts.google },
       email: "ada@acme.example.com",
@@ -1319,7 +1328,9 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    * stand in for GitHub's, with a button that sends the browser back with a
    * code and the state (or `error=access_denied`), and say what they were
    * given. The token URL trades a code once, for the App's client id and
-   * secret, as GitHub does: an error is a 200 with `{ error }`.
+   * secret, as GitHub does: an error is a 200 with `{ error }`. With the
+   * App's expiry on it trades a refresh token too, once: each answer brings
+   * the next ("Refreshing user access tokens").
    */
   function github(req: IncomingMessage, res: ServerResponse, path: string, url: URL, raw: string) {
     const gh = state.github;
@@ -1345,22 +1356,38 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return html(res, githubPage(`Install ${gh.app.slug}`, consent(githubSays(gh.app.slug), back, q, githubCode(undefined), "Install")));
     }
     if (path === "/login/oauth/access_token" && m === "POST") {
+      if (gh.down) return send(res, 503, "<html><body>Unicorn!</body></html>");
       const form = (req.headers["content-type"] ?? "").includes("json") ? new URLSearchParams(Object.entries((parseJson(raw) ?? {}) as Record<string, string>)) : new URLSearchParams(raw);
       if (form.get("client_id") !== gh.app.clientId || form.get("client_secret") !== gh.app.clientSecret) {
         return send(res, 200, { error: "incorrect_client_credentials", error_description: "The client_id and/or client_secret passed are incorrect." });
       }
-      const given = gh.codes.get(form.get("code") ?? "");
-      if (!given || given.used || given.exp < Date.now() || given.clientId !== form.get("client_id")) {
-        return send(res, 200, { error: "bad_verification_code", error_description: "The code passed is incorrect or expired." });
-      }
-      given.used = true;
-      const redirectUri = form.get("redirect_uri");
-      if (given.redirectUri && redirectUri && redirectUri !== given.redirectUri) {
-        return send(res, 200, { error: "redirect_uri_mismatch", error_description: "The redirect_uri MUST match the registered callback URL for this application." });
+      const renews = form.get("grant_type") === "refresh_token";
+      if (renews) {
+        const held = gh.refreshTokens.get(form.get("refresh_token") ?? "");
+        if (!held || held.used) return send(res, 200, { error: "bad_refresh_token", error_description: "The refresh token passed is incorrect or expired." });
+        held.used = true;
+        gh.tokens = gh.tokens.filter((t) => t !== held.token);
+      } else {
+        const given = gh.codes.get(form.get("code") ?? "");
+        if (!given || given.used || given.exp < Date.now() || given.clientId !== form.get("client_id")) {
+          return send(res, 200, { error: "bad_verification_code", error_description: "The code passed is incorrect or expired." });
+        }
+        given.used = true;
+        const redirectUri = form.get("redirect_uri");
+        if (given.redirectUri && redirectUri && redirectUri !== given.redirectUri) {
+          return send(res, 200, { error: "redirect_uri_mismatch", error_description: "The redirect_uri MUST match the registered callback URL for this application." });
+        }
       }
       const token = `ghu_${randomBytes(18).toString("base64url")}`;
       gh.tokens.push(token);
-      return send(res, 200, { access_token: token, token_type: "bearer", scope: "" });
+      const answer: Record<string, unknown> = { access_token: token, token_type: "bearer", scope: "" };
+      if (renews || gh.app.expires) {
+        const refresh = `ghr_${randomBytes(38).toString("base64url")}`;
+        gh.refreshTokens.set(refresh, { token, used: false });
+        Object.assign(answer, { expires_in: 28800, refresh_token: refresh, refresh_token_expires_in: 15897600 });
+      }
+      for (const k of gh.omit) delete answer[k];
+      return send(res, 200, answer);
     }
     send(res, 404, { message: "Not Found" });
   }

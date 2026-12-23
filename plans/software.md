@@ -313,10 +313,10 @@ any OAuth provider in a small table.
     the provider rotated it. Like the callback, it keeps and logs
     nothing.
 
-  It's built with the first provider whose tokens expire, because
-  GitHub's never do (§13 Q3). For such a provider, the callback writes
-  the access token as the secret, with its expiry and the refresh token
-  beside it. When a step reads the secret near its expiry, strut
+  GitHub's tokens need it only on an App whose expiry is on (§13 Q3
+  turned the shared one's off). For a provider whose tokens expire, the
+  callback writes the access token as the secret, with its expiry and the
+  refresh token beside it. When a step reads the secret near its expiry, strut
   refreshes it and stores the new pair. So:
   - **No reader refreshes.** A package, pods' `git` or a `git+` install
     reads `GITLAB_TOKEN` just as it reads `GITHUB_TOKEN`, and never sees
@@ -339,13 +339,14 @@ interface Provider {
   scopeParam?: string;               // where scopes go; "scope" by default
   params?: Record<string, string>;   // fixed extras on the authorize URL
   secrets: Record<string, string[]>; // each secret's paths in the token response; the first present wins
-  refresh?: true;                    // its access tokens expire: strut refreshes them (§5, item 8)
+  refresh?: "always" | "when sent";  // its access tokens expire: strut refreshes them (§5, item 8)
+  refused?: string;                  // its own code for a refresh token that is no good
 }
 ```
 
 | Provider | Scopes | Secrets the callback writes | Refresh |
 | --- | --- | --- | --- |
-| **GitHub** (ships first) | None: the App's settings decide (§13 Q4). `install` is `apps/<slug>/installations/new` | `GITHUB_TOKEN` ← `access_token` | No: expiry is off |
+| **GitHub** (ships first) | None: the App's settings decide (§13 Q4). `install` is `apps/<slug>/installations/new` | `GITHUB_TOKEN` ← `access_token` | When GitHub sends one: 8 hours, and the refresh token is good once. The shared App's expiry is off |
 | **Slack** | A person's, as `user_scope` | `SLACK_TOKEN` ← `authed_user.access_token` | No: Slack's tokens last unless the app turns rotation on |
 | **Google** (Gmail, Drive, Calendar) | `params`: `access_type=offline`, `prompt=consent`, `include_granted_scopes=true` | `GOOGLE_TOKEN` ← `access_token` | Yes: an hour |
 | **Microsoft** (Outlook, OneDrive, Teams) | `offline_access` and Graph's scopes | `MICROSOFT_TOKEN` ← `access_token` | Yes, and the refresh token rotates on every use |

@@ -330,10 +330,11 @@ services:
       STRUT_VOICE_URL: ${LIVEKIT_API_KEY:+${LIVEKIT_API_SECRET:+${STRUT_VOICE_TOKEN:+http://voice:8080}}}
       STRUT_VOICE_TOKEN: ${STRUT_VOICE_TOKEN:-}
       # The connect seam (docs/stack-spec.md): a person's secret whose
-      # access token expires (GOOGLE_TOKEN) is refreshed by strut, which
-      # asks stadeum-ui's refresh route with the secret the two share.
-      # Refreshing needs the provider's client secret, which only
-      # stadeum-ui holds. Unset (no CONNECT_TOKEN), strut refreshes nothing.
+      # access token expires (GOOGLE_TOKEN, and GITHUB_TOKEN when the App
+      # says so) is refreshed by strut, which asks stadeum-ui's refresh
+      # route with the secret the two share. Refreshing needs the provider's
+      # client secret, which only stadeum-ui holds. Unset (no CONNECT_TOKEN),
+      # strut refreshes nothing.
       CONNECT_URL: ${CONNECT_TOKEN:+http://stadeum-ui:3000}
       CONNECT_TOKEN: ${CONNECT_TOKEN:-}
       # Packages strut installs at first boot, when they are not installed

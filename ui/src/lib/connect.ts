@@ -55,9 +55,13 @@ export interface Provider {
   /**
    * Its access tokens expire: strut gets the secret with its expiry and the
    * refresh token, and refreshes it through the seam. Such an entry names
-   * one secret, the access token.
+   * one secret, the access token. `when sent`: the app's own settings decide,
+   * so a response with neither is a token that lasts, kept alone. `always`:
+   * that is a failure. One without the other always is.
    */
-  refresh?: true;
+  refresh?: "always" | "when sent";
+  /** Its own code for a refresh token that is no good, beside OAuth's `invalid_grant`. */
+  refused?: string;
   /**
    * The box's own app for this provider, when an admin set one: it takes the
    * place of `.env`'s client, and the provider sends people back to
@@ -80,8 +84,10 @@ export interface Connectable extends Provider {
 
 /** Each provider's entry; `service` is its address at a host's connect service, which has the same paths. */
 const PROVIDERS: Record<string, (service?: string) => Provider> = {
-  // A GitHub App (plans/software.md §13): its user tokens never expire, its
-  // permissions are its settings, so a package asks for no scope. Installing
+  // A GitHub App (plans/software.md §13). Its settings decide its
+  // permissions, so a package asks for no scope, and whether its user tokens
+  // expire: an App registered from 5 January 2027 has no choice, and its
+  // tokens last eight hours, each refresh token good for one use. Installing
   // it also authorizes the installer, who comes back to the same callback
   // with a code; `installation_id` is ignored: the package reads
   // installations itself. CONNECT_GITHUB_URL is for a fake GitHub
@@ -96,6 +102,8 @@ const PROVIDERS: Record<string, (service?: string) => Provider> = {
       token: "/login/oauth/access_token",
       scopes: [],
       secrets: { GITHUB_TOKEN: ["access_token"] },
+      refresh: "when sent",
+      refused: "bad_refresh_token",
       hosts: ["github.com"],
     };
   },
@@ -119,7 +127,7 @@ const PROVIDERS: Record<string, (service?: string) => Provider> = {
       scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
       params: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
       secrets: { GOOGLE_TOKEN: ["access_token"] },
-      refresh: true,
+      refresh: "always",
       own: gmailClient,
     };
   },
@@ -392,7 +400,7 @@ async function tokenUrl(p: Connectable, form: Record<string, string>): Promise<{
  * with. A response with none of the entry's secrets is a failure, whatever its
  * status: GitHub answers a bad code, and Slack any error, with a 200. For a
  * provider with `refresh`, so is one with no expiry or no refresh token:
- * strut could not keep the secret alive.
+ * strut could not keep the secret alive. Only `when sent` may have neither.
  */
 export async function exchange(p: Connectable, code: string, state: string): Promise<Exchanged> {
   const { ok, status, data } = await tokenUrl(p, {
@@ -406,6 +414,7 @@ export async function exchange(p: Connectable, code: string, state: string): Pro
   if (!p.refresh) return { ok: true, secrets };
   const expires = expiresIn(data);
   const refreshToken = field(data, "refresh_token");
+  if (p.refresh === "when sent" && !expires && !refreshToken) return { ok: true, secrets };
   if (!expires) return { ok: false, error: "no expires_in" };
   if (!refreshToken) return { ok: false, error: "no refresh_token" };
   return { ok: true, secrets, refresh: { expires_in: expires, refresh_token: refreshToken, provider: p.id } };
@@ -433,10 +442,11 @@ export type Refreshed =
  * the provider doesn't answer.
  *
  * Only `invalid_grant`, OAuth's code for a refresh token that is revoked,
- * expired or another client's, is a refusal (400): strut then deletes the
- * secret, and the person connects again. Any other answer that isn't a
- * token is a 502, which strut retries later: `invalid_client`, say, is the
- * client's settings gone wrong, and must not cost everyone their token.
+ * expired or another client's, or the provider's own (`refused`), is a
+ * refusal (400), whatever its status: strut then deletes the secret, and the
+ * person connects again. Any other answer that isn't a token is a 502, which
+ * strut retries later: `invalid_client`, say, is the client's settings gone
+ * wrong, and must not cost everyone their token.
  */
 export async function refreshAccess(p: Connectable, refreshToken: string): Promise<Refreshed> {
   const { ok, status, data } = await tokenUrl(p, { grant_type: "refresh_token", refresh_token: refreshToken });
@@ -447,7 +457,7 @@ export async function refreshAccess(p: Connectable, refreshToken: string): Promi
     return { ok: true, access_token: token, expires_in: expires, ...(rotated ? { refresh_token: rotated } : {}) };
   }
   const code = errorCode(data);
-  if (code === "invalid_grant") return { ok: false, status: 400, error: code };
+  if (code && (code === "invalid_grant" || code === p.refused)) return { ok: false, status: 400, error: code };
   return { ok: false, status: 502, error: code ?? (token ? "no expires_in" : `HTTP ${status}`) };
 }
 
