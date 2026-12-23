@@ -25,6 +25,10 @@ import { pushActorSecret, type SecretRefresh } from "@/lib/strut/client";
  * token too, and strut asks `POST /api/connect/:provider/refresh` for a new
  * access token when one runs out: refreshing needs the client secret as well.
  *
+ * A host can keep its apps' client secrets off its boxes: with
+ * `CONNECT_SERVICE_*` set, the seam speaks to the host's connect service as
+ * it would to the provider (docs/stack-spec.md, "Through a host's service").
+ *
  * The table below is the only place that names a provider.
  */
 
@@ -51,9 +55,13 @@ export interface Provider {
   /**
    * Its access tokens expire: strut gets the secret with its expiry and the
    * refresh token, and refreshes it through the seam. Such an entry names
-   * one secret, the access token.
+   * one secret, the access token. `when sent`: the app's own settings decide,
+   * so a response with neither is a token that lasts, kept alone. `always`:
+   * that is a failure. One without the other always is.
    */
-  refresh?: true;
+  refresh?: "always" | "when sent";
+  /** Its own code for a refresh token that is no good, beside OAuth's `invalid_grant`. */
+  refused?: string;
   /**
    * The box's own app for this provider, when an admin set one: it takes the
    * place of `.env`'s client, and the provider sends people back to
@@ -68,27 +76,34 @@ export interface Connectable extends Provider {
   id: string;
   clientId: string;
   clientSecret: string;
-  /** Where the provider sends people back, for the box's own app (`own`). */
+  /** Where the provider sends people back, for the box's own app (`own`) and through a host's service: never the bounce. */
   returnBase?: string;
+  /** Through a host's connect service, which asks for PKCE, and for the client on an install link too. */
+  service?: true;
 }
 
-const PROVIDERS: Record<string, () => Provider> = {
-  // A GitHub App (plans/software.md §13): its user tokens never expire, its
-  // permissions are its settings, so a package asks for no scope. Installing
+/** Each provider's entry; `service` is its address at a host's connect service, which has the same paths. */
+const PROVIDERS: Record<string, (service?: string) => Provider> = {
+  // A GitHub App (plans/software.md §13). Its settings decide its
+  // permissions, so a package asks for no scope, and whether its user tokens
+  // expire: an App registered from 5 January 2027 has no choice, and its
+  // tokens last eight hours, each refresh token good for one use. Installing
   // it also authorizes the installer, who comes back to the same callback
   // with a code; `installation_id` is ignored: the package reads
   // installations itself. CONNECT_GITHUB_URL is for a fake GitHub
   // (`npm run fake-stack`), and is not handed to stadeum-ui on a box.
-  github: () => {
+  github: (service) => {
     const slug = env.connect("github", "SLUG");
     return {
       name: "GitHub",
-      base: env.connect("github", "URL") ?? "https://github.com",
+      base: service ?? env.connect("github", "URL") ?? "https://github.com",
       authorize: "/login/oauth/authorize",
       ...(slug ? { install: `/apps/${encodeURIComponent(slug)}/installations/new` } : {}),
       token: "/login/oauth/access_token",
       scopes: [],
       secrets: { GITHUB_TOKEN: ["access_token"] },
+      refresh: "when sent",
+      refused: "bad_refresh_token",
       hosts: ["github.com"],
     };
   },
@@ -102,17 +117,17 @@ const PROVIDERS: Record<string, () => Provider> = {
   // serves every Google package. Google's two URLs are on two hosts:
   // CONNECT_GOOGLE_URL puts both under one, for a fake Google
   // (`npm run fake-stack`), and is not handed to stadeum-ui on a box.
-  google: () => {
-    const fake = env.connect("google", "URL");
+  google: (service) => {
+    const base = service ?? env.connect("google", "URL");
     return {
       name: "Google",
-      ...(fake ? { base: fake } : {}),
-      authorize: fake ? "/o/oauth2/v2/auth" : "https://accounts.google.com/o/oauth2/v2/auth",
-      token: fake ? "/token" : "https://oauth2.googleapis.com/token",
+      ...(base ? { base } : {}),
+      authorize: base ? "/o/oauth2/v2/auth" : "https://accounts.google.com/o/oauth2/v2/auth",
+      token: base ? "/token" : "https://oauth2.googleapis.com/token",
       scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
       params: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
       secrets: { GOOGLE_TOKEN: ["access_token"] },
-      refresh: true,
+      refresh: "always",
       own: gmailClient,
     };
   },
@@ -120,13 +135,18 @@ const PROVIDERS: Record<string, () => Provider> = {
 
 /**
  * The provider, when the table has it and it has a client: the box's own
- * app, else `.env`'s client id and secret. None: its routes are a 404.
+ * app, else the box's client at a host's connect service, else `.env`'s
+ * client id and secret. None: its routes are a 404.
  */
 export async function connectable(id: string): Promise<Connectable | undefined> {
   if (!Object.hasOwn(PROVIDERS, id)) return undefined;
   const p = PROVIDERS[id]!();
   const own = await p.own?.();
   if (own) return { ...p, id, clientId: own.clientId, clientSecret: own.clientSecret, returnBase: own.returnBase };
+  const service = env.connectService();
+  if (service) {
+    return { ...PROVIDERS[id]!(`${service.url}/${id}`), id, clientId: service.id, clientSecret: service.secret, returnBase: env.publicUrl(), service: true };
+  }
   const clientId = env.connect(id, "CLIENT_ID");
   const clientSecret = env.connect(id, "CLIENT_SECRET");
   if (!clientId || !clientSecret) return undefined;
@@ -160,7 +180,7 @@ export function fromStrut(authorization: string | null): boolean {
   return timingSafeEqual(digest(given), digest(token));
 }
 
-/** Where the provider sends the person back: the box's own app's base; else the bounce's callback when the box has one, else its own. */
+/** Where the provider sends the person back: `returnBase` when it has one; else the bounce's callback when the box has one, else its own. */
 export function redirectUri(p: Pick<Connectable, "id" | "returnBase">): string {
   return `${p.returnBase ?? bounce()?.origin ?? env.publicUrl()}/api/connect/${p.id}/callback`;
 }
@@ -228,6 +248,10 @@ export function startUrl(p: Connectable, ask: Pick<Ask, "scopes" | "install"> & 
     if (!p.install) throw new Error(`${p.id} has no install page`);
     const url = new URL(at(p, p.install));
     url.searchParams.set("state", ask.state);
+    if (p.service) {
+      url.searchParams.set("client_id", p.clientId);
+      setChallenge(url, ask.state);
+    }
     return url.toString();
   }
   const url = new URL(at(p, p.authorize));
@@ -237,6 +261,7 @@ export function startUrl(p: Connectable, ask: Pick<Ask, "scopes" | "install"> & 
   url.searchParams.set("redirect_uri", redirectUri(p));
   if (ask.scopes.length) url.searchParams.set("scope", ask.scopes.join(" "));
   url.searchParams.set("state", ask.state);
+  if (p.service) setChallenge(url, ask.state);
   return url.toString();
 }
 
@@ -255,13 +280,15 @@ export interface ConnectState {
 /** A state is good for an hour. */
 export const STATE_TTL_MS = 60 * 60 * 1000;
 
-function stateKey(): Buffer {
+/** HMAC-SHA256 under a key derived from `AUTH_SECRET` for this `use` alone. */
+function hmac(use: "state" | "verifier", value: string): Buffer {
   const secret = env.authSecret();
   if (!secret) throw new Error("AUTH_SECRET is not set");
-  return Buffer.from(hkdfSync("sha256", secret, "", "stadeum connect state", 32));
+  const key = Buffer.from(hkdfSync("sha256", secret, "", `stadeum connect ${use}`, 32));
+  return createHmac("sha256", key).update(value).digest();
 }
 
-const sign = (body: string) => createHmac("sha256", stateKey()).update(body).digest();
+const sign = (body: string) => hmac("state", body);
 
 /**
  * `<label>.<body>.<sig>` (`plans/github-app.md` §4): the body base64url
@@ -294,6 +321,21 @@ export function verifyState(raw: string | null, expect: { provider: string; acto
   if (now - s.iat > STATE_TTL_MS) return { ok: false, why: "expired" };
   if (s.actor !== expect.actor) return { ok: false, why: "someone else" };
   return { ok: true, state: s };
+}
+
+// ── PKCE ───────────────────────────────────────────────────────────────
+
+/**
+ * A connect's PKCE verifier (RFC 7636), for a host's connect service: the
+ * state's HMAC, so only this box can work it out, and nothing is kept
+ * between the click and the way back.
+ */
+const verifierOf = (state: string) => hmac("verifier", state).toString("base64url");
+
+/** The verifier's S256 challenge, on the link the person follows. */
+function setChallenge(url: URL, state: string): void {
+  url.searchParams.set("code_challenge", createHash("sha256").update(verifierOf(state)).digest("base64url"));
+  url.searchParams.set("code_challenge_method", "S256");
 }
 
 // ── the exchange ───────────────────────────────────────────────────────
@@ -353,19 +395,26 @@ async function tokenUrl(p: Connectable, form: Record<string, string>): Promise<{
 }
 
 /**
- * Trades the code at the provider's token URL with its client id and secret.
- * A response with none of the entry's secrets is a failure, whatever its
+ * Trades the code at the provider's token URL with its client id and secret,
+ * and through a host's service with the verifier of the `state` it came back
+ * with. A response with none of the entry's secrets is a failure, whatever its
  * status: GitHub answers a bad code, and Slack any error, with a 200. For a
  * provider with `refresh`, so is one with no expiry or no refresh token:
- * strut could not keep the secret alive.
+ * strut could not keep the secret alive. Only `when sent` may have neither.
  */
-export async function exchange(p: Connectable, code: string): Promise<Exchanged> {
-  const { ok, status, data } = await tokenUrl(p, { grant_type: "authorization_code", code, redirect_uri: redirectUri(p) });
+export async function exchange(p: Connectable, code: string, state: string): Promise<Exchanged> {
+  const { ok, status, data } = await tokenUrl(p, {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri(p),
+    ...(p.service ? { code_verifier: verifierOf(state) } : {}),
+  });
   const secrets = ok ? pickSecrets(p, data) : {};
   if (!Object.keys(secrets).length) return { ok: false, error: errorCode(data) ?? `HTTP ${status}` };
   if (!p.refresh) return { ok: true, secrets };
   const expires = expiresIn(data);
   const refreshToken = field(data, "refresh_token");
+  if (p.refresh === "when sent" && !expires && !refreshToken) return { ok: true, secrets };
   if (!expires) return { ok: false, error: "no expires_in" };
   if (!refreshToken) return { ok: false, error: "no refresh_token" };
   return { ok: true, secrets, refresh: { expires_in: expires, refresh_token: refreshToken, provider: p.id } };
@@ -393,10 +442,11 @@ export type Refreshed =
  * the provider doesn't answer.
  *
  * Only `invalid_grant`, OAuth's code for a refresh token that is revoked,
- * expired or another client's, is a refusal (400): strut then deletes the
- * secret, and the person connects again. Any other answer that isn't a
- * token is a 502, which strut retries later: `invalid_client`, say, is the
- * client's settings gone wrong, and must not cost everyone their token.
+ * expired or another client's, or the provider's own (`refused`), is a
+ * refusal (400), whatever its status: strut then deletes the secret, and the
+ * person connects again. Any other answer that isn't a token is a 502, which
+ * strut retries later: `invalid_client`, say, is the client's settings gone
+ * wrong, and must not cost everyone their token.
  */
 export async function refreshAccess(p: Connectable, refreshToken: string): Promise<Refreshed> {
   const { ok, status, data } = await tokenUrl(p, { grant_type: "refresh_token", refresh_token: refreshToken });
@@ -407,7 +457,7 @@ export async function refreshAccess(p: Connectable, refreshToken: string): Promi
     return { ok: true, access_token: token, expires_in: expires, ...(rotated ? { refresh_token: rotated } : {}) };
   }
   const code = errorCode(data);
-  if (code === "invalid_grant") return { ok: false, status: 400, error: code };
+  if (code && (code === "invalid_grant" || code === p.refused)) return { ok: false, status: 400, error: code };
   return { ok: false, status: 502, error: code ?? (token ? "no expires_in" : `HTTP ${status}`) };
 }
 

@@ -353,7 +353,7 @@ strut calls and what calls it:
   stadeum-ui takes only while the grants key is unset.
 - `CONNECT_URL=http://stadeum-ui:3000` and `CONNECT_TOKEN`, the secret
   strut and stadeum-ui share: strut refreshes a person's secret whose
-  access token expires (`GOOGLE_TOKEN`) at stadeum-ui's
+  access token expires (`GOOGLE_TOKEN`, some GitHub Apps' too) at stadeum-ui's
   `POST /api/connect/<provider>/refresh`, with the token as the bearer (the
   connect seam, below). The URL is set only when the token is in `.env`;
   `scripts/init-env.sh` generates it, and a box from before it gets it by
@@ -879,12 +879,18 @@ strut calls and what calls it:
   needs the provider's client secret, which only stadeum-ui holds
   (`CONNECT_GITHUB_CLIENT_ID`, `_CLIENT_SECRET`, `_SLUG`;
   `CONNECT_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET`; never in strut's
-  container); everything else is a package's. A provider is one entry in
+  container), or a host's connect service ("Through a host's service",
+  below); everything else is a package's. A provider is one entry in
   the table in `connect.ts`, the only place that names one, and is there
-  only when it has a client: the box's own app (an entry's `own`), else its
-  client id and secret in `.env`; otherwise its routes are a 404.
-  - **GitHub:** a GitHub App. Its user tokens never expire, and its
-    settings decide its permissions, so a package asks for no scope.
+  only when it has a client: the box's own app (an entry's `own`), else the
+  box's at a host's connect service, else its client id and secret in
+  `.env`; otherwise its routes are a 404.
+  - **GitHub:** a GitHub App. Its settings decide its permissions, so a
+    package asks for no scope, and whether its user tokens expire. Expiry
+    can be off only on an App registered before 5 January 2027. With it on,
+    a token lasts eight hours and comes with a refresh token, good for six
+    months and for one use: using it ends it and the token before it. So
+    the entry's `refresh` is `when sent`: strut gets what GitHub sends.
   - **Google** (`plans/gmail.md` §2, §3): a web OAuth client. It is a
     shared app a host gives the box (`CONNECT_GOOGLE_*`), as fleet gives
     GitHub's, or the box's own, which an admin sets on the Google page and
@@ -896,7 +902,7 @@ strut calls and what calls it:
     carries `access_type=offline` and `prompt=consent`, so every connect
     brings a refresh token, and `include_granted_scopes=true`, so one
     `GOOGLE_TOKEN` holds what every Google package asked for. Its access
-    tokens last an hour: the entry has `refresh`.
+    tokens last an hour: the entry's `refresh` is `always`.
   - A connect is always a person's click on the box's own page, never a
     link they followed: GitHub skips its consent page for someone who
     authorized the App before, so a link alone could connect them.
@@ -933,7 +939,8 @@ strut calls and what calls it:
     and `{ error }`). For an entry with `refresh`, strut gets the access
     token with its lifetime, the refresh token and the provider:
     `{ value, expires_in, refresh_token, provider }`, and a response with
-    no `expires_in` or no `refresh_token` is a failure too. GitHub's is
+    no `expires_in` or no `refresh_token` is a failure too. With `when
+    sent`, one with neither is a token that lasts, and strut gets
     `{ value }`. A refusal is a short page with a link back to
     `return` when the state was good. It keeps nothing and logs no code or
     token. An install comes back here with a code, and is a connect: its
@@ -945,9 +952,11 @@ strut calls and what calls it:
     posts `grant_type=refresh_token` with the client id and secret to the
     provider's token URL, and answers
     `200 { access_token, expires_in, refresh_token? }`, the last only when
-    the provider rotated it. `400 { error: "invalid_grant" }` when the
-    provider refuses the refresh token (the person revoked it, say), and
-    for nothing else: strut then deletes the secret, and the person
+    the provider rotated it, as GitHub does each time. `400 { error }`
+    when the provider refuses the refresh token (the person revoked it,
+    say), and for nothing else: `invalid_grant`, or GitHub's own
+    `bad_refresh_token`, which it sends with a 200 (the entry's
+    `refused`). Strut then deletes the secret, and the person
     connects again (strut `specs/API.md` §8.2). `502 { error }` when the
     provider doesn't answer, or answers anything else: `invalid_client`
     is the client's settings gone wrong, and costs nobody their token. Another
@@ -962,15 +971,51 @@ strut calls and what calls it:
     app. Without a bounce it is the box's own URL. The box's own Google
     app's is at its own base, the box or its redirect address, never the
     bounce's.
+  - **Through a host's service.** A host that runs several boxes can keep
+    its apps' client secrets off them. It runs a connect service, which
+    holds them, and gives each box the service's address
+    (`CONNECT_SERVICE_URL`) and an id and a secret of the box's own there
+    (`CONNECT_SERVICE_ID`, `_SECRET`; stadeum-ui's alone, as a client
+    secret is). With all three, GitHub and Google both go through it, in
+    place of `.env`'s two clients; the box's own Google app still comes
+    first. With any of them blank it isn't used.
+    - To the box the service is the provider: OAuth 2 with the provider's
+      own paths, under `<url>/github` and `<url>/google`, and the box's id
+      and secret as the client. Only two things are more than the provider
+      gets. The link carries a PKCE challenge (RFC 7636, S256), whose
+      verifier goes with the code: an HMAC of the state under a key derived
+      from `AUTH_SECRET`, so the box keeps nothing in between. And an
+      install's link carries the challenge and the `client_id` too, beside
+      the state. It is still `CONNECT_GITHUB_SLUG` that gives the install
+      page.
+    - The service shows the person which box they are connecting, sends them
+      to the provider, and sends them back to
+      `https://<box>/api/connect/<provider>/callback`, the address it holds
+      for that id, with the box's state as it was and a code that only that
+      box can trade (or `error`). So the provider's callback is the
+      service's, not the box's or the bounce's.
+    - Its token URLs answer as the provider's do. The refresh token a box
+      gets is one that only the service can use, for that box. Strut deletes
+      a secret on `invalid_grant`, so the service answers that only for a
+      token or a code that is no good, and any fault of its own, or a box it
+      doesn't know, some other way. The provider's own refusal, GitHub's
+      `bad_refresh_token` say, it passes on as it came.
+    - While it is down, nobody makes a new connection, and a token that
+      runs out is renewed once it is back: strut keeps the secret and says
+      to try again. A GitHub token that doesn't expire goes on.
+    - A box that starts using it keeps its people's GitHub tokens. Whoever
+      connected Google before connects again, as with any other client.
   - `npm run fake-stack` has a fake GitHub App (`/github`): its authorize
     and install pages, with a button back to the callback, and its token
-    URL, one use per code. `CONNECT_GITHUB_URL` points GitHub's entry at
+    URL, one use per code. With `FAKE_GITHUB_EXPIRES=1` its tokens expire,
+    each with a refresh token good once. `CONNECT_GITHUB_URL` points GitHub's entry at
     it; compose never hands that to a box. It has a fake Google too
     (`/google`): its consent page, and its token URL, which trades a code
     for an access token that lasts an hour and a refresh token, and a
     refresh token for a new access token. Google's two URLs are on two
     hosts, so `CONNECT_GOOGLE_URL` puts both under the fake's; compose
-    never hands that to a box either.
+    never hands that to a box either. A fake of a host's connect service
+    (`/service`) stands in front of both.
 - **Other Stadeums** (`ui/src/lib/stadeums.ts`; `plans/peering.md`). One
   box works on another through strut's peers, and every Stadeum plays both
   sides with nothing registered in advance.

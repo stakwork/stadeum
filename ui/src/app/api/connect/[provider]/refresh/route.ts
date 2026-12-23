@@ -12,11 +12,12 @@ import { env } from "@/lib/env";
  * (stack/caddy/Caddyfile).
  *
  * It answers `200 { access_token, expires_in, refresh_token? }`, the last
- * only when the provider rotated it; `400 { error: "invalid_grant" }` when
- * the provider refuses the refresh token, and for nothing else: strut then
- * deletes the secret (strut specs/API.md §8.2); `502 { error }` when the
- * provider doesn't answer, or answers anything else; `401` for any other
- * bearer; `422` for a body with no refresh token. Without CONNECT_TOKEN,
+ * only when the provider rotated it; `400 { error }` when the provider
+ * refuses the refresh token, with its code (`invalid_grant`, or GitHub's
+ * `bad_refresh_token`), and for nothing else: strut then deletes the secret
+ * (strut specs/API.md §8.2); `502 { error }` when the provider doesn't
+ * answer, or answers anything else; `401` for any other bearer; `422` for a
+ * body with no refresh token. Without CONNECT_TOKEN,
  * and for a provider with no `refresh`, it is a 404. Strut keeps the secret
  * on all but the 400. It keeps and logs nothing.
  */

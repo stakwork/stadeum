@@ -25,7 +25,7 @@ export default async function GooglePage() {
         uris={redirectUris(app ?? { returnUrl: null })}
         boxUrl={env.publicUrl()}
         tryUnfinished={!!app?.signIn && !app.triedAt && (await tryingHere())}
-        gmailBefore={!!env.connect("google", "CLIENT_ID")}
+        gmailBefore={!!(env.connectService() ?? env.connect("google", "CLIENT_ID"))}
       />
     </>
   );

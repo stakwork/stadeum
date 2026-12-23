@@ -113,4 +113,9 @@ export const env = {
   connectToken: () => trimmed("CONNECT_TOKEN"),
   /** A connect provider's setting, `CONNECT_<PROVIDER>_<NAME>` (lib/connect.ts names the providers). */
   connect: (provider: string, name: string) => trimmed(`CONNECT_${provider.toUpperCase()}_${name}`),
+  /** A host's connect service and this box's client there (lib/connect.ts): all three settings, or none. */
+  connectService: (): { url: string; id: string; secret: string } | undefined => {
+    const [url, id, secret] = [trimmed("CONNECT_SERVICE_URL"), trimmed("CONNECT_SERVICE_ID"), trimmed("CONNECT_SERVICE_SECRET")];
+    return url && id && secret ? { url: url.replace(/\/+$/, ""), id, secret } : undefined;
+  },
 };

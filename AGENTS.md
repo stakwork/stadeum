@@ -75,8 +75,10 @@ work on it. Read the rules before adding anything.
    - The connect seam's client secrets (`CONNECT_<PROVIDER>_CLIENT_SECRET`,
      GitHub's and Google's) are in `.env` and stadeum-ui's container alone,
      never strut's or a browser's: with one, a code becomes a token, and a
-     refresh token a new one. The box's own Google app, an admin's, is in
-     stadeum-ui's database, its secret encrypted under
+     refresh token a new one. A host's connect service can hold them in the
+     box's place: then the box has only an id and a secret of its own there
+     (`CONNECT_SERVICE_*`), in the same two places. The box's own Google
+     app, an admin's, is in stadeum-ui's database, its secret encrypted under
      `STADEUM_ENCRYPTION_KEY`, where no host's answers reach it. Strut asks the seam for a refreshed token
      with `CONNECT_TOKEN`, which the two share, on the box's network alone.
    - strut's container shares a network with what it calls and what calls
@@ -278,7 +280,7 @@ order of the work, each step its own PR:
 | `ui/src/lib/strut/` | The strut client: delegations, the status check, the apps, the brand, the frame's sign-in ticket, a call's room, a person's linked accounts (Peel, on the Account page's Sphinx section: the link challenge carries their role, and a role change or a removal on the Members page unlinks them) |
 | `ui/src/app/(app)/apps/` | A strut app framed for the person (`strut-frame.tsx`) and its one-use ticket (`open.ts`); the assistant's frame is the `(app)` layout's (`home-frame.tsx`), kept open across stadeum's pages. `ui/src/app/(app)/earnings/` frames strut's Earnings the same way, for an admin. An app's page for an admin (`[name]/versions/`): what is live, its versions, and Sharing (`public.tsx`, `ui/src/lib/public-view.ts`): Make public, which shows what strut shares beside it first, Stop sharing, and the app's own domains, all in strut's public view (`/public-view`), each with the one DNS record it needs and whether it points here (`ui/src/lib/domain-dns.ts`) |
 | `ui/src/components/call.tsx`, `ui/src/lib/call*.ts` | A call: held by the `(app)` layout, its key and its checks, its LiveKit room (loaded only on a call), its transcript and artifacts; `ui/src/app/api/calls/` hands it to strut, `ui/src/app/(app)/calls/` draws it |
-| `ui/src/lib/connect.ts`, `ui/src/app/api/connect/`, `ui/src/app/connect/` | The connect seam: the provider table (GitHub's and Google's entries), the signed state, the confirm page whose Continue sends a person to the provider, the callback that trades the code it sends back for tokens written to strut (with the refresh token, for Google's), and the refresh route strut alone calls for a new access token |
+| `ui/src/lib/connect.ts`, `ui/src/app/api/connect/`, `ui/src/app/connect/` | The connect seam: the provider table (GitHub's and Google's entries), the signed state, the confirm page whose Continue sends a person to the provider (or to a host's connect service in its place), the callback that trades the code it sends back for tokens written to strut (with the refresh token, for Google's), and the refresh route strut alone calls for a new access token |
 | `ui/src/lib/stadeums.ts`, `ui/src/app/allow/`, `ui/src/app/api/stadeums/`, `ui/src/app/.well-known/stadeum/` | Other Stadeums (`plans/peering.md`), both sides: Connect on the Account page, a person's own link or, ticked by an admin, the box's for everyone, which reads the other box's `/.well-known/stadeum` and sends the browser to its Allow page; the callback that trades its one-use code (PKCE, nothing registered) for a person token put in strut's peer record (the box's, or under the person's actor), renewed hourly by the upkeep loop; and the Allow page, its grants and the token and revoke routes another Stadeum calls |
 | `ui/src/lib/ops/` | ops's settings, status and history, and the routes it calls (`/api/ops/*`); the Updates and Backups pages; the images an admin added (`added.ts`), on the Updates page |
 | `ui/src/lib/models/` | The Models page's work: each provider's key in the gateway, the org's model list and default, carried to every person's virtual key and to strut |

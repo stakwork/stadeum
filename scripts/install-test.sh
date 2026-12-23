@@ -251,6 +251,46 @@ if rerun google-badid.env STADEUM_CONNECT_GOOGLE_CLIENT_ID=not-a-google-id "${GO
 grep -q 'STADEUM_CONNECT_GOOGLE_CLIENT_ID is not a valid CONNECT_GOOGLE_CLIENT_ID' "$WORK/out" || fail "an ID that is not Google's says so"
 echo "ok - the Google client a host gives is added, kept, and its secret rotated"
 
+# 10b. A host's connect service, in place of both clients: added when .env
+# lacks it (the box's secret unprinted), kept on a re-run, its secret rotated
+# by STADEUM_REPLACE alone; its address without the box's id or secret, or
+# one that isn't https, stops the install.
+SERVICE=(STADEUM_CONNECT_SERVICE_URL=https://Connect.example.com/ STADEUM_CONNECT_SERVICE_ID=acme STADEUM_CONNECT_SERVICE_SECRET=service-old-secret)
+rerun service.env "${SERVICE[@]}" || fail "a re-run given the connect service"
+for line in CONNECT_SERVICE_URL=https://connect.example.com CONNECT_SERVICE_ID=acme CONNECT_SERVICE_SECRET=service-old-secret; do
+  grep -qxF "$line" "$WORK/service.env" || fail "the connect service's ${line%%=*}: $(grep "^${line%%=*}=" "$WORK/service.env")"
+done
+if grep -q 'service-old-secret' "$WORK/out"; then fail "the connect service's secret was printed"; fi
+cmp -s "$WORK/before.env" <(without CONNECT_SERVICE_URL CONNECT_SERVICE_ID CONNECT_SERVICE_SECRET "$WORK/service.env") ||
+  fail "adding the connect service changed another value"
+for left in URL ID SECRET; do
+  given=()
+  for answer in "${SERVICE[@]}"; do [[ $answer == *_"$left"=* ]] || given+=("$answer"); done
+  if [ "$left" = URL ]; then
+    rerun service-part.env "${given[@]}" || fail "a re-run given a connect service with no address"
+    cmp -s "$WORK/before.env" "$WORK/service-part.env" || fail "a connect service with no address was written"
+  else
+    if rerun service-part.env "${given[@]}"; then fail "a connect service without the box's $left"; fi
+    grep -q "CONNECT_SERVICE_$left is not set" "$WORK/out" || fail "a connect service without the box's $left says so"
+  fi
+done
+for bad in http://connect.example.com https://connect.example.com/github connect.example.com; do
+  if rerun service-bad.env "STADEUM_CONNECT_SERVICE_URL=$bad" "${SERVICE[@]:1}"; then fail "a connect service at $bad"; fi
+  grep -q 'STADEUM_CONNECT_SERVICE_URL is not a valid CONNECT_SERVICE_URL' "$WORK/out" || fail "an address that is not one says so"
+done
+cp "$WORK/before.env" "$WORK/no-service.env"
+cp "$WORK/service.env" "$WORK/before.env"
+rerun service-kept.env STADEUM_CONNECT_SERVICE_URL=https://other.example.com STADEUM_CONNECT_SERVICE_ID=other STADEUM_CONNECT_SERVICE_SECRET=service-new-secret ||
+  fail "a re-run with the connect service set"
+cmp -s "$WORK/before.env" "$WORK/service-kept.env" || fail "a re-run changed the connect service: $(diff "$WORK/before.env" "$WORK/service-kept.env")"
+rerun service-rotated.env STADEUM_CONNECT_SERVICE_SECRET=service-new-secret STADEUM_REPLACE=CONNECT_SERVICE_SECRET ||
+  fail "a re-run rotating the box's secret at the connect service"
+grep -qxF CONNECT_SERVICE_SECRET=service-new-secret "$WORK/service-rotated.env" || fail "the box's secret at the connect service was not rotated"
+cmp -s <(without CONNECT_SERVICE_SECRET "$WORK/before.env") <(without CONNECT_SERVICE_SECRET "$WORK/service-rotated.env") ||
+  fail "rotating the box's secret at the connect service changed another value"
+cp "$WORK/no-service.env" "$WORK/before.env"
+echo "ok - a host's connect service is added, kept, and the box's secret there rotated"
+
 # 11. init-env.sh makes CONNECT_TOKEN, the secret strut and stadeum-ui
 # share, and keeps one already set.
 printf 'CONNECT_TOKEN=\n' >"$WORK/init.env"

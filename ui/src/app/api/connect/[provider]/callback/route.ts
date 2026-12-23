@@ -27,7 +27,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ prov
   if (!user) return refusal(401, "Sign in, then connect again.");
 
   const q = req.nextUrl.searchParams;
-  const checked = verifyState(q.get("state"), { provider: p.id, actor: user.actor });
+  const state = q.get("state") ?? "";
+  const checked = verifyState(state, { provider: p.id, actor: user.actor });
   if (!checked.ok) return refusal(400, WHY[checked.why]);
   const s = checked.state;
   const error = q.get("error");
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ prov
 
   let got;
   try {
-    got = await exchange(p, code);
+    got = await exchange(p, code, state);
   } catch (err) {
     console.warn(`[connect] ${p.id}: the token URL did not answer for ${user.actor}: ${err instanceof Error ? err.name : "error"}`);
     return refusal(502, "The provider did not answer. Try again.", s.return);
