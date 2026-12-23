@@ -50,6 +50,10 @@
  *               page, and the token URL that trades a code for an access
  *               token that lasts an hour and a refresh token, and a refresh
  *               token for a new access token
+ *   /service  — a host's connect service in front of those two
+ *               (docs/stack-spec.md, "Through a host's service"): its page,
+ *               and the token URLs a box asks with its own id and secret
+ *
  * Wire shapes follow docs/mothership-spec.md. The delegation PUT runs
  * Strut's own shape check and verifies the token, a macaroon v2 or a
  * Baklava one, against the org key the trust registry holds, like the real
@@ -99,6 +103,8 @@ export interface FakeStackOptions {
   github?: Partial<FakeGithubApp>;
   /** The fake Google OAuth client's settings. */
   google?: Partial<FakeGoogleClient>;
+  /** The box the fake connect service knows. */
+  service?: Partial<FakeServiceBox>;
 }
 
 /** A GitHub App as GitHub holds it: its client, its slug, and the callback URL an install comes back to. */
@@ -130,6 +136,16 @@ export const FAKE_GOOGLE_CLIENT: FakeGoogleClient = {
   clientSecret: "GOCSPX-fake-google-client-secret",
   callbackUrl: "http://localhost:3000/api/connect/google/callback",
 };
+
+/** A box as a host's connect service holds it: its id and secret there, and its address. */
+export interface FakeServiceBox {
+  id: string;
+  secret: string;
+  origin: string;
+}
+
+/** The box's defaults: what `npm run fake-stack` prints for ui/.env. */
+export const FAKE_SERVICE_BOX: FakeServiceBox = { id: "acme", secret: "fake-service-secret", origin: "http://localhost:3000" };
 
 /** The scopes the fake Google grants: Gmail's two the seam lists, and the sign-in's. */
 const GOOGLE_SCOPES = new Set([
@@ -563,6 +579,17 @@ export interface FakeState {
     rotate: boolean;
     down: boolean;
   };
+  /**
+   * A host's connect service: the boxes it knows, by id, and what it sealed
+   * for one, by the string the box holds: a provider's code, with its
+   * connect's PKCE challenge, or a refresh token. `down` answers everything
+   * with a 503.
+   */
+  service: {
+    boxes: Map<string, FakeServiceBox>;
+    sealed: Map<string, { box: string; provider: string; challenge?: string; value: string }>;
+    down: boolean;
+  };
 }
 
 /** One phase of a fake install, as strut reports it. */
@@ -761,7 +788,10 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       rotate: false,
       down: false,
     },
+    service: { boxes: new Map(), sealed: new Map(), down: false },
   };
+  const box = { ...FAKE_SERVICE_BOX, ...opts.service };
+  state.service.boxes.set(box.id, box);
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
@@ -771,6 +801,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     try {
       if (url.pathname.startsWith("/github/")) return github(req, res, url.pathname.slice("/github".length), url, raw);
       if (url.pathname.startsWith("/google/")) return google(req, res, url.pathname.slice("/google".length), url, raw);
+      if (url.pathname.startsWith("/service/")) return await service(req, res, url.pathname.slice("/service".length), url, raw);
       if (url.pathname.startsWith("/bifrost/")) {
         if (state.down.bifrost) return send(res, 503, { error: "down" });
         return bifrost(req, res, url.pathname.slice("/bifrost".length), url, body);
@@ -1358,8 +1389,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       const scopes = (q.get("scope") ?? "").split(" ").filter(Boolean);
       if (!scopes.length) return html(res, googlePage("Error 400: invalid_request", "<p>Missing required parameter: scope</p>"), 400);
       if (scopes.some((s) => !GOOGLE_SCOPES.has(s))) return html(res, googlePage("Error 400: invalid_scope", "<p>Some requested scopes were invalid.</p>"), 400);
-      const code = `4/${randomBytes(12).toString("base64url")}`;
-      g.codes.set(code, { clientId: g.client.clientId, redirectUri, offline: q.get("access_type") === "offline", scope: scopes.join(" "), exp: Date.now() + 600_000, used: false });
+      const code = googleCode(redirectUri, scopes.join(" "), q.get("access_type") === "offline");
       const says = `<p>Stadeum (fake) wants to access your Google Account, <b>${g.email}</b>:</p><ul>${scopes.map((s) => `<li><code>${s}</code></li>`).join("")}</ul>`;
       return html(res, googlePage("Sign in with Google", consent(says, new URL(redirectUri), q, code, "Allow")));
     }
@@ -1412,6 +1442,62 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const code = randomBytes(10).toString("hex");
     state.github.codes.set(code, { clientId: state.github.app.clientId, ...(redirectUri ? { redirectUri } : {}), exp: Date.now() + 600_000, used: false });
     return code;
+  }
+
+  function googleCode(redirectUri: string, scope: string, offline: boolean): string {
+    const code = `4/${randomBytes(12).toString("base64url")}`;
+    state.google.codes.set(code, { clientId: state.google.client.clientId, redirectUri, offline, scope, exp: Date.now() + 600_000, used: false });
+    return code;
+  }
+
+  /**
+   * A host's connect service, under `/github` and `/google` with the
+   * provider's own paths. Its page stands in for the provider's too: the
+   * button sends the browser to the box's address, never to a link's
+   * `redirect_uri`, with a code sealed for that box and the link's PKCE
+   * challenge. A token URL opens what was sealed for the box that asks, by
+   * its id and secret, and trades it at the fake provider with the app's
+   * own. `invalid_grant` is for what isn't that box's, or the provider's
+   * word; `invalid_client` for a box it doesn't know.
+   */
+  async function service(req: IncomingMessage, res: ServerResponse, path: string, url: URL, raw: string) {
+    const sv = state.service;
+    if (sv.down) return send(res, 503, { error: "temporarily_unavailable" });
+    const [, provider, its] = path.match(/^\/(github|google)(\/.+)$/) ?? [];
+    if (!provider || !its) return send(res, 404, { error: "not found" });
+    const seal = (o: { box: string; challenge?: string; value: string }) => {
+      const sealed = randomBytes(24).toString("base64url");
+      sv.sealed.set(sealed, { provider, ...o });
+      return sealed;
+    };
+    if (req.method === "GET") {
+      const q = url.searchParams;
+      const pages = provider === "github" ? ["/login/oauth/authorize", `/apps/${state.github.app.slug}/installations/new`] : ["/o/oauth2/v2/auth"];
+      const box = sv.boxes.get(q.get("client_id") ?? "");
+      const challenge = q.get("code_challenge") ?? "";
+      if (!pages.includes(its) || !box || !/^[\w-]{43}$/.test(challenge) || !/^[\w.~-]{1,3000}$/.test(q.get("state") ?? "")) {
+        return html(res, servicePage("Not connected", "<p>This link isn’t valid.</p>"), 400);
+      }
+      const value = provider === "github" ? githubCode(undefined) : googleCode(state.google.client.callbackUrl, q.get("scope") ?? "", true);
+      const back = new URL(`${box.origin}/api/connect/${provider}/callback`);
+      return html(res, servicePage(`Connect to ${back.host}?`, consent("", back, q, seal({ box: box.id, challenge, value }), "Continue")));
+    }
+    const form = new URLSearchParams(raw);
+    const box = sv.boxes.get(form.get("client_id") ?? "");
+    if (!box || box.secret !== form.get("client_secret")) return send(res, 401, { error: "invalid_client" });
+    const renews = form.get("grant_type") === "refresh_token";
+    const field = renews ? "refresh_token" : "code";
+    const held = sv.sealed.get(form.get(field) ?? "");
+    const challenge = renews ? undefined : createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
+    if (!held || held.box !== box.id || held.provider !== provider || held.challenge !== challenge) return send(res, 400, { error: "invalid_grant" });
+    const app = provider === "github" ? state.github.app : state.google.client;
+    const got = await fetch(`http://${req.headers.host}/${provider}${its}`, {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: form.get("grant_type")!, [field]: held.value, client_id: app.clientId, client_secret: app.clientSecret, redirect_uri: app.callbackUrl }),
+    });
+    const answer = (await got.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof answer.refresh_token === "string") answer.refresh_token = seal({ box: box.id, value: answer.refresh_token });
+    return send(res, got.status, answer);
   }
 
   /** What GitHub's page says the App wants. */
@@ -2858,6 +2944,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     neo4jUrl: `${base}/neo4j`,
     githubUrl: `${base}/github`,
     googleUrl: `${base}/google`,
+    serviceUrl: `${base}/service`,
     token,
     adminUser,
     adminPass,
@@ -2937,6 +3024,13 @@ function githubPage(title: string, body: string): string {
 function googlePage(title: string, body: string): string {
   return `<!doctype html><meta charset="utf-8"><title>${title} · Google (fake)</title>
 <style>body{font:15px/1.5 system-ui;margin:0;padding:40px;color:#202124;background:#fff;max-width:44rem}td{padding:2px 12px 2px 0;vertical-align:top;word-break:break-all}a{color:#1a73e8}a.go{display:inline-block;background:#1a73e8;color:#fff;padding:6px 16px;border-radius:4px;text-decoration:none;margin-right:12px}code{font-size:13px}</style>
+<h1 style="font-size:20px">${title}</h1>${body}`;
+}
+
+/** A page of the fake connect service. */
+function servicePage(title: string, body: string): string {
+  return `<!doctype html><meta charset="utf-8"><title>${title} · Connect service (fake)</title>
+<style>body{font:15px/1.5 system-ui;margin:0;padding:40px;max-width:44rem}td{padding:2px 12px 2px 0;vertical-align:top;word-break:break-all}a.go{margin-right:12px}code{font-size:13px}</style>
 <h1 style="font-size:20px">${title}</h1>${body}`;
 }
 

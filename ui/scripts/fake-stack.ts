@@ -82,6 +82,9 @@
  * CONNECT_GOOGLE_* lines. Its access tokens last an hour, and its token URL
  * refreshes them. Its one redirect URI is FAKE_GOOGLE_CALLBACK_URL (default
  * stadeum-ui's on localhost:3000).
+ *
+ * A fake of a host's connect service stands in front of both: the
+ * CONNECT_SERVICE_* lines it prints take the place of the two clients.
  */
 import { DEV_LIVEKIT, FAKE_GITHUB_APP, FAKE_GOOGLE_CLIENT, startFakeStack } from "../src/test/fake-stack";
 import {
@@ -231,4 +234,9 @@ console.log(
   `google: a client calling back to ${google.callbackUrl}; in ui/.env:\n` +
     `  CONNECT_GOOGLE_CLIENT_ID=${google.clientId}\n  CONNECT_GOOGLE_CLIENT_SECRET=${google.clientSecret}\n` +
     `  CONNECT_GOOGLE_URL=${fake.googleUrl}`,
+);
+const [box] = fake.state.service.boxes.values();
+console.log(
+  `connect service: in place of both clients (CONNECT_GITHUB_SLUG stays), in ui/.env:\n` +
+    `  CONNECT_SERVICE_URL=${fake.serviceUrl}\n  CONNECT_SERVICE_ID=${box!.id}\n  CONNECT_SERVICE_SECRET=${box!.secret}`,
 );

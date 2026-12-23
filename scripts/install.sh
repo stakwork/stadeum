@@ -110,6 +110,12 @@
 #                             host gives or the box's own; never the
 #                             sign-in's; its redirect URI is the box's, or
 #                             the bounce's; plans/gmail.md §3)
+#   STADEUM_CONNECT_SERVICE_URL, STADEUM_CONNECT_SERVICE_ID,
+#   STADEUM_CONNECT_SERVICE_SECRET (optional, never asked: in place of the
+#                             two clients above, a host's connect service,
+#                             which keeps their secrets, and the box's own
+#                             id and secret there; docs/stack-spec.md,
+#                             "Through a host's service")
 #   STADEUM_LIVEKIT_API_KEY, STADEUM_LIVEKIT_API_SECRET (optional: calls stay
 #                             off without them; STADEUM_LIVEKIT_URL for a
 #                             LiveKit server other than the central one)
@@ -540,6 +546,20 @@ check_github_slug() {
   return 1
 }
 
+check_connect_service_url() {
+  ANSWER=${ANSWER,,}
+  ANSWER=${ANSWER%/}
+  [[ $ANSWER =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] && return 0
+  note "an https origin, e.g. https://connect.example.com"
+  return 1
+}
+
+check_connect_service_id() {
+  [[ $ANSWER =~ ^[A-Za-z0-9_-]{1,64}$ ]] && return 0
+  note "letters, digits, - and _, at most 64"
+  return 1
+}
+
 check_backup_destination() {
   [[ $ANSWER == \{*\} ]] && return 0
   note 'a JSON object, e.g. {"kind":"s3","bucket":"…","accessKeyId":"…","secretAccessKey":"…"}'
@@ -673,6 +693,13 @@ configure() {
   # its client ID.
   [ -z "${STADEUM_CONNECT_GOOGLE_CLIENT_ID:-}" ] || setting CONNECT_GOOGLE_CLIENT_ID "Google connect client ID" check_google_id
   [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || setting CONNECT_GOOGLE_CLIENT_SECRET "Google connect client secret" given secret
+  # In place of both, a host's connect service, taken only when given, with
+  # the box's own id and secret there.
+  [ -z "${STADEUM_CONNECT_SERVICE_URL:-}" ] || setting CONNECT_SERVICE_URL "Connect service" check_connect_service_url
+  if [ -n "$(env_get CONNECT_SERVICE_URL)" ]; then
+    setting CONNECT_SERVICE_ID "Connect service ID" check_connect_service_id
+    setting CONNECT_SERVICE_SECRET "Connect service secret" given secret
+  fi
   check_replaced
 }
 
@@ -941,8 +968,11 @@ finish() {
   fi
   say "    Google     $(callback_base)/api/auth/callback/google"
   say "    Microsoft  $(callback_base)/api/auth/callback/microsoft-entra-id"
-  [ -z "$(env_get CONNECT_GITHUB_CLIENT_ID)" ] || say "    GitHub     $(callback_base)/api/connect/github/callback (the App's one callback URL)"
-  [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || say "    Google     $(callback_base)/api/connect/google/callback (the connect app's, not the sign-in's)"
+  # Through a host's connect service, the apps call back to it, not here.
+  if [ -z "$(env_get CONNECT_SERVICE_URL)" ]; then
+    [ -z "$(env_get CONNECT_GITHUB_CLIENT_ID)" ] || say "    GitHub     $(callback_base)/api/connect/github/callback (the App's one callback URL)"
+    [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || say "    Google     $(callback_base)/api/connect/google/callback (the connect app's, not the sign-in's)"
+  fi
   say "  Keep ports 80 and 443 (TCP, and 443 UDP) open to the internet, in the cloud's"
   say "  firewall or security group: Caddy renews the certificates through them."
   admin=$(env_get STADEUM_ADMIN_EMAIL)

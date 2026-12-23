@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   askedScopes,
   connectable,
+  connectOffers,
+  exchange,
   fromStrut,
   fromTheBox,
   pickSecrets,
@@ -136,6 +139,83 @@ describe("the provider table", () => {
     process.env.CONNECT_GITHUB_SLUG = "stadeum";
     process.env.CONNECT_GITHUB_URL = "http://127.0.0.1:4555/github/";
     expect(await github()).toMatchObject({ install: "/apps/stadeum/installations/new", base: "http://127.0.0.1:4555/github/" });
+  });
+});
+
+describe("a host's connect service", () => {
+  const SERVICE = { CONNECT_SERVICE_URL: "https://connect.example.com/", CONNECT_SERVICE_ID: "acme-1", CONNECT_SERVICE_SECRET: "its-secret" };
+  const s256 = (v: string) => createHash("sha256").update(v).digest("base64url");
+  const link = async (id: string, state = "s.t", install = false) => new URL(startUrl((await connectable(id))!, { state, scopes: [], install }));
+
+  it("is the client of every provider, in place of .env's, with none of theirs set", async () => {
+    Object.assign(process.env, SERVICE);
+    const its = { clientId: "acme-1", clientSecret: "its-secret", returnBase: "https://acme.example.com", service: true };
+    expect(await github()).toMatchObject({ ...its, base: "https://connect.example.com/github", token: "/login/oauth/access_token" });
+    delete process.env.CONNECT_GITHUB_CLIENT_ID;
+    delete process.env.CONNECT_GITHUB_CLIENT_SECRET;
+    expect(await github()).toMatchObject(its);
+    expect(await connectable("google")).toMatchObject({ ...its, base: "https://connect.example.com/google", token: "/token", refresh: true });
+    expect((await connectOffers()).map((o) => o.id)).toEqual(["github", "google"]);
+    expect(await connectable("slack")).toBeUndefined();
+  });
+
+  it("is not used unless its address, the box's id and its secret are all set", async () => {
+    const before = await github();
+    for (const left of Object.keys(SERVICE)) {
+      Object.assign(process.env, SERVICE, { [left]: " " });
+      expect(await github(), left).toEqual(before);
+      expect(await connectable("google"), left).toBeUndefined();
+    }
+  });
+
+  it("comes after the box's own Google app", async () => {
+    Object.assign(process.env, SERVICE);
+    try {
+      await saveGoogleApp({ clientId: "org.apps.googleusercontent.com", clientSecret: "GOCSPX-org", returnUrl: null, signIn: false, gmail: true });
+      const google = (await connectable("google"))!;
+      expect(google).toMatchObject({ clientId: "org.apps.googleusercontent.com", authorize: "https://accounts.google.com/o/oauth2/v2/auth" });
+      expect(google.service).toBeUndefined();
+      expect((await link("google")).searchParams.has("code_challenge")).toBe(false);
+      expect((await github()).service).toBe(true);
+    } finally {
+      await removeGoogleApp();
+    }
+  });
+
+  it("gets the box's id and a PKCE challenge, on an install link too, and comes back to the box, never the bounce", async () => {
+    Object.assign(process.env, SERVICE, { CONNECT_GITHUB_SLUG: "stadeum", STADEUM_SIGNIN_BOUNCE: "https://auth.example.com" });
+    const pkce = { client_id: "acme-1", state: "acme.s.t", code_challenge: expect.stringMatching(/^[\w-]{43}$/), code_challenge_method: "S256" };
+    const url = await link("github", "acme.s.t");
+    expect(url.origin + url.pathname).toBe("https://connect.example.com/github/login/oauth/authorize");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ ...pkce, response_type: "code", redirect_uri: "https://acme.example.com/api/connect/github/callback" });
+    const install = await link("github", "acme.s.t", true);
+    expect(install.origin + install.pathname).toBe("https://connect.example.com/github/apps/stadeum/installations/new");
+    expect(Object.fromEntries(install.searchParams)).toEqual(pkce);
+    const google = await link("google", "acme.s.t");
+    expect(google.origin + google.pathname).toBe("https://connect.example.com/google/o/oauth2/v2/auth");
+    expect(Object.fromEntries(google.searchParams)).toMatchObject({ ...pkce, redirect_uri: "https://acme.example.com/api/connect/google/callback" });
+  });
+
+  it("gets, with the code, the verifier of that state's challenge: another for another state or another box", async () => {
+    Object.assign(process.env, SERVICE);
+    const p = await github();
+    const sent = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ access_token: "ghu_1" }));
+    try {
+      const verifier = async (state: string) => {
+        await exchange(p, "code", state);
+        return (sent.mock.calls.at(-1)![1]!.body as URLSearchParams).get("code_verifier")!;
+      };
+      const challenge = async (state: string) => (await link("github", state)).searchParams.get("code_challenge");
+      const [a, b] = [await verifier("s.a"), await verifier("s.b")];
+      expect(a).toMatch(/^[\w-]{43}$/);
+      expect(b).not.toBe(a);
+      expect(await challenge("s.a")).toBe(s256(a));
+      expect(await challenge("s.b")).toBe(s256(b));
+      process.env.AUTH_SECRET = "another-box";
+      expect(await verifier("s.a")).not.toBe(a);
+    } finally {
+      sent.mockRestore();
+    }
   });
 });
 

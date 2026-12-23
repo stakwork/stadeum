@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { startFakeStack, type FakeStack } from "@/test/fake-stack";
+import { FAKE_SERVICE_BOX, startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 import { POST } from "./route";
 
@@ -159,5 +159,73 @@ describe("POST /api/connect/:provider/refresh", () => {
     fake.state.google.down = true;
     await refresh();
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/connect/:provider/refresh, through a host's connect service", () => {
+  const { id, secret } = FAKE_SERVICE_BOX;
+  const SEALED = "sealed-for-this-box";
+  beforeEach(() => {
+    for (const name of ["CLIENT_ID", "CLIENT_SECRET", "URL"]) delete process.env[`CONNECT_GOOGLE_${name}`];
+    Object.assign(process.env, { CONNECT_SERVICE_URL: fake.serviceUrl, CONNECT_SERVICE_ID: id, CONNECT_SERVICE_SECRET: secret });
+    const sv = fake.state.service;
+    sv.down = false;
+    sv.sealed.clear();
+    sv.sealed.set(SEALED, { box: id, provider: "google", value: SEEDED });
+  });
+  const renew = async (refresh_token = SEALED) => {
+    const res = await refresh({ refresh_token });
+    return { status: res.status, body: (await res.json()) as { error?: string; access_token?: string; refresh_token?: string } };
+  };
+
+  it("gives strut a new access token for the sealed refresh token", async () => {
+    expect(await renew()).toEqual({ status: 200, body: { access_token: fake.state.google.tokens.at(-1), expires_in: 3599 } });
+  });
+
+  it("passes on a refresh token the provider rotated, sealed, and it renews", async () => {
+    fake.state.google.rotate = true;
+    const { body } = await renew();
+    expect(fake.state.service.sealed.get(body.refresh_token!)).toMatchObject({ box: id });
+    expect((await renew(body.refresh_token)).status).toBe(200);
+  });
+
+  it("is a 400 for a token the provider refuses, one sealed for another box, and one never sealed", async () => {
+    fake.state.service.sealed.set("for-other", { box: "other", provider: "google", value: SEEDED });
+    for (const token of ["for-other", SEEDED]) expect(await renew(token), token).toEqual({ status: 400, body: { error: "invalid_grant" } });
+    fake.state.google.refreshTokens.get(SEEDED)!.revoked = true;
+    expect(await renew()).toEqual({ status: 400, body: { error: "invalid_grant" } });
+  });
+
+  it("is a 502, never the 400 strut deletes the secret on, whatever goes wrong at the service", async () => {
+    fake.state.service.down = true;
+    expect(await renew()).toEqual({ status: 502, body: { error: "temporarily_unavailable" } });
+    fake.state.service.down = false;
+
+    fake.state.google.down = true;
+    expect(await renew()).toEqual({ status: 502, body: { error: "HTTP 503" } });
+    fake.state.google.down = false;
+
+    process.env.CONNECT_SERVICE_SECRET = "wrong-secret";
+    expect(await renew()).toEqual({ status: 502, body: { error: "invalid_client" } });
+    process.env.CONNECT_SERVICE_SECRET = secret;
+
+    const box = fake.state.service.boxes.get(id)!;
+    fake.state.service.boxes.delete(id);
+    expect(await renew()).toEqual({ status: 502, body: { error: "invalid_client" } });
+    fake.state.service.boxes.set(id, box);
+
+    // A gateway's own answers, nobody there, and no answer in time.
+    const answers = [
+      async () => new Response("<h1>Bad Request</h1>", { status: 400 }),
+      async () => Response.json({ message: "Too Many Requests" }, { status: 429 }),
+      async () => Promise.reject(new TypeError("fetch failed")),
+      async () => Promise.reject(new DOMException("timed out", "TimeoutError")),
+    ];
+    for (const answer of answers) {
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementationOnce(answer);
+      expect((await renew()).status).toBe(502);
+      spy.mockRestore();
+    }
+    expect((await renew()).status).toBe(200);
   });
 });
