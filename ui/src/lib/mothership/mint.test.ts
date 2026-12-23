@@ -212,6 +212,13 @@ describe("checkBaklava", () => {
     expect(refusal({ second: { ...OWN, max_cost_usd: 1 } })).toBe("baklava_unknown_term");
     expect(refusal({ second: { ...OWN, max_usd_micros: 0 } })).toBe("baklava_unknown_term");
     expect(refusal({ second: { ...OWN, realms: {} } })).toBe("baklava_unknown_term");
+    for (const name of ["", "a b", "a/b", "a\n", "a\u007f", "adä", "a".repeat(257), 1]) {
+      expect(refusal({ first: { ...GRANT, run_id: name } })).toBe("baklava_unknown_term");
+      expect(refusal({ first: { ...GRANT, user_id: name } })).toBe("baklava_unknown_term");
+      expect(refusal({ first: { ...GRANT, agents: ["strut-agent", name] } })).toBe("baklava_unknown_term");
+      expect(refusal({ second: { ...OWN, agent: name } })).toBe("baklava_unknown_term");
+    }
+    for (const user_id of ["a", "a".repeat(256), "!~.0@:_-+"]) expect(refusal({ first: { ...GRANT, user_id } })).toBeUndefined();
     expect(refusal({ second: { ...OWN, user_id: "bob" } })).toBe("baklava_malformed");
     expect(refusal({ first: { run_id: "ua_1" } })).toBe("baklava_malformed");
     expect(refusal({ first: { user_id: "ada" } })).toBe("baklava_malformed");

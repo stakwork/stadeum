@@ -14,7 +14,7 @@ import {
   type DelegationSummary,
 } from "@/lib/strut/client";
 import { MothershipConfigError, pluginClient } from "./admin-credentials";
-import { toSeconds } from "./baklava";
+import { isLabel, toSeconds } from "./baklava";
 import { STRUT_DELEGATION_TTL_SECONDS } from "./constants";
 import { ensureOrgKeys, ensureUserKeys } from "./keys";
 import { withLock } from "./lock";
@@ -107,7 +107,7 @@ export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force
       const held = live && FORMATS[live.v ?? 1];
       const wanted = wantedFormat();
       // Only Baklava, or going back from it, needs to ask: a box on v2 makes no call it did not make before.
-      const why = held !== wanted && (held || wanted !== "v2") ? await whyNot(wanted) : undefined;
+      const why = held !== wanted && (held || wanted !== "v2") ? await whyNot(wanted, user.actor) : undefined;
       if (live && held && (held === wanted || why)) {
         if (why) warnOnce(`delegations stay ${held}, not ${wanted}: ${why}`);
         result = { status: "fresh", actor: user.actor, exp: live.exp, delegationId: live.delegationId };
@@ -163,11 +163,12 @@ function wantedFormat(): DelegationFormat {
   return "v2";
 }
 
-/** Why no delegation can be minted in `format` now, or nothing when the gateway and strut both say they take it. */
-async function whyNot(format: DelegationFormat): Promise<string | undefined> {
+/** Why this person's delegation can't be minted in `format` now, or nothing when the gateway and strut both say they take it. */
+async function whyNot(format: DelegationFormat, actor: string): Promise<string | undefined> {
   try {
     const { orgId } = await ensureOrgKeys();
     if (format === "baklava" && !isName(orgId)) return `Baklava does not take the org's name, ${orgId}`;
+    if (format === "baklava" && !isLabel(actor)) return `the gateway takes no Baklava token for the actor ${JSON.stringify(actor)}`;
     const [gateway, strut] = await Promise.all([pluginClient().getTrustStatus(), delegationFormats()]);
     const tokens = Array.isArray(gateway.tokens) ? gateway.tokens : ["v2"];
     if (!tokens.includes(format)) return `the gateway takes only ${tokens.join(" and ")}`;

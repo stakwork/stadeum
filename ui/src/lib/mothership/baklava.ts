@@ -68,7 +68,9 @@ interface LayerTerms {
   agents?: readonly string[];
 }
 
-const label = (v: Json) => (typeof v === "string" && v !== "" && !/\p{Cc}/u.test(v) ? v : undefined);
+/** What a run, a person or an agent may be called: printable ASCII, with no space and no `/`. */
+export const isLabel = (v: Json): v is string => typeof v === "string" && /^[!-.0-~]{1,256}$/.test(v);
+const label = (v: Json) => (isLabel(v) ? v : undefined);
 const labels = (v: Json) => (Array.isArray(v) && v.length > 0 && v.every((one) => label(one)) ? (v as string[]) : undefined);
 const above0 = (v: Json) => asWhole(v) || undefined;
 const isObject = (v: Json): v is { readonly [key: string]: Json } => typeof v === "object" && !Array.isArray(v);

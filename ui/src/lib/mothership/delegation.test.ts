@@ -281,6 +281,22 @@ describe("ensureDelegation, the format", () => {
     expect(held()).toBe(before);
   });
 
+  it("is v2 for a person whose actor the gateway takes in no Baklava token, and Baklava for the rest", async () => {
+    both();
+    mint("baklava");
+    for (const actor of ["ada lovelace", "ada/lovelace", "adä", "a".repeat(257)]) {
+      const odd = await db.user.create({ data: { email: `format-${++n}@acme.test`, actor } });
+      expect((await ensureDelegation(odd)).status).toBe("pushed");
+      expect(held(odd).v).toBe(2);
+      expect(warned()).toContain(`minted as v2, not baklava: the gateway takes no Baklava token for the actor "${actor}"`);
+      const before = held(odd);
+      expect((await ensureDelegation(odd)).status).toBe("fresh");
+      expect(held(odd)).toBe(before);
+    }
+    await ensureDelegation(user);
+    expect(held().v).toBe(3);
+  });
+
   const cannotGoBack: Array<[string, () => void]> = [
     ["a gateway set to Baklava only", () => (fake.state.tokens = ["baklava"])],
     ["a gateway that doesn't answer", () => silent("/_plugin/trust/status")],
