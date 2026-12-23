@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { governanceClient, MothershipConfigError } from "./admin-credentials";
 import { BifrostHttpError } from "./http";
-import { desiredGrants, ensureVirtualKey } from "./virtual-key";
+import { allVirtualKeys, desiredGrants, dropVirtualKey, ensureVirtualKey } from "./virtual-key";
 
 /**
  * A grant's key: a virtual key for a machine outside strut that strut has
@@ -40,8 +40,6 @@ export const GRANT_KEY_MAX_HOURS = 24;
 const ONCE = "1w";
 /** A virtual key, as the gateway's split expects one: never a `.` (bifrost: `sk-bf-<uuid>`). */
 const VIRTUAL_KEY = /^sk-bf-[A-Za-z0-9_-]+$/;
-/** The gateway's page size: it clamps any larger limit to 100. */
-const PAGE = 100;
 
 /** What strut sends. */
 export const grantKeyRequest = z.object({
@@ -130,19 +128,9 @@ export async function deleteGrantKey(id: string): Promise<boolean> {
  */
 export async function sweepGrantKeys(now = new Date()): Promise<number> {
   const client = await governanceClient();
-  const expired: string[] = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const keys = (await client.listVirtualKeys({ search: PREFIX, limit: PAGE, offset })).virtual_keys ?? [];
-    for (const vk of keys) {
-      if (isGrantKey(vk) && vk.expires_at && Date.parse(vk.expires_at) <= now.getTime()) expired.push(vk.id);
-    }
-    if (keys.length < PAGE) break;
-  }
-  for (const id of expired) {
-    await client.deleteVirtualKey(id).catch((err) => {
-      if (!(err instanceof BifrostHttpError && err.status === 404)) throw err;
-    });
-  }
+  const keys = await allVirtualKeys(client, { search: PREFIX });
+  const expired = keys.filter((vk) => isGrantKey(vk) && vk.expires_at && Date.parse(vk.expires_at) <= now.getTime());
+  for (const vk of expired) await dropVirtualKey(client, vk.id);
   return expired.length;
 }
 

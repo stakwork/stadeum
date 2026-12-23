@@ -84,16 +84,32 @@ export function providers(google?: SignInGoogle): Provider[] {
   return list;
 }
 
-/** The provider's verified email. Entra may only give `preferred_username`. */
+/**
+ * The addresses in Microsoft's token that may stand for the person. With an
+ * issuer that names one tenant, they are that organization's own; it may
+ * only give `preferred_username`. Any other issuer (`organizations`,
+ * `common`, none set) takes every tenant's people: then only `email` counts,
+ * and only with `xms_edov`, Microsoft's word that its domain's owner is
+ * verified, sent as `true` or "1" (docs/stack-spec.md, "Sign-in with
+ * Microsoft").
+ */
+function microsoftEmails(profile: Record<string, unknown> | undefined): unknown[] {
+  if (profile?.iss && profile.iss === env.entra()?.issuer) return [profile.email, profile.preferred_username, profile.upn];
+  const verified = profile?.xms_edov;
+  if (verified === true || verified === "1" || verified === "true") return [profile?.email];
+  console.warn(`[signin] microsoft-entra-id: email not verified (xms_edov ${verified === undefined ? "missing" : "false"}, issuer not one tenant's)`);
+  return [];
+}
+
+/** The provider's verified email. */
 function emailFrom(
   user: { email?: string | null },
   profile: Record<string, unknown> | undefined,
   provider: string | undefined,
 ): string | null {
   if (provider === "google" && profile && profile.email_verified !== true) return null;
-  const candidates = [user.email, profile?.email, profile?.preferred_username, profile?.upn];
-  const email = candidates.find((c): c is string => typeof c === "string" && c.includes("@"));
-  return email ?? null;
+  const candidates = provider === "microsoft-entra-id" ? microsoftEmails(profile) : [user.email, profile?.email];
+  return candidates.find((c): c is string => typeof c === "string" && c.includes("@")) ?? null;
 }
 
 const isHttpsUrl = (v: unknown): v is string => typeof v === "string" && /^https:\/\//.test(v);

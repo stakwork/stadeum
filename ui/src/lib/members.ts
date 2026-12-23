@@ -28,7 +28,11 @@ export async function setRole(me: Pick<User, "id">, id: string, role: Role): Pro
   });
 }
 
-/** Removes the person, any invite for their email or Peel pubkey, and any password link; returns them so the caller can clean up elsewhere. */
+/**
+ * Removes the person, any invite for their email or Peel pubkey, and any
+ * password link, and records that their model access is to be ended
+ * (lib/mothership/revoke.ts); returns them so the caller can clean up elsewhere.
+ */
 export async function removeUser(me: Pick<User, "id">, id: string): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };
   return db.$transaction(async (tx) => {
@@ -45,6 +49,7 @@ export async function removeUser(me: Pick<User, "id">, id: string): Promise<Memb
       await tx.invite.deleteMany({ where: { peelPubkey: target.peelPubkey } });
     }
     await tx.user.delete({ where: { id } });
+    await tx.revocation.create({ data: { userId: target.id, actor: target.actor } });
     return { ok: true, user: target } as const;
   });
 }

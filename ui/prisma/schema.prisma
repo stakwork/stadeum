@@ -110,6 +110,15 @@ model MothershipUser {
   checkedAt        DateTime?
 }
 
+/// Someone removed whose model access is still to be ended at the gateway
+/// (lib/mothership/revoke.ts): written with the removal, deleted once it is.
+model Revocation {
+  userId    String   @id
+  /// Their actor: the `user_id` their delegations name, and their Bifrost customer's name.
+  actor     String
+  createdAt DateTime @default(now())
+}
+
 /// Last result of each status-page check.
 model HealthCheck {
   name      String   @id

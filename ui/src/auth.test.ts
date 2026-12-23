@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // next-auth's entry imports next/server, which vitest's node env cannot resolve; only the provider list is under test.
 vi.mock("next-auth", () => ({
@@ -183,6 +183,63 @@ describe("authConfig callbacks", () => {
       trigger: "update",
     });
     expect(out.user?.id).toBe("u_peel_1");
+  });
+});
+
+describe("signing in with Microsoft", () => {
+  const TENANT = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
+  const OTHER = "https://login.microsoftonline.com/99999999-8888-7777-6666-555555555555/v2.0";
+  const saved = { ...process.env };
+  let warn: ReturnType<typeof vi.spyOn>;
+  /** The email the sign-in check is handed for a token with these claims. */
+  const emailFor = async (issuer: string | undefined, claims: Record<string, unknown>) => {
+    process.env.AUTH_MICROSOFT_ENTRA_ID_ID = "app";
+    process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER = issuer ?? "";
+    checkSignIn.mockReset().mockResolvedValue(true);
+    await authConfig().callbacks!.signIn!({
+      // As Auth.js makes it from the token: the email lower-cased.
+      user: { email: typeof claims.email === "string" ? claims.email.toLowerCase() : undefined },
+      account: { provider: "microsoft-entra-id", type: "oidc", providerAccountId: "1" },
+      profile: claims,
+    });
+    return checkSignIn.mock.calls[0]![1];
+  };
+
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+    warn.mockRestore();
+  });
+
+  it("takes the address the one tenant it is set to gives", async () => {
+    expect(await emailFor(TENANT, { iss: TENANT, email: "ada@acme.test" })).toBe("ada@acme.test");
+    expect(await emailFor(TENANT, { iss: TENANT, preferred_username: "ada@acme.test" })).toBe("ada@acme.test");
+    expect(await emailFor(TENANT, { iss: TENANT, upn: "ada@acme.test" })).toBe("ada@acme.test");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["organizations", "https://login.microsoftonline.com/organizations/v2.0"],
+    ["common", "https://login.microsoftonline.com/common/v2.0"],
+    ["no issuer", undefined],
+    ["another tenant", TENANT],
+  ])("open to every tenant (%s), takes an email only with its domain verified", async (_name, issuer) => {
+    const token = { iss: OTHER, email: "ada@acme.test", preferred_username: "ada@acme.test", upn: "ada@acme.test" };
+    for (const xms_edov of [undefined, false, "0", "false", 0, null]) {
+      expect(await emailFor(issuer, { ...token, xms_edov })).toBeNull();
+    }
+    for (const xms_edov of [true, "1", "true"]) {
+      expect(await emailFor(issuer, { ...token, xms_edov })).toBe("ada@acme.test");
+    }
+  });
+
+  it("never takes a username for the verified email, and logs why without the address", async () => {
+    expect(await emailFor(undefined, { iss: OTHER, xms_edov: true, preferred_username: "ada@acme.test", upn: "ada@acme.test" })).toBeNull();
+    expect(await emailFor(undefined, { email: "ada@acme.test" })).toBeNull();
+    expect(JSON.stringify(warn.mock.calls)).toContain("xms_edov missing");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("ada@");
   });
 });
 

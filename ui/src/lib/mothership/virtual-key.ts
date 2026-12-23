@@ -93,11 +93,43 @@ export async function ensureCustomer(
   }
 }
 
-async function findExactCustomer(client: BifrostClient, name: string): Promise<BifrostCustomer | null> {
+async function customersNamed(client: BifrostClient, name: string): Promise<BifrostCustomer[]> {
   // `search` is a substring match.
   const list = await client.listCustomers({ search: name, limit: 50 });
-  const exact = (list.customers ?? []).filter((c) => c.name === name);
+  return (list.customers ?? []).filter((c) => c.name === name);
+}
+
+async function findExactCustomer(client: BifrostClient, name: string): Promise<BifrostCustomer | null> {
+  const exact = await customersNamed(client, name);
   return exact.length ? pickOldest(exact) : null;
+}
+
+/** The gateway's page size: it clamps any larger limit to 100. */
+const PAGE = 100;
+
+/** Every virtual key that matches, across the gateway's pages. */
+export async function allVirtualKeys(client: BifrostClient, match: { search?: string; customer_id?: string }): Promise<BifrostVirtualKey[]> {
+  const all: BifrostVirtualKey[] = [];
+  for (;;) {
+    const keys = (await client.listVirtualKeys({ ...match, limit: PAGE, offset: all.length })).virtual_keys ?? [];
+    all.push(...keys);
+    if (keys.length < PAGE) return all;
+  }
+}
+
+/** Deletes a virtual key. One that is gone already is no failure. */
+export async function dropVirtualKey(client: BifrostClient, id: string): Promise<void> {
+  await client.deleteVirtualKey(id).catch((err) => {
+    if (!(err instanceof BifrostHttpError && err.status === 404)) throw err;
+  });
+}
+
+/** Deletes every virtual key of the customer named `actor`: the person's own and each grant's. The customer stays, with what it spent. */
+export async function dropVirtualKeysOf(client: BifrostClient, actor: string): Promise<void> {
+  for (const customer of await customersNamed(client, actor)) {
+    const keys = await allVirtualKeys(client, { customer_id: customer.id });
+    for (const vk of keys) if (vk.customer_id === customer.id) await dropVirtualKey(client, vk.id);
+  }
 }
 
 export async function ensureVk(
