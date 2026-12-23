@@ -65,8 +65,10 @@ const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 async function main(argv: string[]): Promise<number> {
   const [cmd = "run", arg] = argv;
   const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
-  const token = process.env.SHARED_API_TOKEN?.trim();
-  if (!token) throw new Error("SHARED_API_TOKEN is not set");
+  // ops's own key (docs/stack-spec.md, "The box's keys"); a box from before
+  // the keys were split has SHARED_API_TOKEN alone.
+  const token = process.env.STADEUM_OPS_TOKEN?.trim() || process.env.SHARED_API_TOKEN?.trim();
+  if (!token) throw new Error("STADEUM_OPS_TOKEN is not set");
   const project = await discover(run);
   const stack = new ComposeStack(project, run);
   const strut = new Strut((script) => stack.inside(STRUT, script));

@@ -8,7 +8,7 @@ How a signed-in person gets to run LLM steps on Strut. Extracted from Hive
 
 - Bifrost gateway root: `http(s)://<host>:8181` (Hive `src/services/bifrost/resolve.ts:39-54`). In stadeum: `http://bifrost:8181` on the network.
 - Strut: its own image, `http://strut:3000` on the network (stadeum-ui's `STRUT_URL`). Hive reaches it inside mcp at `<repo2graph>:3355/lab` instead (Hive `src/lib/utils/swarm.ts:22-30`, `strut-delegation.ts:137`).
-- ONE shared secret (`SHARED_API_TOKEN` in stadeum) is used as: bifrost provisioning token (Bearer on `/_plugin/*`) and Strut `STRUT_API_KEY` (Bearer). Hive also sends it as mcp's `x-api-token` (`strut-delegation.ts:161-167`).
+- In stadeum each door has a key of its own (`docs/stack-spec.md`, "The box's keys"): `BIFROST_PROVISIONING_TOKEN` (Bearer on `/_plugin/*`) and strut's `STRUT_API_KEY` (Bearer) are different keys. In Hive ONE shared secret is both, and Hive also sends it as mcp's `x-api-token` (`strut-delegation.ts:161-167`).
 
 ## Steps per (gateway, user)
 
@@ -42,11 +42,16 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 - Strut's shape check (`strut/src/mothership.ts`, `checkDelegationMacaroon`): v=2, exactly the two blocks (strut appends its own per run), block 1's `agent` is `strut-agent`, its `max_cost_usd` > 0 (the delegation ceiling) and its `run_id` set (the delegation id), valid exps. `ui/src/test/strut-shape.ts` mirrors it.
 
 ### e. Push to Strut (`strut-delegation.ts:194-245,301-361`)
-- `PUT {strut}/llm/delegations/{encodeURIComponent(actor)}`, headers `Content-Type: application/json`, `Authorization: Bearer` (shared token), body `{macaroon, apiKey: vk.value, baseUrl: gatewayRoot}` (`baseUrl` = gateway ROOT, `^https?://`) → `{actor, exp, delegationId}`.
+- `PUT {strut}/llm/delegations/{encodeURIComponent(actor)}`, headers `Content-Type: application/json`, `Authorization: Bearer` (strut's key; in Hive the shared token), body `{macaroon, apiKey: vk.value, baseUrl: gatewayRoot}` (`baseUrl` = gateway ROOT, `^https?://`) → `{actor, exp, delegationId}`.
 - `GET {strut}/llm/delegations` lists `[{actor, exp, delegationId, v, layers?}]` (404 = mothership not mounted; a strut from before v2 sends no `v`, read as 1; `v: 3` and `layers`: "Baklava" below); `DELETE` removes; `GET /llm/mothership` → `{enabled:true, delegations?}`.
 - Renewal: re-push if missing, past half-life (`isPastHalfLife`, `:501`) or not in the format `MOTHERSHIP_MINT` asks for (`v: 2`); re-mint within 15 days of exp. Upkeep runs it for everyone a minute after stadeum-ui starts and every six hours, so a change of format reaches people who are away too.
 
-### f. Baklava, the format meant to replace v2 (off)
+### f. End a removed person's access (`ui/src/lib/mothership/revoke.ts`)
+- `PUT {gw}/_plugin/revoke/user/{actor}` `{before}` (RFC 3339) → `{user_id, before}`: the gateway refuses every macaroon whose block 0 names that `user_id` and was issued before `before`. It keeps whole seconds and compares strictly, so stadeum sends the next whole second.
+- Delete every virtual key of the customers named exactly `actor`: `GET {gw}/api/governance/virtual-keys?customer_id=<id>&limit=100&offset=<n>`, then `DELETE {gw}/api/governance/virtual-keys/{id}` (a 404 is done). The customer stays, with its spend.
+- What fails is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their model access").
+
+### g. Baklava, the format meant to replace v2 (off)
 
 [Baklava](https://github.com/stakwork/baklava) is a draft nobody outside has
 reviewed, so every box stays on v2 until its owner decides otherwise. What it
@@ -84,11 +89,6 @@ says for the gateway, why, and the whole order are in mothership
 
 **Refusals.** The gateway answers 401 with `baklava_<code>` (Baklava's own codes: `baklava_expired`, `baklava_bad_signature`, …) or `token_format_not_accepted`. Revoked, killed and spent keep v2's codes.
 
-### f. End a removed person's access (`ui/src/lib/mothership/revoke.ts`)
-- `PUT {gw}/_plugin/revoke/user/{actor}` `{before}` (RFC 3339) → `{user_id, before}`: the gateway refuses every macaroon whose block 0 names that `user_id` and was issued before `before`. It keeps whole seconds and compares strictly, so stadeum sends the next whole second.
-- Delete every virtual key of the customers named exactly `actor`: `GET {gw}/api/governance/virtual-keys?customer_id=<id>&limit=100&offset=<n>`, then `DELETE {gw}/api/governance/virtual-keys/{id}` (a 404 is done). The customer stays, with its spend.
-- What fails is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their model access").
-
 ## Strut side
 
 - Mothership routes mount only when `STRUT_MOTHERSHIP=1`; stored in `{STRUT_WORKSPACE}/mothership.json`, encrypted with `STRUT_SECRET_KEY` (`strut/src/server.ts:24-56`). `stack/stadeum.yml` sets both flags and a `STRUT_SECRET_KEY` of its own.
@@ -99,7 +99,7 @@ says for the gateway, why, and the whole order are in mothership
 
 ## Embedding the Strut UI
 
-- Stadeum: per page load, `POST {strut}/auth/ticket {actor, role}` (Bearer shared token; `role` the person's stadeum role, `admin` | `member`) → `{ticket, expiresAt}`, a sign-in ticket good once for 60 s; iframe `{STRUT_PUBLIC_URL}/?ticket=<ticket>&embed_origin=<stadeum origin>[&wf=&run=]` (`ui/src/lib/strut/client.ts`). Strut's UI trades it at `POST /auth/session {ticket}` for its own `SameSite=Lax` session cookie as that actor, with that role, and takes it off the URL (strut `specs/API.md` §13.1).
+- Stadeum: per page load, `POST {strut}/auth/ticket {actor, role}` (Bearer strut's key; `role` the person's stadeum role, `admin` | `member`) → `{ticket, expiresAt}`, a sign-in ticket good once for 60 s; iframe `{STRUT_PUBLIC_URL}/?ticket=<ticket>&embed_origin=<stadeum origin>[&wf=&run=]` (`ui/src/lib/strut/client.ts`). Strut's UI trades it at `POST /auth/session {ticket}` for its own `SameSite=Lax` session cookie as that actor, with that role, and takes it off the URL (strut `specs/API.md` §13.1).
 - The cookie reaches the frame only when strut and stadeum-ui are the same site: `strut.$HOST` under `$HOST` (`stack/caddy/Caddyfile`).
 - `?embed_origin=` makes strut's UI post `{type:"strut:location", params:{wf,run,v,chat,elicit}}` to the parent (`web/src/embed.ts`); an app's page alone posts `{type:"strut:ready"}` once it is on screen, `strut:location` with its `input`, and `{type:"strut:open", app, input}` when it opens another app as the page, which stadeum shows as that app's page (`ui/src/app/(app)/apps/strut-frame.tsx`). `&embed_page=` (on that origin) names stadeum's page for an app, which strut hands the app to build its links to paste on.
 - Hive instead mints mcp's `POST {mcp}/mint-token` JWT and frames `{mcp}/lab/?key=<jwt>` (Hive `src/services/strut-embed.ts:45-136`).

@@ -10,7 +10,7 @@ import { BrandUnsupportedError, putBrand, StrutHttpError, type StrutBrand } from
 export type SaveResult = { brand: StrutBrand; error?: never } | { error: string; brand?: never };
 
 /**
- * `PUT /brand` with the deployment key: the whole brand, so `{}` resets it.
+ * `PUT /brand` with strut's key: the whole brand, so `{}` resets it.
  * Strut checks every field; a refusal changes nothing. A strut older than
  * palettes (stakwork/strut#988) refuses page colors and a fixed theme.
  */

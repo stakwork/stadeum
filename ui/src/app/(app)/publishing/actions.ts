@@ -37,7 +37,7 @@ import {
 
 /**
  * The Publishing page's writes, each an admin's, each through strut's API
- * with the deployment key on the server: a package opened here as a git
+ * with strut's key on the server: a package opened here as a git
  * repo (strut `specs/API.md` §16, "Working on a repository"), changed here,
  * committed back, pulled and closed; the box's publisher name
  * (`/publisher`); a package put on the store, one at a time and for good,

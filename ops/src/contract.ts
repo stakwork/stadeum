@@ -1,7 +1,7 @@
 /**
  * What ops and stadeum-ui say to each other. ops starts every call: it
  * reads its settings, and posts its status and what it did. Every call
- * carries `Authorization: Bearer <SHARED_API_TOKEN>`. stadeum-ui keeps a
+ * carries `Authorization: Bearer <STADEUM_OPS_TOKEN>`. stadeum-ui keeps a
  * copy of these types in `ui/src/lib/ops/contract.ts`; change both.
  *
  *   GET  /api/ops/settings  → OpsSettings

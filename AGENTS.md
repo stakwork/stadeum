@@ -86,8 +86,13 @@ work on it. Read the rules before adding anything.
      sessions, is on a network with the gateway alone, with a password.
    - The Docker socket is mounted in `ops` alone, which has no open port.
      With it ops is the box: it reads every volume it backs up and `.env`,
-     and gets the backup credentials from stadeum-ui with the deployment
-     key, on the box's network only.
+     and gets the backup credentials from stadeum-ui with its own key
+     (`STADEUM_OPS_TOKEN`), on the box's network only.
+   - Each door on the box's network has a key of its own: strut's admin
+     key, bifrost's `/_plugin/*`, ops's `/api/ops/*`, strut's
+     `/api/mothership/keys` (`docs/stack-spec.md`, "The box's keys").
+     strut never holds bifrost's key or ops's: a step is code in strut's
+     process, so what strut holds is what its steps could reach.
    - An image an admin adds runs on strut's `browser` network alone, with
      its own settings and nothing from `.env`: no port, no host path, no
      Docker socket, no capability beyond Docker's defaults, never a stack
@@ -96,7 +101,7 @@ work on it. Read the rules before adding anything.
      images"). It runs
      what the admin chose, as strut's agents run what they choose: it can
      reach strut and the internet, nothing else in the stack.
-   - No deployment key or shared token ever reaches a browser. A person's
+   - None of the box's keys ever reaches a browser. A person's
      browser holds only that person's short-lived credentials.
    - The gateway's identity signing key (Anthropic without a key,
      `docs/models.md`) is in the gateway's volume, read by the gateway
@@ -269,7 +274,7 @@ order of the work, each step its own PR:
 | `ui/src/lib/google-app.ts`, `ui/src/app/(app)/google/` | The box's own Google app, on the Google page under Members: an admin's client for sign-in, Gmail or both in place of the host's, sent back to the box or to a redirect address on the org's domain that forwards here, never the bounce; sign-in uses it once an admin has signed in with it |
 | `ui/src/lib/password.ts`, `ui/src/app/password/` | Sign-in with an email and a password, for a person with neither provider: the link an admin makes on the Members page (for an invited email, or a member who already has a password), the page it opens, where the person chooses the password, its hash, and the limit on wrong tries |
 | `ui/src/lib/mothership/` | Each person's virtual key and delegation, minted, pushed to strut, renewed; a grant's key for a machine outside strut (`grant-key.ts`, `ui/src/app/api/mothership/keys/`); the Mothership link, the gateway's dashboard opened for an admin with a one-use ticket (`ui/src/app/(app)/mothership/route.ts`) |
-| `ui/third_party/baklava/` | A copy of Baklava's package (not published on npm), for the token format meant to replace macaroon v2: off, `docs/mothership-spec.md`, f |
+| `ui/third_party/baklava/` | A copy of Baklava's package (not published on npm), for the token format meant to replace macaroon v2: off, `docs/mothership-spec.md`, g |
 | `ui/src/lib/strut/` | The strut client: delegations, the status check, the apps, the brand, the frame's sign-in ticket, a call's room, a person's linked accounts (Peel, on the Account page's Sphinx section: the link challenge carries their role, and a role change or a removal on the Members page unlinks them) |
 | `ui/src/app/(app)/apps/` | A strut app framed for the person (`strut-frame.tsx`) and its one-use ticket (`open.ts`); the assistant's frame is the `(app)` layout's (`home-frame.tsx`), kept open across stadeum's pages. `ui/src/app/(app)/earnings/` frames strut's Earnings the same way, for an admin. An app's page for an admin (`[name]/versions/`): what is live, its versions, and Sharing (`public.tsx`, `ui/src/lib/public-view.ts`): Make public, which shows what strut shares beside it first, Stop sharing, and the app's own domains, all in strut's public view (`/public-view`), each with the one DNS record it needs and whether it points here (`ui/src/lib/domain-dns.ts`) |
 | `ui/src/components/call.tsx`, `ui/src/lib/call*.ts` | A call: held by the `(app)` layout, its key and its checks, its LiveKit room (loaded only on a call), its transcript and artifacts; `ui/src/app/api/calls/` hands it to strut, `ui/src/app/(app)/calls/` draws it |
