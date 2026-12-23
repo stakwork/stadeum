@@ -89,6 +89,17 @@ export class BifrostPluginClient {
     return this.request<{ ok: boolean; realm_id: string }>("PUT", "/_plugin/trust/realm_id", { realm_id: realmId });
   }
 
+  /**
+   * PUT /_plugin/revoke/user/:user_id — the gateway refuses every token
+   * whose grant to the person (block 0's `user_id`) was issued before
+   * `before`. It keeps whole seconds.
+   */
+  revokeUser(userId: string, before: Date) {
+    return this.request<{ user_id: string; before: string }>("PUT", `/_plugin/revoke/user/${encodeURIComponent(userId)}`, {
+      before: before.toISOString(),
+    });
+  }
+
   /** POST /_plugin/agents — replace-by-source agent catalog seed. */
   seedAgentCatalog(manifest: AgentCatalogManifest) {
     return this.request<unknown>("POST", "/_plugin/agents", manifest);

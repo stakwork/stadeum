@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- request bodies are arbitrary JSON in a test fake */
 /**
  * A fake of the stadeum stack on one port, for tests and local runs:
- *   /bifrost  — gateway: /_plugin/* (Bearer: its dashboard's tickets among
- *               them) and /api/* (Basic): customers,
+ *   /bifrost  — gateway: /_plugin/* (Bearer: its dashboard's tickets and
+ *               each person's cutoff among them) and /api/* (Basic): customers,
  *               virtual keys (with their expiry, and deleted), each
  *               provider's keys (Anthropic's federated ones too) and their
  *               check, the client config (bifrost transports/v2.6.0
@@ -447,6 +447,8 @@ export interface FakeState {
   /** The formats the gateway says it takes (`tokens` in its trust status); null: one from before Baklava, which says nothing. */
   tokens: string[] | null;
   realmId: string;
+  /** Each person's cutoff (`PUT /_plugin/revoke/user/:user_id`), in whole seconds as the gateway keeps it. */
+  cutoffs: Map<string, string>;
   agents: unknown[];
   /** The formats strut says it takes (`GET /llm/mothership`); null: one from before Baklava, which names none, reports no `layers` and refuses a Baklava token. */
   strutTakes: string[] | null;
@@ -710,6 +712,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     trust: new Map(),
     tokens: ["v2"],
     realmId: "",
+    cutoffs: new Map(),
     agents: [],
     strutTakes: ["v1", "v2", "baklava"],
     delegations: new Map(),
@@ -831,6 +834,14 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (path.startsWith("/_plugin/trust/") && m === "GET") {
         const row = state.trust.get(decodeURIComponent(path.slice("/_plugin/trust/".length)));
         return row ? send(res, 200, row) : send(res, 404, "not found");
+      }
+      if (path.startsWith("/_plugin/revoke/user/") && m === "PUT") {
+        const userId = decodeURIComponent(path.slice("/_plugin/revoke/user/".length));
+        const at = body?.before === undefined ? Date.now() : Date.parse(body.before);
+        if (Number.isNaN(at)) return send(res, 400, "before must be RFC3339");
+        const before = new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+        state.cutoffs.set(userId, before);
+        return send(res, 200, { user_id: userId, before });
       }
       if (path === "/_plugin/pricing") {
         if (state.pricing === null) return send(res, 404, "not found");

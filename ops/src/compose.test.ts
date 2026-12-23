@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { boxPath, ComposeStack, parseHashes, parseProject, parseServices, PULL_TRIES, PULL_WAIT_MS } from "./compose.js";
 import type { Exec } from "./exec.js";
+import { Strut } from "./strut.js";
 
 const labels = {
   "com.docker.compose.project": "stadeum",
@@ -135,6 +136,21 @@ describe("driving compose", () => {
     expect(calls[0]).toEqual([...base, "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "600", "strut"]);
     expect(calls[1]).toContain("--no-recreate");
     expect(calls[2]).toEqual([...base, "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "--remove-orphans", "--wait", "--wait-timeout", "600", "caddy", "ops"]);
+  });
+
+  it("asks strut's /health inside strut's container, with the key it has there", async () => {
+    const calls: string[][] = [];
+    let said = '{"ok":true,"workspace":{"backend":"neo4j"}}';
+    const s = new ComposeStack(parseProject(labels), async (_cmd, args) => {
+      calls.push(args);
+      return said ? { code: 0, stdout: said, stderr: "" } : { code: 1, stdout: "", stderr: 'service "strut" is not running\n' };
+    });
+    const strut = new Strut((script) => s.inside("strut", script));
+    expect(await strut.health()).toEqual({ ok: true, workspace: { backend: "neo4j" } });
+    expect(calls[0]!.slice(0, -1)).toEqual([...base, "exec", "-T", "strut", "sh", "-c"]);
+    expect(calls[0]!.at(-1)).toMatch(/Bearer \$STRUT_API_KEY" http:\/\/127\.0\.0\.1:3000\/health$/);
+    said = "";
+    await expect(strut.health()).rejects.toThrow('asking strut: service "strut" is not running');
   });
 
   it("applies the box's local.yml when there is one, after the stack's own files, and reads a release's files in place of the box's", async () => {

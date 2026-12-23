@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { normaliseEmail } from "@/lib/access";
 import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
+import { endModelAccess } from "@/lib/mothership/revoke";
 import { makePasswordLink } from "@/lib/password";
 import { parsePeelPubkey, shortPubkey, sphinxAccount } from "@/lib/peel-key";
 import { isRole, type Role } from "@/lib/roles";
@@ -100,6 +101,11 @@ export async function removeMember(form: FormData) {
   const removed = await removeUser(me, id);
   if (!removed.user) return;
   const target = removed.user;
+  // Their model access at the gateway. The removal recorded it as owed, so
+  // upkeep finishes what fails here.
+  await endModelAccess(target).catch((err) =>
+    console.warn(`[members] could not end ${target.actor}'s model access yet: ${err instanceof Error ? err.message : String(err)}`),
+  );
   // Their own links to other Stadeums: out of strut, and each other box told.
   await forgetLinks(links);
   // Strut should stop billing to someone who has left. Best-effort: the

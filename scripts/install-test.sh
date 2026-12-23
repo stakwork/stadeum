@@ -281,6 +281,41 @@ else
   echo "skipped - no docker compose to read the stack file with"
 fi
 
+# 12b. Who can reach whom (docs/stack-spec.md, "Networks"). strut shares a
+# network with what it calls and what calls it, and nothing else: a service
+# added to the stack that strut shares one with fails here until it is meant
+# to. Redis shares one with bifrost alone, and the two hold one password; a
+# box from before the password reads with none.
+if docker compose version >/dev/null 2>&1; then
+  grep -v '^REDIS_PASSWORD=' "$WORK/new.env" >"$WORK/no-redis.env"
+  for env in new no-redis; do
+    docker compose --env-file "$WORK/$env.env" --profile '*' -f "$ROOT/stack/stadeum.yml" config --format json >"$WORK/net-$env.json" 2>"$WORK/compose.err" ||
+      fail "the stack file doesn't read with a box's $env .env: $(cat "$WORK/compose.err")"
+  done
+  python3 - "$WORK/net-new.json" "$WORK/net-no-redis.json" "$(grep '^REDIS_PASSWORD=' "$WORK/new.env" | cut -d= -f2-)" <<'PY' >"$WORK/out" 2>&1 || fail "who can reach whom"
+import json, re, sys
+new, old = (json.load(open(f))["services"] for f in sys.argv[1:3])
+password = sys.argv[3]
+bad = []
+def check(is_, wanted, what):
+    if is_ != wanted: bad.append(f"{what}: {is_}, not {wanted}")
+def peers(name):
+    mine = set(new[name]["networks"])
+    return sorted(s for s in new if s != name and mine & set(new[s]["networks"]))
+check(peers("strut"), ["bifrost", "caddy", "neo4j", "stadeum-ui", "strut-browser", "treasury", "voice"], "strut can reach")
+check(peers("redis"), ["bifrost"], "redis can be reached by")
+check(bool(re.fullmatch("[0-9a-f]{64}", password)), True, "init-env.sh makes REDIS_PASSWORD")
+for stack, pw in (new, password), (old, ""):
+    redis, bifrost = stack["redis"], stack["bifrost"]
+    check(redis["command"][-2:], ["--requirepass", pw], "redis's password")
+    check(redis["environment"]["REDISCLI_AUTH"], pw, "its healthcheck's")
+    check(bifrost["environment"]["BIFROST_PLUGIN_REDIS_URL"], f"redis://:{pw}@redis:6379/0", "bifrost's address for redis")
+print("\n".join(bad).replace(password, "<REDIS_PASSWORD>"))
+sys.exit(bool(bad))
+PY
+  echo "ok - strut reaches what it calls alone, and bifrost alone reaches Redis, with its password"
+fi
+
 # 13. A move, as a host that moves boxes sends it: the new name, the old one
 # and the new bounce (checked against the new name) replace what .env has,
 # and nothing else changes. The old name is never the name it has now.

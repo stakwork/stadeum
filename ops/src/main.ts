@@ -14,6 +14,7 @@ import { applyRelease } from "./release.js";
 import { destinationFromEnv, Restic } from "./restic.js";
 import { Stadeum } from "./stadeum.js";
 import { Strut } from "./strut.js";
+import { STRUT } from "./update.js";
 import { currentWindow } from "./window.js";
 
 /**
@@ -68,7 +69,7 @@ async function main(argv: string[]): Promise<number> {
   if (!token) throw new Error("SHARED_API_TOKEN is not set");
   const project = await discover(run);
   const stack = new ComposeStack(project, run);
-  const strut = new Strut(process.env.STRUT_URL ?? "http://strut:3000", token);
+  const strut = new Strut((script) => stack.inside(STRUT, script));
   const stadeum = new Stadeum(process.env.STADEUM_UI_URL ?? "http://stadeum-ui:3000", token);
   const version = process.env.STADEUM_VERSION ?? "dev";
   const ops = new Ops({
