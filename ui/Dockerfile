@@ -6,6 +6,8 @@ WORKDIR /app
 FROM base AS deps
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
+# Baklava's package, which package.json takes from this folder.
+COPY third_party ./third_party
 RUN npm ci
 
 FROM base AS build
