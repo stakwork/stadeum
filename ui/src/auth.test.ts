@@ -153,6 +153,37 @@ describe("authConfig callbacks", () => {
     });
     expect(stripped.user?.image).toBeNull();
   });
+
+  it("keys Peel-only sessions on user.id without requiring an email", async () => {
+    const signIn = authConfig().callbacks!.signIn!;
+    expect(
+      await signIn({
+        user: { id: "u_peel_1", email: null, name: "Peel User" },
+        account: { provider: "peel", type: "credentials", providerAccountId: "peel" },
+      }),
+    ).toBe(true);
+    expect(checkSignIn).not.toHaveBeenCalled();
+
+    const token = await jwt({
+      token: { email: "stale@example.com" },
+      user: { id: "u_peel_1", email: null, name: "Peel User" },
+      account: null,
+    });
+    expect(token?.userId).toBe("u_peel_1");
+    expect(token?.email).toBeUndefined();
+
+    const baseSession = { user: { id: "", email: "", emailVerified: null }, expires: "" } as Parameters<
+      typeof session
+    >[0]["session"];
+    const out = await session({
+      session: baseSession,
+      token: token!,
+      user: undefined as never,
+      newSession: undefined,
+      trigger: "update",
+    });
+    expect(out.user?.id).toBe("u_peel_1");
+  });
 });
 
 describe("signing in with the box's own Google app while an admin tries it", () => {

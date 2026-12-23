@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 async function linked(actor: string, key: string) {
-  expect(await fake.peelLink((await accountChallenge(actor)).challenge, key)).toBe(200);
+  expect(await fake.peelLink((await accountChallenge(actor, "member")).challenge, key)).toBe(200);
 }
 
 describe("GET /api/me/sphinx", () => {

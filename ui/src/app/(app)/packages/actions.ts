@@ -6,6 +6,7 @@ import { namesOf } from "@/lib/members";
 import { addedNames, releaseImages, savePackageImage, type PackageImageInput } from "@/lib/ops/added";
 import { stackServices } from "@/lib/ops/store";
 import {
+  catalogSubscriptionId,
   DIGEST_RE,
   explainRefusal,
   followedActors,
@@ -33,8 +34,11 @@ import {
 } from "@/lib/packages";
 import { requireAdmin } from "@/lib/session";
 import {
+  commitPackage,
+  followPackageCatalog,
   followPackageIndex,
   followPackageRef,
+  getPackageCommit,
   getPackageInstall,
   listPackageIndexes,
   listPackageInstalls,
@@ -50,8 +54,10 @@ import {
   uninstallPackage,
   unfollowPackageIndex,
   unfollowPackageSubscription,
-  type PackageHit,
+  type PackageCommitDone,
+  type PackageCommitPlan,
   type PackageIndex,
+  type PackageSearch,
   type PackageSubscription,
   type RepoFork,
   type UninstallResult,
@@ -75,9 +81,9 @@ function refusal(err: unknown): string {
 /** Every page: the rail lists the apps a package brings. */
 const changed = () => revalidatePath("/", "layout");
 
-export type FindResult = { hits: PackageHit[]; errors: Array<{ index: string; error: string }> } | Failed;
+export type FindResult = PackageSearch | Failed;
 
-/** `GET /packages/search`: the indexes the box follows. An empty query lists what they have. */
+/** `GET /packages/search`: the indexes the box follows (the store), and what each linked Stadeum keeps. An empty query lists what they have. */
 export async function findPackages(q: string): Promise<FindResult> {
   await requireAdmin();
   try {
@@ -316,6 +322,30 @@ export async function followRepository(raw: string): Promise<FollowRepoOutcome> 
 }
 
 /**
+ * Follow a package a linked Stadeum keeps: `PUT /packages/subscriptions/:id
+ * { peer, package, channel: "main" }` as this admin, who is then its
+ * person, so it is read through their own link to that Stadeum, else the
+ * box's. Its latest installs, and each change after it. The same package
+ * already followed from there is the same subscription. Strut answers at
+ * once and reads it behind the answer.
+ */
+export async function followFromStadeum(peer: string, pkg: string): Promise<FollowRepoOutcome> {
+  const me = await requireAdmin();
+  if (typeof peer !== "string" || !SUBSCRIPTION_ID_RE.test(peer)) return { error: "That isn’t a Stadeum you’re linked to." };
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  try {
+    const subs = await listPackageSubscriptions();
+    const same = subs.find((s) => s.peer === peer && s.package === pkg);
+    const sub = await followPackageCatalog(catalogSubscriptionId(peer, pkg, subs), { peer, package: pkg, channel: "main" }, me.actor);
+    revalidatePath("/packages");
+    const [followed] = await followedAs([sub], me);
+    return { followed: followed!, ...(same?.checkedAt ? { before: same.checkedAt } : {}) };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+/**
  * From a repository, once: `POST /packages/install { ref, wait: false }`
  * as this admin, followed as any install is (`installProgress`). A private
  * repository is read with this admin's own account; a tag or a commit
@@ -390,6 +420,51 @@ export async function unfollow(id: string): Promise<{ uninstalled: string[]; err
     await letGoOfImages(r?.uninstalled ?? []);
     changed();
     return r ?? { uninstalled: [] };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+// ── Commit… ─────────────────────────────────────────────────────────────
+
+export type CommitPlanOutcome = { plan: PackageCommitPlan; error?: never } | (Failed & { plan?: never });
+
+/**
+ * What Commit… would do for a package kept here or followed from a linked
+ * Stadeum: `GET /packages/:publisher/:name/commit` as this admin, so the
+ * linked Stadeum is read as they reach it. A repository's Commit… is
+ * Publishing's own.
+ */
+export async function commitPlan(pkg: string): Promise<CommitPlanOutcome> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  try {
+    return { plan: await getPackageCommit(pkg, me.actor) };
+  } catch (err) {
+    return { error: refusal(err) };
+  }
+}
+
+export type CommitOutcome = { done: PackageCommitDone; error?: never } | (Failed & { done?: never });
+
+/**
+ * Commit…: `POST /packages/:publisher/:name/commit { message, replace? }`
+ * as this admin. Kept here, a release onto the box's latest; followed, sent
+ * to the Stadeum it comes from, which takes it or holds it for review.
+ * `replace`: the locked edits the admin chose to send over the team's
+ * change, never more than they confirmed.
+ */
+export async function commitHere(pkg: string, message: string, replace: string[] = []): Promise<CommitOutcome> {
+  const me = await requireAdmin();
+  if (typeof pkg !== "string" || !PACKAGE_NAME_RE.test(pkg)) return { error: "That isn’t a package name." };
+  message = typeof message === "string" ? message.trim() : "";
+  if (!message) return { error: "Say what changed first." };
+  if (message.length > 4000) return { error: "That message is too long." };
+  if (!Array.isArray(replace) || replace.length > 200 || !replace.every((n) => typeof n === "string" && n.length > 0 && n.length <= 300)) return { error: "That isn’t a change made here." };
+  try {
+    const done = await commitPackage(pkg, { message, ...(replace.length ? { replace } : {}) }, me.actor);
+    changed();
+    return { done };
   } catch (err) {
     return { error: refusal(err) };
   }

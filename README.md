@@ -76,6 +76,9 @@ curl -fsSL https://raw.githubusercontent.com/stakwork/stadeum/main/scripts/insta
   run from the first night (`docs/stack-spec.md`).
 - **Pods given at install**: a host that runs a pods service gives the box
   its tenant as `STADEUM_PODS_URL` and `STADEUM_PODS_TOKEN` (Pods, below).
+- **Web search given at install**: a host gives strut's Exa key as
+  `STADEUM_EXA_API_KEY`. Without it, strut's agents can fetch a page but
+  not search the web.
 - **Answers replaced**: a re-run keeps every value `.env` has, except the
   answers named in `STADEUM_REPLACE` (e.g. `'AUTH_GOOGLE_SECRET LIVEKIT_API_SECRET'`),
   which the values given replace: how a host that gives every box the
@@ -92,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/stakwork/stadeum/main/scripts/insta
 | `ui/` | stadeum-ui: single sign-on, members, status, updates, backups, per-person model access, app launcher, calls |
 | `ops/` | stadeum-ops: releases, updates and backups (the Docker socket's one holder, no port). Its image carries the release's stack files |
 | `.github/workflows/` | Checks; stadeum's images, published from main and promoted to `stable` |
-| `scripts/` | The server install, env setup, promoting a release (`promote.sh strut`, `promote.sh stadeum`, `promote.sh mothership`, `promote.sh voice` or `promote.sh daemon`) or a package's `stable` branch (`promote.sh canvas`, `promote.sh workers`), the end-to-end gateway check, the backup-and-restore proof, the release proof |
+| `scripts/` | The server install, env setup, promoting a release (`promote.sh strut`, `promote.sh stadeum`, `promote.sh mothership`, `promote.sh voice` or `promote.sh daemon`) or a package's `stable` branch (`promote.sh canvas`, `promote.sh stakwork`, `promote.sh client`), the end-to-end gateway check, the backup-and-restore proof, the release proof |
 | `docs/` | Stack and gateway specs |
 
 ## Run the stack
@@ -180,7 +183,8 @@ work.
   the stock Neo4j. `docs/stack-spec.md` has each service and why.
 - Lightning and legacy images (jarvis, boltwall, hermes, …) are stripped.
   Lightning can return later as an off-by-default compose profile.
-- No swarm dashboard. stadeum-ui is the only UI.
+- No swarm dashboard. stadeum-ui is the only UI, but for the gateway's own
+  dashboard, Mothership, which an admin opens from the Models pages.
 - Hive is not part of the stack. Proven work graduates into Strut as a step
   or an app.
 
@@ -268,7 +272,9 @@ admins only) and strut's apps.
 - Mothership: `ui/src/lib/mothership/` (ported from Hive). It calls
   `ensureOrgTrust()` at install and `ensureDelegation(user)` per person;
   sign-in calls the latter too, and a 6-hourly pass renews every delegation.
-  The org key is made by the stack's `bootstrap` service, not the UI: see
+  Each check's result is what Members and Account show ("Ready", "Not
+  ready"); a check Strut doesn't answer (restarting, slow) records nothing,
+  so the last result stands. The org key is made by the stack's `bootstrap` service, not the UI: see
   "Org identity file" in `docs/mothership-spec.md` (the UI must import it).
 - Config: `ui/.env.example`. Local run without the stack:
 

@@ -105,9 +105,14 @@ checked".
   with a grant's key (`docs/models.md`, "A grant's key"); and its two issuer
   documents, `/.well-known/openid-configuration` and
   `/.well-known/mothership-jwks.json`, public keys for Anthropic to check the
-  identity tokens it signs. Everything else there is a 404: strut and stadeum-ui call the rest on the network. Its
-  admin UI is reached from inside, e.g. a local override that publishes
-  `127.0.0.1:8181:8181`.
+  identity tokens it signs. And its dashboard, the plugin's `/_plugin/*`,
+  for an admin who opens it from stadeum-ui's Mothership link with a
+  one-use ticket (`docs/mothership-spec.md`, "Opening the gateway's
+  dashboard"). The three ways to a dashboard session answer 404 there:
+  `/_plugin/login` (the password), `/_plugin/admin-credentials` (the
+  password itself) and `/_plugin/auth/ticket` (a new ticket). Everything
+  else there is a 404 too: strut and stadeum-ui call the rest on the
+  network.
 - **Routes for the box's network alone**: the `{HOST}` site answers
   `/api/ops/*` (ops's), `/api/mothership/*` (strut's grant keys) and
   `/api/connect/*/refresh` (strut's refresh of a person's token) with 404.
@@ -138,17 +143,25 @@ checked".
   is registered first (`docs/models.md`, "Anthropic without a key").
 - **An app's own domain.** A public app can be the whole of a domain its
   owner has (`example.com` shows the app at `/`): strut's public view keeps
-  the names (an app's `domains`, the Domain box in the Public view tab) and
-  answers a listed host with that app alone. The Caddyfile's last site,
+  the names (an app's `domains`, which an admin types on the app's page,
+  Sharing, `ui/src/app/(app)/apps/public.tsx`, once it is public; strut's own
+  Public view tab writes the same list) and answers a listed host with that
+  app alone. The Caddyfile's last site,
   `https://` with no name, is every name that is none of the box's own: it
   is strut's, the `Host` kept. Its certificate is fetched ON DEMAND, at the
   first request for the name, and only after strut says a public app lists
   it (`on_demand_tls`'s `ask`, strut's open `GET /public/domain?domain=`,
   called on the box's network). So:
   - The owner does two things and an operator none: type the domain in,
-    and point its DNS at the box (an `A` record at the address `{HOST}`
-    has; a subdomain can be a `CNAME` to `{HOST}`). The first visit waits
-    while the certificate is fetched. Nothing in `.env` changes.
+    and point its DNS at the box with one record: a subdomain a `CNAME` to
+    `{HOST}`, which follows the box if its address changes; a registered
+    domain itself (`example.com`, `example.co.uk`: the public suffix list,
+    `tldts`) an `A` record at the address `{HOST}` has, since it cannot be a
+    `CNAME`. The app's page shows each domain's record under "How to point
+    a domain here", and whether the domain reaches the box now, by its
+    `CNAME` or its address (`ui/src/lib/domain-dns.ts`, looked up when the
+    page loads). The first visit waits while the certificate is fetched.
+    Nothing in `.env` changes.
   - A name nothing lists gets no certificate, whoever points it here, so
     its https never connects; its plain http is sent on to https like any
     other. Taking a domain off the app stops the next certificate, not the
@@ -232,6 +245,9 @@ checked".
 - `BIFROST_PLUGIN_ENFORCE_MACAROONS` and `BIFROST_PLUGIN_ENFORCE_BUDGETS` are
   fixed `true`: a call without a valid macaroon is a 401, one over a cap a
   402. `docs/mothership-spec.md` has the contract.
+- `HIVE_ORIGIN=https://${HOST}` (`http://` in `stack/dev.yml`): the one
+  page besides its own that may frame the dashboard (its
+  `frame-ancestors`), the box's own, in place of the image's default, Hive.
 - `BIFROST_IDENTITY_ISSUER=https://mothership.${HOST}` (`http://` in
   `stack/dev.yml`): the gateway is its own OIDC issuer. It keeps a P-256
   signing key in `/app/data/identity/` (so in the backup), serves
@@ -313,9 +329,12 @@ checked".
   strut reads it: an older strut ignores it and keeps the icon, where
   anything under `"jamie"` would stop it booting.
   `EXA_API_KEY` is optional (web search on a routed call; without it a routed
-  call has `web_fetch` only).
+  call has `web_fetch` only). A host that gives every box one key passes
+  it as `STADEUM_EXA_API_KEY`; a key saved in strut's secrets comes first.
 - `STRUT_PUBLIC_URL=https://strut.${HOST}`: the base of the links strut hands
   a caller outside its UI (MCP artifact links, `ui` deep links).
+- `STRUT_SIGN_IN_URL=https://${HOST}/strut`: where strut's own UI, opened
+  directly with no session, sends a person to sign in ("The frame", below).
 - Volumes: `strut-workspace` (runs, chats, artifacts, apps, the secret
   stores) and `strut-models` (`STRUT_MODEL_DIR`: the embedding model,
   fetched on first boot, and the speech models, fetched on first use: Kroko
@@ -375,6 +394,10 @@ checked".
   install as `STADEUM_STRUT_ARCHIVE_S3_*`, never asked, each taken only
   when given; a re-run keeps them, and `STADEUM_REPLACE` rotates the key.
   Strut reads them from the image that carries stakwork/strut#705 on.
+- `STRUT_PUBLIC_RUNS_MAX` (`.env`, 1000 when blank): the most public runs
+  (what the public view lets anyone start, a scanner app's title check
+  among them) in flight on the box at once; past it a launch is a 429 to
+  try again. Strut's own default is 10.
   A host that gives no key pair but mounts credentials as strut's `~/.aws`
   names their profile in `STRUT_ARCHIVE_S3_PROFILE` and leaves `default`
   out, so nothing else in strut's container (a package's AWS SDK, the
@@ -509,6 +532,16 @@ checked".
   strut mode (stakwork/sphinx#440) refuses `strut` and does not start, and
   a strut from before linked places (stakwork/strut#787) has none, so
   Peel finds no host ready.
+- **The tribe log.** Every message in the tribes it is in, not only the
+  `@jamie` ones, goes to strut a batch at a time, at most a minute behind
+  (`DAEMON_LOG=on`, set with the host key as `DAEMON_REPLY` is): one call
+  of the `stadeum/messages` package's `log` step a batch
+  (stakwork/strut-messages), which keeps each as a `Message` node in the
+  graph, linked to its sender's Person when they linked their account. A
+  box without that package refuses each batch, the daemon says so once in
+  its log, and the messages are not kept. A daemon from before its strut
+  log (stakwork/sphinx#456) refuses `DAEMON_LOG=on` beside
+  `DAEMON_REPLY=strut` and does not start.
 - **A workflow's post in a tribe.** A strut workflow posts in a linked
   tribe with its `place/post` step, run as any person linked to the box,
   in any tribe linked there: strut hands the post to the treasury on the
@@ -531,7 +564,10 @@ checked".
   token alone
   (`DAEMON_CALLBACK_URL=http://treasury:8095`; the daemon makes the token
   once and keeps it in `/data`). It connects out to its LSP (the image's
-  default, `broker.v2.sphinx.chat`), the tribes it joins, and strut.
+  default, `mqtt-broker.v2.sphinx.chat:8883`), the tribes it joins, and
+  strut. While it can't reach the LSP it restarts and is never healthy;
+  the box works without it, and the install only warns ("The install
+  takes turns with ops", below).
 - **What it calls.** strut, at `http://strut:3000` (`DAEMON_STRUT_URL`),
   with `STRUT_HOST_KEY` as `DAEMON_STRUT_KEY`, strut's `sphinx` host key:
   it hands strut's `support/receive` every DM, in order, a worker's file
@@ -583,6 +619,17 @@ checked".
   `wallet.jsonl` is appended as payments settle. Lose the volume and every
   snapshot of it, and the sats are gone. `scripts/backup-restore-e2e.sh`
   checks the account (`GET /me`'s public key) comes back.
+- **From an invite.** An LSP that requires invites (`INVITE_PRICE` on the
+  mixer, stakwork/sphinx#465) registers no new account without one, and
+  the treasury then never comes up: it waits 45 s for the registration,
+  logs `could not reach the LSP`, exits and starts again. `DAEMON_INVITE`,
+  a Sphinx invite link a host gives at install (`STADEUM_DAEMON_INVITE`),
+  is the one the account starts from: its LSP and its sats. The daemon
+  reads it only on the first start, the one that makes the account, so it
+  must be in `.env` before the treasury first starts; after that it is
+  ignored (`invite.ignored`). A host makes it ready first: an invite the
+  LSP has not yet taken the payment for fails the registration the same
+  way. Existing accounts, restores and moves need none.
 - **One container per account.** A second daemon on the same seed knocks
   the first off the broker, so a box restored from a backup must not run
   beside the box it came from. `scripts/install.sh`'s restore and the
@@ -608,6 +655,10 @@ checked".
 - `ghcr.io/stakwork/stadeum-ui:${STADEUM_IMAGE_TAG:-stable}`, built from
   `ui/`, port 3000, volume `/data` (`stadeum.db`), the `org` volume
   read-only. Healthcheck: `GET /api/health` (the database answers).
+- Stops at once: the image runs its migrations, then `exec`s node, and the
+  service runs under `init: true`. Before (2026-12-18) sh was PID 1 and
+  Docker's SIGTERM went unheard, so every stop, a nightly backup's among
+  them, waited the 2 minutes ops gives it and ended in a kill.
 - `STRUT_URL=http://strut:3000` (every API call) and
   `STRUT_PUBLIC_URL=https://strut.${HOST}` (the frame).
 - One strut client, `ui/src/lib/strut/client.ts`, with
@@ -906,13 +957,22 @@ checked".
   links (`GET /people/accounts`), each with Remove, a server action
   (`DELETE /people/accounts/:account`, which removes nothing that isn't
   theirs). Link Peel, a server action, gets a challenge naming them (`POST
-  /people/accounts/challenge`): strut's QR of its `peel://` link, the link
+  /people/accounts/challenge { role }`): strut's QR of its `peel://` link, the link
   itself to open or copy, and its expiry, ten minutes. While it waits the
   page reads `GET /api/me/sphinx` every 3 s, the person's links through the
   same client, until one newer than the challenge shows. A strut from before
   the routes answers 404, and the section isn't shown. `npm run fake-stack`
   takes its own challenge at `POST /strut/people/link` with any key, so the
   link is made without Peel.
+  - **The role.** `role` on the challenge is the person's role here, as
+    the frame's ticket sends it (`admin` or `member`). Strut keeps it on
+    the link, so an admin's Peel accepts what only an admin does
+    (stakwork/strut#1362; a strut from before ignores it). A role change
+    on the Members page, or removing the person, unlinks every account
+    linked to them (as them, best-effort, like the delegation), which ends
+    the token their Peel holds: after a role change they link Peel again
+    here. Admins who linked Peel before the role was sent link once more
+    to accept as one.
 - **The frame.** Per page load the server mints a sign-in ticket for the
   person (`POST /auth/ticket { actor, role }` → `{ ticket, expiresAt }`, good
   once for 60 s; `role` is the person's stadeum role, `admin` or `member`:
@@ -931,6 +991,10 @@ checked".
   session is shorter than stadeum's (12 hours), so a page left open
   outlives it: the framed page then posts `strut:signed-out`, and stadeum
   opens the frame again with a new ticket, where the person was.
+  `strut.${HOST}` opened directly, with no session, comes to `GET
+  /strut?next=<path>` (`ui/src/app/(app)/strut/route.ts`): the person signs
+  in here if they aren't, and goes back to `next` on strut, and no other
+  host, with a ticket in their role.
 - **Packages** (admins; `ui/src/app/(app)/packages/`, strut `specs/API.md`
   §16). Installed: each package, its version, apps, workflows, steps and
   Concepts (an item edited here is marked), and the secrets it requires
@@ -1040,9 +1104,15 @@ checked".
   `plans/index-listing.md`). What the box publishes, on its own page beside
   Apps and Packages; Packages keeps what the box takes from others. At the
   top, the box's **publisher name**, the first part of every package it
-  lists, in a field an admin saves (`PUT /publisher { name }`,
-  `nameBox`). With none saved the field holds the name the first listing
-  would save: the first segment most of the box's packages share. The name
+  lists and of everything made here that has a name of its own
+  (`peel/contract-review`), in a field an admin saves (`PUT /publisher
+  { name }`, `nameBox`). A box has one from its first minutes: its own
+  name, the first part of its address (`peel` for peel.stadeum.ai, made to
+  fit strut's rule), which upkeep gives a box whose strut has none, a new
+  one or one set up before (`ui/src/lib/publisher-name.ts`). It never
+  changes a name strut has. Until upkeep has run, or on a box with no name
+  to give (`localhost`, an IP address), the field holds the name the first
+  listing would save: the first segment most of the box's packages share. The name
   stays as it is while an index lists the box under it or holds its
   request, since the row would be left on the index under the old name:
   Take off, or Withdraw, comes first. A name none of the box's packages
@@ -1225,6 +1295,8 @@ key is.
 | GET | `/api/ops/settings` | The window, updates on or off, the destination (decrypted), the admin's open requests (check, update, back up now, and `confirm` with the image references an admin agreed to), the window last run, and the images that failed their health check |
 | PUT | `/api/ops/status` | What ops is doing, every service's running image (with the digests it was pulled as) and, for one on a channel, what its registry said the tag names (`latest`: when, the digest, whether it runs, a newer one's commit and build time, or why the check failed), the release that runs and what the channel's would change (files, pins, what holds it), the newest snapshots, and the requests it answered |
 | POST | `/api/ops/history` | What it did: an update (with each image's from and to), a rollback, a backup (its snapshot), a restore |
+| POST | `/api/ops/update` | An Update now from the command line (`ops update`): the open one, or a new one; its id |
+| GET | `/api/ops/update?id=` | Where that Update now stands, as the Updates page follows it: waiting, the phase ops reports, or what came of it (updated, nothing to update, nothing updated, rolled back, held back, failed) with the history's words |
 
 Caddy answers `/api/ops/*` with 404: the routes are for the box's network
 only.
@@ -1235,6 +1307,16 @@ then the updates, held back if tonight's backup failed: strut's group, then
 stadeum's release. stadeum-ui keeps the window last run, so a restarted ops
 does not run it twice. While a release is being applied (the one-off below
 runs), the loop keeps still.
+
+**Stopped** (`docker stop`, as the install does, below), ops finishes the
+update (with its rollback) or the backup under way and starts nothing more:
+not the updates after a backup, not a release's hand-over, nor an open
+request. Each update it leaves is said in the history as skipped; a release
+waits for the next update, and an Upgrade Neo4j stopped after its backup
+for the admin to confirm it again. Idle, it goes at once. The service's
+`stop_grace_period` (10 minutes) bounds the wait, and Docker kills it after.
+It runs under `init: true`, so node is not PID 1: a stop that comes before
+its handler is set ends it, rather than going unheard until the kill.
 
 **What the channels name** (`ops/src/registry.ts`, `lookUp` in
 `ops/src/update.ts`): every 10 minutes, on Check now, and after an update,
@@ -1272,6 +1354,20 @@ registries said, and when. ops marks an update done before it hands a
 release over, and says so (updating) until the ops it brings has recorded
 the release's outcome and gone idle, so the page follows the release too,
 across stadeum-ui's own restart.
+
+**`ops update`**, from the command line (`docker exec` in ops's container),
+is the same Update now: it files
+the request through `/api/ops/update` and follows it as the page does,
+never updating beside the loop, where two composes would work one stack.
+It prints the request's id (`update asked: <id>`), each phase, then what
+came of it (`update ended: <outcome>`, and the history's words), and exits
+0 when updated or nothing was to update, 1 when it failed, rolled back or
+updated nothing, 3 when held back for the admin. A release replaces ops's
+container, and a command run in it with it: `ops update <id>`, in the new
+one, follows that request on and asks nothing. `ops update-now` is the
+same under a name an ops from before this refuses (unknown command, exit
+2) rather than updating beside its loop: stadeum-fleet's Update all runs
+that one.
 
 **An update** of a group that follows a channel (strut's):
 
@@ -1450,6 +1546,35 @@ that the release the box's ops runs, so running it again writes back what
 ops last put in place instead of fighting it. A checkout would be a second
 source of the same files, one that `git pull` and ops would both write.
 
+**The install takes turns with ops** (`quiet_ops`, `scripts/install.sh`).
+Both drive compose on the same stack, and two at once break it: an Update
+now once handed a release to its one-off while a host ran the install
+again, both recreated stadeum-ui, the install's `up` stopped on Docker's
+"removal of container … is already in progress", and the box was left with
+its services created but not started. So before the install writes the
+stack files, it:
+
+1. waits for any one-off ops container (`compose run`: a release's
+   hand-over, or a command someone ran) to end;
+2. stops the ops service, which finishes what it is doing first (above);
+3. looks again, since a hand-over brings up a new ops;
+4. removes what a compose up cut short left: the container it was
+   recreating, under a temporary name (`<12 hex>_stadeum-strut-1`), made and
+   never started. The next up takes it for the service and fails on it
+   ("has no healthcheck configured"), so a run after an interrupted one
+   would not recover by itself.
+
+It writes the files, `.env` and, on a restore, the volumes, then brings the
+rest of the stack up and ops last, so ops's first pass starts no update or
+backup while the install's `up` still waits for health. A treasury that
+is the only service not healthy, as while it can't reach its LSP, is a
+warning: the rest is waited for again without it and the run goes on, so a
+host's re-run (new answers, a move) still lands on a box whose wallet is
+down. Anything else not healthy stops the run. A run that ends
+before that (DNS not pointing here yet, a restore refused, a prepare) starts
+the ops it stopped again. An ops from before this has no handler for the
+stop: Docker kills it after 10 s, as compose itself would.
+
 **Answers replaced** (`STADEUM_REPLACE`). Run again, `scripts/install.sh`
 keeps every value `.env` has: a given answer fills only what is missing. A
 host that gives every box the same answers (its sign-in clients, the
@@ -1468,8 +1593,9 @@ curl -fsSL https://raw.githubusercontent.com/stakwork/stadeum/main/scripts/insta
   asked for. A name the run takes no answer for (not an answer at all, or
   a client secret on a box without that client's ID) stops it before the
   stack starts.
-- The run ends in `compose up -d --wait`, as every run does, so the
-  containers whose settings changed are recreated with them.
+- The run ends in `compose up -d --wait` (the rest of the stack, then ops),
+  as every run does, so the containers whose settings changed are
+  recreated with them.
 
 `scripts/install-test.sh` runs the install's settings step on a box's
 `.env`: a re-run keeps every value, and `STADEUM_REPLACE` changes the ones

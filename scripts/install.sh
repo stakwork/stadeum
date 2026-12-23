@@ -34,10 +34,13 @@
 # last when it is there, and .env; neither is ever written by a release.
 #
 # Re-running it is safe: it writes back the stack files of the release that
-# runs, and starts the stack again with the same .env. It never changes a
-# value .env has, unless STADEUM_REPLACE names it (below), and never re-pulls
-# an image the box has: ops moves those in its nightly window, with a health
-# check and a rollback. A Neo4j version change waits for a yes on the terminal.
+# runs, and starts the stack again with the same .env. It never runs compose
+# beside ops: it waits for a release ops is applying, and stops ops (which
+# finishes an update or a backup first) until the stack is up again. It
+# never changes a value .env has, unless STADEUM_REPLACE names it (below),
+# and never re-pulls an image the box has: ops moves those in its nightly
+# window, with a health check and a rollback. A Neo4j version change waits
+# for a yes on the terminal.
 #
 # Restore onto a new box: save the Backups page's restore kit on it, then
 #
@@ -92,6 +95,10 @@
 #   STADEUM_PODS_URL, STADEUM_PODS_TOKEN (optional, never asked: a host that
 #                             runs a pods service gives the box its tenant;
 #                             plans/pods.md)
+#   STADEUM_DAEMON_INVITE     optional, never asked: a Sphinx invite a host
+#                             gives, which the treasury's new account starts
+#                             from: an LSP that requires one registers no new
+#                             account without it (.env.example)
 #   STADEUM_CONNECT_GITHUB_CLIENT_ID, STADEUM_CONNECT_GITHUB_CLIENT_SECRET,
 #   STADEUM_CONNECT_GITHUB_SLUG (optional, never asked: a GitHub App a host
 #                             gives, for people to connect GitHub; its
@@ -115,6 +122,8 @@
 #                             { provider, key, url? } (.env.example)
 #   STADEUM_SHARED_MODEL_PROVIDERS  the same, for a key the host gives every
 #                             box beside each box's own (.env.example)
+#   STADEUM_EXA_API_KEY       optional, never asked: an Exa key a host gives,
+#                             for strut's web search (.env.example)
 #   STADEUM_REPLACE           the answers above, space-separated, whose values
 #                             replace what .env has on a re-run, each by its
 #                             .env name or its STADEUM_ name (e.g.
@@ -210,6 +219,61 @@ install_docker() {
   fi
   docker info >/dev/null 2>&1 || die "Docker is installed but its daemon does not answer (systemctl status docker)."
   say "Docker $(docker version --format '{{.Server.Version}}'), compose $(docker compose version --short)"
+}
+
+# --- ops ---
+
+# ops, the box's upkeep, drives compose itself: an update, a backup, a
+# release's hand-over (docs/stack-spec.md, "ops"). Two composes on one stack
+# break it, so this writes the stack files and runs compose only while ops
+# is stopped: it waits for any one-off ops container (a release being
+# applied) to end, then stops the ops service, which first finishes what it
+# is doing (its stop_grace_period). start() brings ops up last; a run that
+# ends before that starts again the ops it stopped.
+ops_containers() {
+  docker ps --format '{{.Names}}' --filter label=com.docker.compose.project=stadeum \
+    --filter label=com.docker.compose.service=ops --filter "label=com.docker.compose.oneoff=$1"
+}
+
+quiet_ops() {
+  local oneoff ops
+  while :; do
+    oneoff=$(ops_containers True)
+    if [ -n "$oneoff" ]; then
+      say "waiting for ${oneoff//$'\n'/ } to end: ops is applying a release, or a command someone ran"
+      # shellcheck disable=SC2086 # one name a line
+      docker wait $oneoff >/dev/null 2>&1 || sleep 5
+      continue
+    fi
+    ops=$(ops_containers False)
+    [ -n "$ops" ] || return 0
+    say "stopping ops while this runs: it finishes what it is doing first"
+    STOPPED_OPS=$ops
+    # shellcheck disable=SC2086
+    docker stop $ops >/dev/null || die "could not stop ops ($ops)"
+  done
+}
+
+# A compose up cut short (another compose beside it, or killed) can leave
+# the container it was recreating under a temporary name, `<12 hex>_<name>`,
+# made and never started. The next up takes it for the service and fails on
+# it, and put_release could take one for ops, so they go. Only once ops is
+# stopped: its own up makes one for a moment.
+clear_leftovers() {
+  local c
+  for c in $(docker ps -a --format '{{.Names}}' --filter label=com.docker.compose.project=stadeum --filter status=created |
+    grep -E '^[0-9a-f]{12}_' || true); do
+    say "removing $c, left by a compose up that was cut short"
+    docker rm "$c" >/dev/null || die "could not remove $c"
+  done
+}
+
+# On the way out: the ops quiet_ops stopped runs again, unless start() has
+# brought it up already.
+restart_ops() {
+  [ -n "${STOPPED_OPS:-}" ] || return 0
+  # shellcheck disable=SC2086
+  docker start $STOPPED_OPS >/dev/null 2>&1 || say "ops did not start again: $(compose_cmd) up -d ops"
 }
 
 # --- The release ---
@@ -417,6 +481,17 @@ check_admin_email() {
   check_email
 }
 
+check_admin_peel_pubkey() {
+  [ -z "$ANSWER" ] && return 0
+  ANSWER=${ANSWER,,}
+  if [[ $ANSWER =~ ^(0[23][0-9a-f]{64})(_0[23][0-9a-f]{64}_[0-9]+)?$ ]]; then
+    ANSWER=${BASH_REMATCH[1]}
+    return 0
+  fi
+  note "a 66-hex compressed Peel pubkey (starts with 02 or 03) or full Sphinx address"
+  return 1
+}
+
 # A JSON list: stadeum-ui reads each entry, and logs any it can't use.
 check_model_providers() {
   [[ $ANSWER == \[*\] ]] && return 0
@@ -441,6 +516,14 @@ check_microsoft_id() {
 check_pods_url() {
   [[ $ANSWER =~ ^https://[a-z0-9.-]+$ ]] && return 0
   note "an https origin, e.g. https://pods.example.com"
+  return 1
+}
+
+# A Sphinx invite link; the daemon reads the rest of it.
+check_daemon_invite() {
+  local link='^sphinx\.chat://\?action=i&[^[:space:]]+$'
+  [[ $ANSWER =~ $link ]] && return 0
+  note "a Sphinx invite link, sphinx.chat://?action=i&…"
   return 1
 }
 
@@ -549,13 +632,16 @@ configure() {
     provider Google check_google_id AUTH_GOOGLE_ID AUTH_GOOGLE_SECRET
     provider Microsoft check_microsoft_id AUTH_MICROSOFT_ENTRA_ID_ID AUTH_MICROSOFT_ENTRA_ID_SECRET AUTH_MICROSOFT_ENTRA_ID_ISSUER
     [ -z "$(signin_ids)" ] || break
-    [ "$TTY" = 1 ] || die "no sign-in provider: pass STADEUM_AUTH_GOOGLE_ID and STADEUM_AUTH_GOOGLE_SECRET, or Microsoft's STADEUM_AUTH_MICROSOFT_ENTRA_ID_*."
+    [ -z "${STADEUM_ADMIN_PEEL_PUBKEY:-}" ] && [ -z "$(env_get STADEUM_ADMIN_PEEL_PUBKEY)" ] || break
+    [ "$TTY" = 1 ] || die "no sign-in provider: pass STADEUM_AUTH_GOOGLE_ID and STADEUM_AUTH_GOOGLE_SECRET, Microsoft's STADEUM_AUTH_MICROSOFT_ENTRA_ID_*, or STADEUM_ADMIN_PEEL_PUBKEY."
     note "one sign-in provider is needed: a server has no other way in"
   done
   optional STADEUM_ADMIN_EMAIL "The first admin's email (Enter: whoever signs in first becomes admin)" check_admin_email
+  optional STADEUM_ADMIN_PEEL_PUBKEY "The first admin's Peel pubkey or Sphinx address (Enter to skip)" check_admin_peel_pubkey
   optional STADEUM_ORG_NAME "Your organisation's name, shown beside the logo (Enter: the first part of the address)" any
   [ -z "${STADEUM_MODEL_PROVIDERS:-}" ] || setting STADEUM_MODEL_PROVIDERS "Model providers" check_model_providers secret
   [ -z "${STADEUM_SHARED_MODEL_PROVIDERS:-}" ] || setting STADEUM_SHARED_MODEL_PROVIDERS "Shared model providers" check_model_providers secret
+  [ -z "${STADEUM_EXA_API_KEY:-}" ] || setting EXA_API_KEY "Exa API key" any secret
   # Calls: the LiveKit server's keys. Without them the box runs with calls off.
   optional LIVEKIT_URL "LiveKit server for calls (Enter for wss://livekit.sphinx.chat)" any
   optional LIVEKIT_API_KEY "LiveKit API key for calls (Enter to skip: calls stay off)" any
@@ -574,6 +660,9 @@ configure() {
   # (plans/pods.md). Each taken only when given.
   [ -z "${STADEUM_PODS_URL:-}" ] || setting PODS_URL "Pods service" check_pods_url
   [ -z "${STADEUM_PODS_TOKEN:-}" ] || setting PODS_TOKEN "Pods token" any secret
+  # The invite the treasury's new account starts from, a host's: taken only
+  # when given.
+  [ -z "${STADEUM_DAEMON_INVITE:-}" ] || setting DAEMON_INVITE "Treasury invite" check_daemon_invite secret
   # GitHub for the connect seam: a GitHub App a host gives, taken only when
   # given, its client secret with its client ID.
   [ -z "${STADEUM_CONNECT_GITHUB_CLIENT_ID:-}" ] || setting CONNECT_GITHUB_CLIENT_ID "GitHub App client ID" check_github_client_id
@@ -786,12 +875,34 @@ prepare() {
 }
 
 start() {
+  local rest
   step "Stack"
   pull_images
   neo4j_guard
   say "starting: the first start seeds the graph and fetches strut's models, a few minutes"
-  compose up -d --wait ||
+  # ops last: its first pass must not start an update or a backup while
+  # this up still waits for the rest.
+  rest=$(compose config --services | grep -vx ops) || die "the compose files do not read (above)"
+  # shellcheck disable=SC2086 # one service a line
+  compose up -d --wait $rest || without_treasury "$rest"
+  compose up -d --wait ops || die "ops did not start. See: $(compose_cmd) logs ops"
+  STOPPED_OPS=""
+}
+
+# The treasury connects out to its LSP. While it can't reach it, it restarts
+# and is never healthy, and the rest of the box works without it: only the
+# wallet, Support and @jamie in tribes are down. So that alone is a warning,
+# and a host's re-run (new answers, a move) still lands (2026-12-21, when
+# the LSP was closed to the boxes). Anything else unhealthy stops the install.
+without_treasury() {
+  local others
+  others=$(grep -vx treasury <<<"$1") || true
+  # shellcheck disable=SC2086 # one service a line
+  if [ "$others" = "$1" ] || ! compose up -d --wait $others; then
     die "the stack did not come up healthy. See: $(compose_cmd) ps (then … logs <service>)"
+  fi
+  [ "$(compose ps --format '{{.Health}}' treasury)" = healthy ] ||
+    say "warning: the treasury (the wallet, Support, @jamie in tribes) is not up, most likely because its LSP can't be reached. Everything else is. See: $(compose_cmd) logs treasury"
 }
 
 # Caddy on this machine answers NAME with a trusted certificate.
@@ -835,8 +946,13 @@ finish() {
   say "  Keep ports 80 and 443 (TCP, and 443 UDP) open to the internet, in the cloud's"
   say "  firewall or security group: Caddy renews the certificates through them."
   admin=$(env_get STADEUM_ADMIN_EMAIL)
-  if [ -n "$admin" ]; then
+  admin_peel=$(env_get STADEUM_ADMIN_PEEL_PUBKEY)
+  if [ -n "$admin" ] && [ -n "$admin_peel" ]; then
+    say "  Sign in as $admin (or with Peel pubkey ${admin_peel:0:8}…${admin_peel: -6}): that person becomes admin."
+  elif [ -n "$admin" ]; then
     say "  Sign in as $admin: that person becomes admin, and nobody else can."
+  elif [ -n "$admin_peel" ]; then
+    say "  Sign in with Peel (${admin_peel:0:8}…${admin_peel: -6}): that person is bootstrapped as admin."
   else
     say "  Sign in first: the first person to sign in becomes admin."
   fi
@@ -868,6 +984,10 @@ main() {
     die "STADEUM_PREPARE and STADEUM_RESTORE together: a restore starts stadeum. Prepare first, then run again with STADEUM_RESTORE alone."
   fi
   install_docker
+  trap restart_ops EXIT
+  trap 'exit 130' INT TERM
+  quiet_ops
+  clear_leftovers
   put_release
   if [ "${STADEUM_PREPARE:-}" = 1 ]; then
     prepare

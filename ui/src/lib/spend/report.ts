@@ -99,7 +99,8 @@ export interface PersonRow {
 interface Person {
   id: string;
   name: string | null;
-  email: string;
+  email: string | null;
+  peelPubkey?: string | null;
   actor: string;
   spendLimitUsd?: number | null;
   customerId: string | null;
@@ -123,8 +124,8 @@ export function personRows(people: Person[], spend: UserSpendRow[], customers: B
     const share = limit !== null && used !== null && limit > 0 ? used / limit : 0;
     return {
       userId: p.id,
-      name: p.name || p.email,
-      email: p.email,
+      name: p.name || p.email || (p.peelPubkey ? `${p.peelPubkey.slice(0, 8)}…${p.peelPubkey.slice(-6)}` : p.actor),
+      email: p.email ?? "",
       spent: s?.total_cost ?? 0,
       tokens: s?.total_tokens ?? 0,
       limit,

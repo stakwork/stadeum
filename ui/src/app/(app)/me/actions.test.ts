@@ -6,7 +6,9 @@ import { accountChallenge, listAccounts } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 // Who is signed in: the session's person is the only one the page and its actions act as.
-const who = vi.hoisted(() => ({ user: null as null | { id: string; name: string | null; email: string; role: string; actor: string } }));
+const who = vi.hoisted(() => ({
+  user: null as null | { id: string; name: string | null; email: string | null; peelPubkey?: string | null; role: string; actor: string },
+}));
 vi.mock("@/lib/session", () => ({ requireUser: async () => who.user, currentUser: async () => who.user }));
 vi.mock("@/auth", () => ({ auth: async () => null, signOut: async () => undefined }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
@@ -44,7 +46,7 @@ afterEach(() => {
 
 /** Peel links `key` to `actor`, through a challenge strut minted for them. */
 async function linked(actor: string, key: string, name?: string) {
-  expect(await fake.peelLink((await accountChallenge(actor)).challenge, key, name)).toBe(200);
+  expect(await fake.peelLink((await accountChallenge(actor, "member")).challenge, key, name)).toBe(200);
 }
 
 const form = (fields: Record<string, string>) => {
@@ -64,6 +66,13 @@ describe("Link Peel", () => {
     expect(await fake.peelLink(offer!.challenge, KEY_A)).toBe(200);
     expect(await listAccounts(ADA.actor)).toHaveLength(1);
     expect(await listAccounts(BEN.actor)).toEqual([]);
+  });
+
+  it("names the person's role, so strut keeps it on the link: an admin's for an admin, a member's for a member", async () => {
+    who.user = { ...ADA, role: "admin" };
+    expect(fake.state.linkChallenges.get((await linkPeel()).offer!.challenge)?.role).toBe("admin");
+    who.user = ADA;
+    expect(fake.state.linkChallenges.get((await linkPeel()).offer!.challenge)?.role).toBe("member");
   });
 
   it("says why when strut gives no challenge, and never throws", async () => {
@@ -92,9 +101,24 @@ describe("Remove", () => {
     fake.state.down.strut = true;
     await removeAccount(form({ account: `sphinx:${KEY_A}` }));
   });
+
+  it("blocks unlinking the last Peel link for a Peel-only user, but allows it when they have a second Peel link", async () => {
+    const PEEL_ONLY = { id: "u-peel", name: "Peel User", email: null, peelPubkey: KEY_A, role: "member", actor: "peel-02a1a1a1-u-peel" };
+    who.user = PEEL_ONLY;
+    await linked(PEEL_ONLY.actor, KEY_A);
+
+    // Last Peel link with no email: blocked.
+    await removeAccount(form({ account: `sphinx:${KEY_A}` }));
+    expect(await listAccounts(PEEL_ONLY.actor)).toHaveLength(1);
+
+    // With a second Peel link, unlinking one is allowed.
+    await linked(PEEL_ONLY.actor, KEY_B);
+    await removeAccount(form({ account: `sphinx:${KEY_B}` }));
+    expect(await listAccounts(PEEL_ONLY.actor)).toHaveLength(1);
+  });
 });
 
-describe("the Sphinx section", () => {
+describe("the Peel section", () => {
   const page = async () => renderToStaticMarkup(await MePage());
 
   it("sits between Profile and AI access, and lists the person's own links alone", async () => {
@@ -103,9 +127,10 @@ describe("the Sphinx section", () => {
     const html = await page();
     const at = (id: string) => html.indexOf(`id="${id}"`);
     expect(at("profile")).toBeGreaterThan(-1);
-    expect(at("sphinx")).toBeGreaterThan(at("profile"));
-    expect(at("access")).toBeGreaterThan(at("sphinx"));
-    expect(html).toContain('aria-labelledby="sphinx"');
+    expect(at("peel")).toBeGreaterThan(at("profile"));
+    expect(at("access")).toBeGreaterThan(at("peel"));
+    expect(html).toContain('aria-labelledby="peel"');
+    expect(html).toContain(">Peel<");
     expect(html).toContain("Ada’s phone");
     expect(html).toContain(`${KEY_A.slice(0, 8)}…${KEY_A.slice(-6)}`);
     expect(html).toContain(`value="sphinx:${KEY_A}"`);
@@ -123,7 +148,7 @@ describe("the Sphinx section", () => {
   it("is hidden on a strut from before the routes (404)", async () => {
     fake.state.accountsMissing = true;
     const html = await page();
-    expect(html).not.toContain('id="sphinx"');
+    expect(html).not.toContain('id="peel"');
     expect(html).toContain('id="profile"');
     expect(html).toContain('id="access"');
   });
@@ -131,7 +156,7 @@ describe("the Sphinx section", () => {
   it("says strut isn't answering when the links can't be read", async () => {
     fake.state.down.strut = true;
     const html = await page();
-    expect(html).toContain('id="sphinx"');
+    expect(html).toContain('id="peel"');
     expect(html).toContain("Strut isn’t answering, so your links can’t be shown.");
     expect(html).not.toContain(">Link Peel<");
   });

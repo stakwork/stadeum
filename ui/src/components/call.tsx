@@ -240,7 +240,7 @@ export function CallRailCard({ compact }: { compact?: boolean }) {
           <span aria-hidden className="size-[7px] rounded-full bg-ok" />
           {clock ?? "Call"}
         </Link>
-        <button type="button" onClick={call.hangUp} aria-label="Hang up" className="grid size-9 place-items-center rounded-full text-danger hover:bg-raised">
+        <button type="button" onClick={call.hangUp} aria-label="Hang up" className="grid size-9 place-items-center rounded-full text-warn hover:bg-raised">
           <HangUpIcon />
         </button>
       </div>

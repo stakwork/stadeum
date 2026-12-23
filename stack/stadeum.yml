@@ -160,9 +160,9 @@ services:
     depends_on:
       redis: { condition: service_healthy }
       neo4j: { condition: service_healthy }
-    # strut and stadeum-ui call it on the network. Outside the box, only its
-    # providers' endpoints are reachable, at mothership.HOST (the
-    # Caddyfile), with a grant's key.
+    # strut and stadeum-ui call it on the network. Outside the box, at
+    # mothership.HOST (the Caddyfile): its providers' endpoints, with a
+    # grant's key, and its dashboard, for an admin stadeum-ui signs in.
     # Do NOT set APP_PORT/APP_HOST: the wrapper (PID 1) listens on 8181 and
     # runs bifrost-http on 127.0.0.1:8080.
     environment:
@@ -193,6 +193,9 @@ services:
       # public half at mothership.HOST/.well-known/ (the Caddyfile). Unused
       # until an admin connects Anthropic that way on the Models page.
       BIFROST_IDENTITY_ISSUER: https://mothership.${HOST}
+      # Who may put its dashboard in a frame: itself and the box's own
+      # pages, never Hive (the image's default).
+      HIVE_ORIGIN: https://${HOST}
     volumes:
       - bifrost:/app/data
     # Healthcheck is baked into the image (wget :8181/health).
@@ -281,6 +284,10 @@ services:
       STRUT_MOTHERSHIP_GRANTS_URL: http://stadeum-ui:3000/api/mothership/keys
       STRUT_MOTHERSHIP_GRANTS_TOKEN: ${STRUT_MOTHERSHIP_GRANTS_TOKEN:-${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}}
       STRUT_PUBLIC_URL: https://strut.${HOST}
+      # Where a person who opens strut.HOST itself signs in: stadeum-ui,
+      # which sends them back with a ticket. Without it strut asks for the
+      # key, which nobody has. A strut from before this ignores it.
+      STRUT_SIGN_IN_URL: https://${HOST}/strut
       # Optional: web search when a call is routed through the gateway.
       EXA_API_KEY: ${EXA_API_KEY:-}
       # The org's model (docs/models.md). Strut's shipped workflows (job,
@@ -290,7 +297,7 @@ services:
       # until stadeum-ui first sets it. The file's `jamieConnect: false`
       # hides Jamie's Connect: people link Peel on stadeum's Account page.
       STRUT_HOST_CONFIG: /config/host-config.json
-      STRUT_DEFAULT_MODEL: anthropic/claude-sonnet-5-5
+      STRUT_DEFAULT_MODEL: google/gemini-4-neon
       # Calls: strut hands each person's call (`POST /voice/calls`) to the
       # voice service, with the secret the two share. Set only when calls
       # can work (LiveKit's keys and the token in .env); unset, strut
@@ -350,6 +357,10 @@ services:
       STRUT_ARCHIVE_S3_PROFILE: ${STRUT_ARCHIVE_S3_PROFILE:-}
       STRUT_ARCHIVE_S3_ACCESS_KEY_ID: ${STRUT_ARCHIVE_S3_ACCESS_KEY_ID:-}
       STRUT_ARCHIVE_S3_SECRET_ACCESS_KEY: ${STRUT_ARCHIVE_S3_SECRET_ACCESS_KEY:-}
+      # The most runs that anyone may start (the public view's, such as a
+      # scanner app's title check) run at once on this box. Strut's own
+      # default is 10, too few for a team of workers.
+      STRUT_PUBLIC_RUNS_MAX: ${STRUT_PUBLIC_RUNS_MAX:-1000}
     volumes:
       - strut-workspace:/data/workspace
       - strut-models:/data/models
@@ -448,6 +459,9 @@ services:
       DAEMON_PAY_TOKEN: ${DAEMON_PAY_TOKEN:-}
       # Optional: Support's DM routes. Without it the wallet runs as before.
       DAEMON_MESSAGE_TOKEN: ${DAEMON_MESSAGE_TOKEN:-}
+      # The invite the account starts from (.env.example): read on the
+      # first start, which makes the account, and ignored after it.
+      DAEMON_INVITE: ${DAEMON_INVITE:-}
       # The name workers see on the contact their invite gave them: the
       # org's name and "Support" ("Stakwork Support"), plain "Support"
       # with no STADEUM_ORG_NAME. A worker in two boxes tells them apart.
@@ -469,6 +483,16 @@ services:
       # refuses `strut` and does not start: a TREASURY_TAG pin older than
       # that must move first.
       DAEMON_REPLY: ${STRUT_HOST_KEY:+strut}
+      # The tribe log: every message in the tribes it is in, a batch at a
+      # time (at most a minute behind), to strut's stadeum/messages/log, which
+      # keeps each as a Message in the graph (stakwork/strut-messages). With
+      # the host key alone, as DAEMON_REPLY; empty is off. A box without
+      # that package refuses each batch, the daemon says so once, and the
+      # messages are not kept. A daemon from before its strut log
+      # (stakwork/sphinx#456) refuses DAEMON_LOG=on beside DAEMON_REPLY=strut
+      # and does not start: `stable` or a TREASURY_TAG pin older than that
+      # must move first.
+      DAEMON_LOG: ${STRUT_HOST_KEY:+on}
       DAEMON_CALLBACK_URL: http://treasury:8095
       # "Jamie" in tribes, mentioned as @jamie; DMs keep DAEMON_ALIAS.
       DAEMON_TRIBE_ALIAS: Jamie
@@ -530,6 +554,8 @@ services:
     labels:
       stadeum.ops.update: stadeum
       stadeum.ops.backup: stop
+    # tini as PID 1, so a stop reaches node at once (the image execs node).
+    init: true
     depends_on:
       strut: { condition: service_healthy }
       bifrost: { condition: service_healthy }
@@ -576,6 +602,7 @@ services:
       STADEUM_DEV_LOGIN: ${STADEUM_DEV_LOGIN:-}
       STADEUM_ALLOWED_DOMAINS: ${STADEUM_ALLOWED_DOMAINS:-}
       STADEUM_ADMIN_EMAIL: ${STADEUM_ADMIN_EMAIL:-}
+      STADEUM_ADMIN_PEEL_PUBKEY: ${STADEUM_ADMIN_PEEL_PUBKEY:-}
       # Model providers the box's host gives (docs/models.md): stadeum-ui
       # alone holds them, and writes them to the gateway.
       STADEUM_MODEL_PROVIDERS: ${STADEUM_MODEL_PROVIDERS:-}
@@ -610,6 +637,12 @@ services:
     image: ghcr.io/stakwork/stadeum-ops:${STADEUM_IMAGE_TAG:-stable}
     labels:
       stadeum.ops.update: stadeum
+    # Stopped (scripts/install.sh stops it before its own compose), ops
+    # finishes the update or backup under way and starts nothing more. Idle,
+    # it goes at once. Past this, Docker kills it. init: node is not PID 1,
+    # so a stop before its handler is set ends it rather than going unheard.
+    stop_grace_period: 10m
+    init: true
     environment:
       # Its key to stadeum-ui's /api/ops/*, and strut's admin key for
       # strut's /health.

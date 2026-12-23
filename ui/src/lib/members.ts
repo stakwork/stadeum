@@ -1,6 +1,7 @@
 import type { User } from "@prisma/client";
 
 import { db } from "@/lib/db";
+import { personLabel } from "@/lib/peel-key";
 import type { Role } from "@/lib/roles";
 
 /**
@@ -12,20 +13,22 @@ import type { Role } from "@/lib/roles";
 
 export type MemberChange = { ok: true } | { ok: false; reason: "self" | "not-found" | "last-admin" };
 
-export async function setRole(me: Pick<User, "id">, id: string, role: Role): Promise<MemberChange> {
+/** Sets the person's role; returns them, as they were, only when it changed, so the caller can clean up elsewhere. */
+export async function setRole(me: Pick<User, "id">, id: string, role: Role): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };
   return db.$transaction(async (tx) => {
     const target = await tx.user.findUnique({ where: { id } });
     if (!target) return { ok: false, reason: "not-found" } as const;
-    if (target.role === "admin" && role !== "admin" && (await tx.user.count({ where: { role: "admin" } })) <= 1) {
+    if (target.role === role) return { ok: true } as const;
+    if (target.role === "admin" && (await tx.user.count({ where: { role: "admin" } })) <= 1) {
       return { ok: false, reason: "last-admin" } as const;
     }
     await tx.user.update({ where: { id }, data: { role } });
-    return { ok: true } as const;
+    return { ok: true, user: target } as const;
   });
 }
 
-/** Removes the person, any invite for their email and any password link; returns them so the caller can clean up elsewhere. */
+/** Removes the person, any invite for their email or Peel pubkey, and any password link; returns them so the caller can clean up elsewhere. */
 export async function removeUser(me: Pick<User, "id">, id: string): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };
   return db.$transaction(async (tx) => {
@@ -34,17 +37,25 @@ export async function removeUser(me: Pick<User, "id">, id: string): Promise<Memb
     if (target.role === "admin" && (await tx.user.count({ where: { role: "admin" } })) <= 1) {
       return { ok: false, reason: "last-admin" } as const;
     }
-    await tx.invite.deleteMany({ where: { email: target.email } });
-    await tx.passwordLink.deleteMany({ where: { email: target.email } });
+    if (target.email) {
+      await tx.invite.deleteMany({ where: { email: target.email } });
+      await tx.passwordLink.deleteMany({ where: { email: target.email } });
+    }
+    if (target.peelPubkey) {
+      await tx.invite.deleteMany({ where: { peelPubkey: target.peelPubkey } });
+    }
     await tx.user.delete({ where: { id } });
     return { ok: true, user: target } as const;
   });
 }
 
-/** Each actor strut names, as a person here reads it: their name, else their email. An actor nobody here has is left out. */
+/** Each actor strut names, as a person here reads it: their name, else email, else short Peel pubkey. An actor nobody here has is left out. */
 export async function namesOf(actors: Iterable<string | undefined>): Promise<Map<string, string>> {
   const wanted = [...new Set([...actors].filter((a): a is string => !!a))];
   if (!wanted.length) return new Map();
-  const people = await db.user.findMany({ where: { actor: { in: wanted } }, select: { actor: true, name: true, email: true } });
-  return new Map(people.map((p) => [p.actor, p.name || p.email]));
+  const people = await db.user.findMany({
+    where: { actor: { in: wanted } },
+    select: { actor: true, name: true, email: true, peelPubkey: true },
+  });
+  return new Map(people.map((p) => [p.actor, personLabel(p)]));
 }

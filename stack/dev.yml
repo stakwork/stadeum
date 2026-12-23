@@ -20,6 +20,7 @@ services:
   strut:
     environment:
       STRUT_PUBLIC_URL: http://strut.${HOST}
+      STRUT_SIGN_IN_URL: http://${HOST}/strut
 
   voice:
     environment:
@@ -34,6 +35,7 @@ services:
   bifrost:
     environment:
       BIFROST_IDENTITY_ISSUER: http://mothership.${HOST}
+      HIVE_ORIGIN: http://${HOST}
 
   # Built from this checkout. ops never pulls a service that has a build,
   # so locally it moves strut and strut-browser only, and an ops built here

@@ -1,7 +1,7 @@
 import type { Tone } from "@/components/state";
 import { relativeTime } from "@/lib/format";
 import { shortLatest } from "./channel";
-import type { OpsEvent, OpsStatus, Phase, RequestKind } from "./contract";
+import type { OpsEvent, OpsStatus, Phase, RequestKind, UpdateOutcome } from "./contract";
 
 /**
  * What the Updates page says of an admin's Check now and Update now, from
@@ -76,7 +76,7 @@ export interface Heard {
 export type RequestView = { id: string; kind: Asked; askedAt: string } & (
   | { state: "waiting"; note: string }
   | { state: "working"; step: Heard }
-  | { state: "ended"; endedAt: string; tone: Tone; label: string; notes: string[] }
+  | { state: "ended"; endedAt: string; tone: Tone; label: string; notes: string[]; outcome?: UpdateOutcome }
 );
 
 /** The Updates page's live part, as JSON: the page's first render and every re-read (`GET /api/updates`). */
@@ -154,20 +154,21 @@ export function viewRequest(r: AskedRow, report: Report, allEvents: EventRow[], 
   const endedAt = (last && last > r.doneAt ? last : r.doneAt).toISOString();
   if (!updates.length) {
     // An idle status keeps what its last check could not do (ops.ts, check).
-    if (status?.phase === "idle" && status.detail) return { ...base, state: "ended", endedAt, tone: "attention", label: "Nothing updated", notes: [sentence(status.detail)] };
+    if (status?.phase === "idle" && status.detail) return { ...base, state: "ended", endedAt, tone: "attention", label: "Nothing updated", notes: [sentence(status.detail)], outcome: "nothing updated" };
     const f = found(status, now);
-    return { ...base, state: "ended", endedAt, tone: f.tone, label: f.tone === "ok" ? "Nothing to update" : "Nothing updated", notes: [f.note] };
+    const ok = f.tone === "ok";
+    return { ...base, state: "ended", endedAt, tone: f.tone, label: ok ? "Nothing to update" : "Nothing updated", notes: [f.note], outcome: ok ? "nothing to update" : "nothing updated" };
   }
   const outcomes = new Set(updates.map((e) => e.outcome));
-  const [tone, label]: [Tone, string] = outcomes.has("failed")
-    ? ["attention", "Update failed"]
+  const [tone, label, outcome]: [Tone, string, UpdateOutcome] = outcomes.has("failed")
+    ? ["attention", "Update failed", "failed"]
     : outcomes.has("rolled-back")
-      ? ["attention", "Rolled back"]
+      ? ["attention", "Rolled back", "rolled back"]
       : outcomes.has("ok")
-        ? ["ok", "Updated"]
-        : ["muted", "Held back"];
+        ? ["ok", "Updated", "updated"]
+        : ["muted", "Held back", "held back"];
   const notes = updates.map((e) => (updates.length > 1 ? `${OUTCOME[e.outcome]}: ${e.detail}` : e.detail));
-  return { ...base, state: "ended", endedAt, tone, label, notes };
+  return { ...base, state: "ended", endedAt, tone, label, notes, outcome };
 }
 
 /**

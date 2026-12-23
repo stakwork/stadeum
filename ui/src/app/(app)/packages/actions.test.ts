@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PUT as putStatus } from "@/app/api/ops/status/route";
+import { GET as packagesStatus } from "@/app/api/packages/status/route";
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
 import { imagesForOps, saveImage } from "@/lib/ops/added";
@@ -36,6 +37,7 @@ import {
   startPackageInstall,
 } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
+import { freshTeam, publishRelease, releaseDigest } from "@/test/strut-pushes";
 import {
   ACME_TOOLS_REPO,
   BROWSER_IMAGE,
@@ -51,6 +53,7 @@ import {
   STRUT_PODS_REPO,
   STRUT_SOFTWARE_REPO,
   UNBLOCKABLE_BROWSER,
+  type FakeRelease,
 } from "@/test/strut-packages";
 
 // Who is signed in: the real role check runs (lib/session.ts) on the person this email names.
@@ -61,8 +64,11 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 const {
   addImage,
   checkFollowed,
+  commitHere,
+  commitPlan,
   findPackages,
   followedProgress,
+  followFromStadeum,
   followIndex,
   followRepository,
   forksOf,
@@ -77,6 +83,7 @@ const {
   unfollowIndex,
 } = await import("./actions");
 const { default: PackagesPage } = await import("./page");
+const { runHere } = await import("../publishing/actions");
 
 /** The Packages page as the admin signed in gets it, rendered. */
 const page = async () => renderToStaticMarkup(await PackagesPage({ searchParams: Promise.resolve({}) }));
@@ -926,19 +933,20 @@ describe("a bundle, and the Software card", () => {
     ]);
     expect(followedSourceOf(fake.state.installed[0]!.source?.ref)).toEqual({ id: SOFTWARE, part: github.id });
 
-    // The card is on, and points at the bundle's row, which lists its parts.
+    // Software is one row, by where it is kept, that opens to its parts and what each installed.
     expect(softwareOf([done])).toBe(done);
     html = await page();
     expect(html).toContain("Remove Software");
     expect(html).not.toContain("Add Software");
-    expect(html).toContain(`href="#followed-${SOFTWARE}"`);
-    expect(html).toContain(`id="followed-${SOFTWARE}"`);
+    expect(html.match(/<details/g)).toHaveLength(1);
+    expect(html).toMatch(/>Software<\/span><span[^>]*>github\.com\/stakwork\/strut-software<\/span>/);
+    expect(html).toContain("Needs PODS_TOKEN and 1 more");
     expect(html).toMatch(/Bundle <span[^>]*>stadeum\/software<\/span> 0\.1\.0/);
     for (const ref of PARTS) expect(html).toContain(ref);
     expect(html).toContain('for="secret-PODS_TOKEN"');
     // stadeum/github's GITHUB_TOKEN is each person's, which the connect seam writes: never a box-wide field.
     expect(html).not.toContain('for="secret-GITHUB_TOKEN"');
-    expect(html).toContain(`Part of ${SOFTWARE_REF}`);
+    expect(html).toMatch(/<span class="font-mono[^"]*">stadeum\/github<span[^>]*>0\.1\.0<\/span><\/span>/);
 
     // A key a part waits for is set in place: the bundle is read again, and the part installs.
     for (const [name, value] of [
@@ -1026,11 +1034,11 @@ describe("a bundle, and the Software card", () => {
     expect(going).toBe(PARTS[2]);
     expect((await readEnds(SOFTWARE, read.checkedAt)).parts![2]).toMatchObject({ applied: { commit: "c3".repeat(20) }, packages: [{ package: "stadeum/code", version: "0.2.0" }] });
 
-    // Another admin's Software is theirs: the card says whose.
+    // Another admin's Software is theirs: the row says whose.
     const cy = (await admit("cy@acme.test")).user!;
     await db.user.update({ where: { id: cy.id }, data: { role: "admin" } });
     who.email = "cy@acme.test";
-    expect(await page()).toMatch(/On<\/span><span[^>]*> · ada@acme\.test’s\.<\/span>/);
+    expect(await page()).toMatch(/Bundle <span[^>]*>stadeum\/software<\/span> 0\.1\.0 · ada@acme\.test’s/);
 
     // Remove Software: the bundle's row's Stop following, every part's packages with it.
     expect((await uninstall("stadeum/code")).error).toMatch(/managed automatically/);
@@ -1042,5 +1050,269 @@ describe("a bundle, and the Software card", () => {
     const html = await page();
     expect(html).toContain("Add Software");
     expect(html).not.toContain("Remove Software");
+  });
+});
+
+describe("one list, by home; Find over the store and the linked Stadeums", () => {
+  /** A linked Stadeum, by strut's peer id and the name it gave, and what it keeps on its latest. */
+  const PEER = "legal-example-com";
+  const CITATIONS: FakeRelease = {
+    package: "legal/citations",
+    publisher: "legal",
+    key: "l".repeat(52),
+    urls: [],
+    version: "1.3.0",
+    digest: `sha256:${"ab".repeat(32)}`,
+    description: "A case's citations",
+    items: [{ kind: "workflow", name: "cite" }],
+  };
+  const ID = `${PEER}.legal.citations`;
+  /** The list, rendered. */
+  const list = (html: string) => html.slice(html.indexOf('aria-labelledby="on-this-stadeum"'));
+  /** A row's head: its name, its home, and how it stands. */
+  const head = (html: string, name: string) => {
+    const at = html.indexOf(`>${name}`);
+    expect(at).toBeGreaterThan(-1);
+    return html
+      .slice(at + 1, html.indexOf("</summary>", at))
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+  async function follow() {
+    const r = await followFromStadeum(PEER, CITATIONS.package);
+    if (r.error !== undefined) throw new Error(r.error);
+    return readEnds(r.followed.id, r.before);
+  }
+
+  beforeEach(async () => {
+    await db.peerLink.deleteMany();
+    await db.peerLink.create({
+      data: { origin: "https://legal.example.com", name: "Legal Benchmarks", peerId: PEER, strutUrl: "https://strut.legal.example.com", refreshTokenEnc: "x", tokenExp: new Date(Date.now() + 86_400_000) },
+    });
+    fake.state.peerCatalogs = new Map([[PEER, [CITATIONS]]]);
+    fake.state.changesHere = new Map();
+    Object.assign(fake.state, { peerSettings: new Map(), commitMessages: new Map(), commits: [] });
+    fake.state.team = freshTeam();
+    fake.state.publisher = null;
+  });
+  afterEach(async () => {
+    await db.peerLink.deleteMany();
+    fake.state.peerCatalogs = new Map();
+  });
+
+  it("finds the store's packages and the linked Stadeums' together, and follows a Stadeum's latest as this admin", async () => {
+    await followStakwork();
+    const found = await findPackages("legal");
+    if ("error" in found) throw new Error(found.error);
+    expect(found.hits.map((h) => [h.package, h.index])).toEqual([["openlaw/legal-desk", "index-stakwork-ai"]]);
+    expect(found.peers).toEqual([{ peer: PEER, package: "legal/citations", version: "1.3.0", digest: CITATIONS.digest, description: "A case's citations" }]);
+    // Strut answers both: the search asks for the linked Stadeums too.
+    expect(packageCalls().find((r) => r.includes("/packages/search"))).not.toContain("peers=0");
+
+    // Follow: its latest, read through the link, as this admin; the body names no person.
+    const r = await followFromStadeum(PEER, CITATIONS.package);
+    if (r.error !== undefined) throw new Error(r.error);
+    expect(r.followed).toMatchObject({ id: ID, peer: PEER, package: CITATIONS.package, channel: "main", actor: adminActor, mine: true });
+    expect(fake.state.subscriptionPuts).toEqual([{ id: ID, actor: adminActor, body: { peer: PEER, package: CITATIONS.package, channel: "main" } }]);
+    await readEnds(ID, r.before);
+    expect((await listPackages()).map((p) => [p.package, p.version, p.home, p.team])).toEqual([[CITATIONS.package, "1.3.0", { peer: PEER }, { peer: PEER, subscription: ID }]]);
+
+    // Its row: the package, the Stadeum it is kept on by its name, up to date.
+    expect(head(list(await page()), CITATIONS.package)).toBe("legal/citations Legal Benchmarks Up to date");
+
+    // Following it again is the same subscription.
+    expect((await followFromStadeum(PEER, CITATIONS.package)).error).toBeUndefined();
+    expect(fake.state.subscriptionPuts.map((p) => p.id)).toEqual([ID, ID]);
+
+    // A Stadeum the box isn't linked to, said plainly; what isn't one, before strut is asked.
+    expect((await followFromStadeum("nowhere", CITATIONS.package)).error).toMatch(/^This Stadeum isn’t linked to that one\./);
+    fake.state.requests = [];
+    expect(await followFromStadeum("not a peer!", CITATIONS.package)).toEqual({ error: "That isn’t a Stadeum you’re linked to." });
+    expect(await followFromStadeum(PEER, "citations")).toEqual({ error: "That isn’t a package name." });
+    expect(packageCalls()).toEqual([]);
+  });
+
+  it("lists each package once, by its home: a linked Stadeum's, a repository's, the store's; one kept here is Publishing's", async () => {
+    await followStakwork();
+    expect(await installed("openlaw/legal-desk", "index-stakwork-ai")).toMatchObject({ status: "done" });
+    const repo = await followRepository(`git+${STRUT_CODE_REPO}@main`);
+    if (repo.error !== undefined) throw new Error(repo.error);
+    await readEnds(repo.followed.id, repo.before);
+    await follow();
+    // A package kept here, which the box runs: Publishing's.
+    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
+    publishRelease(fake.state.team, "acme/notes", "0.4");
+    expect(await runHere("acme/notes")).toEqual({});
+    for (let looks = 0; looks < 50 && !fake.state.installed.some((p) => p.release.package === "acme/notes"); looks++) await new Promise((r) => setTimeout(r, 20));
+    expect((await listPackages()).find((p) => p.package === "acme/notes")?.home).toEqual({ here: true });
+
+    const html = await page();
+    expect(html).not.toMatch(/>(Installed|Followed|Find|From a repository)<\/h2>/);
+    const rows = list(html);
+    expect(rows.match(/<details/g)).toHaveLength(3);
+    expect(head(rows, CITATIONS.package)).toBe("legal/citations Legal Benchmarks Up to date");
+    // The key it needs is its state, and its row opens to the fields; set, it is installed.
+    expect(head(rows, "openlaw/legal-desk")).toBe("openlaw/legal-desk 1.0.0 Store Needs COURTLISTENER_API_KEY and 2 more");
+    expect(rows).toMatch(/<details open=""[^>]*><summary[^>]*><span[^>]*>openlaw\/legal-desk/);
+    for (const name of ["COURTLISTENER_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON", "SERPA_API_KEY"]) expect(await setSecret(name, "v")).toEqual({});
+    expect(head(list(await page()), "openlaw/legal-desk")).toBe("openlaw/legal-desk 1.0.0 Store Installed");
+    expect(head(rows, "stadeum/code")).toBe("stadeum/code github.com/stakwork/strut-code Up to date");
+    expect(rows).not.toContain("acme/notes");
+    // Find is one box at the top; a repository comes in by one button.
+    expect(html.indexOf('aria-label="Find a package"')).toBeLessThan(html.indexOf('id="on-this-stadeum"'));
+    expect(html).toContain(">Add from a repository</button>");
+    // The page names no channel, branch-free words for what it follows.
+    expect(rows).not.toMatch(/channel|\bmain\b|\bstable\b|\bpublic\b/i);
+  });
+
+  it("says how many changes were made here and when a change sent home waits for review", async () => {
+    await follow();
+    fake.state.changesHere.set(CITATIONS.package, [
+      { kind: "workflow", name: "legal/citations/cite", change: "edited" },
+      { kind: "app", name: "legal/citations/board", change: "new" },
+      { kind: "workflow", name: "legal/citations/old", change: "set-aside" },
+    ]);
+    // The light list the page draws from says none; the full one, read behind it, counts them.
+    expect((await listPackages({ light: true }))[0]!.changes).toBeUndefined();
+    expect((await listPackages())[0]!.changes).toHaveLength(3);
+    const status = await packagesStatus();
+    expect(await status.json()).toEqual({ needs: { [CITATIONS.package]: [] }, changes: { [CITATIONS.package]: 2 } });
+
+    // A change this box sent home that the home hasn't taken yet.
+    fake.state.subscriptions[0]!.pushed = [`sha256:${"cd".repeat(32)}`];
+    expect(head(list(await page()), CITATIONS.package)).toBe("legal/citations Legal Benchmarks Waiting for review");
+  });
+});
+
+describe("Commit…, for a package kept here or followed from a linked Stadeum", () => {
+  const PEER = "legal-example-com";
+  const CITATIONS: FakeRelease = { package: "legal/citations", publisher: "legal", key: "l".repeat(52), urls: [], version: "1.3.0", digest: `sha256:${"ab".repeat(32)}`, items: [{ kind: "workflow", name: "cite" }] };
+  const NOTES = "acme/notes";
+  const edited = (pkg: string, more: Record<string, unknown> = {}) => ({ kind: "workflow", name: `${pkg}/cite`, change: "edited" as const, ...more });
+  const commitCalls = () => fake.state.requests.filter((r) => r.endsWith("/commit"));
+  async function followCitations() {
+    const r = await followFromStadeum(PEER, CITATIONS.package);
+    if (r.error !== undefined) throw new Error(r.error);
+    await readEnds(r.followed.id, r.before);
+    return fake.state.subscriptions.find((x) => x.id === r.followed.id)!;
+  }
+
+  beforeEach(() => {
+    Object.assign(fake.state, { peerCatalogs: new Map([[PEER, [structuredClone(CITATIONS)]]]), changesHere: new Map(), peerSettings: new Map(), commitMessages: new Map(), commits: [], team: freshTeam(), publisher: null });
+  });
+
+  it("makes the next release here for a package kept here, as this admin, starting from the message an agent saved", async () => {
+    fake.state.publisher = { key: "k".repeat(52), name: "acme", publicChannels: [] };
+    publishRelease(fake.state.team, NOTES, "0.4.0");
+    expect(await runHere(NOTES)).toEqual({});
+    for (let looks = 0; looks < 50 && !fake.state.installed.length; looks++) await new Promise((r) => setTimeout(r, 20));
+    fake.state.changesHere.set(NOTES, [edited(NOTES), { kind: "app", name: `${NOTES}/board`, change: "new" }, { kind: "workflow", name: `${NOTES}/old`, change: "set-aside" }]);
+    fake.state.commitMessages.set(NOTES, "Cite the notes");
+
+    const p = await commitPlan(NOTES);
+    if (p.error !== undefined) throw new Error(p.error);
+    expect(p.plan).toEqual({
+      package: NOTES,
+      home: { here: true },
+      version: "0.4.1",
+      base: { version: "0.4.0", digest: releaseDigest(NOTES, "0.4.0") },
+      changes: [edited(NOTES), { kind: "app", name: `${NOTES}/board`, change: "new" }, { kind: "workflow", name: `${NOTES}/old`, change: "set-aside" }],
+      message: "Cite the notes",
+    });
+
+    const c = await commitHere(NOTES, "  Cite the notes  ");
+    if (c.error !== undefined) throw new Error(c.error);
+    expect(c.done).toEqual({ package: NOTES, version: "0.4.1", digest: releaseDigest(NOTES, "0.4.1"), state: "main" });
+    // As this admin, the message trimmed, nothing replaced.
+    expect(fake.state.commits).toEqual([{ package: NOTES, actor: adminActor, body: { message: "Cite the notes" } }]);
+    expect(fake.state.team.catalog!.channels.main![NOTES]).toBe(releaseDigest(NOTES, "0.4.1"));
+    // Committed: nothing changed here, and the saved message is spent.
+    expect(await (await packagesStatus()).json()).toMatchObject({ changes: {} });
+    const again = await commitPlan(NOTES);
+    expect(again.plan).toMatchObject({ version: "0.4.2", changes: [] });
+    expect(again.plan?.message).toBeUndefined();
+  });
+
+  it("sends a followed package's change to the Stadeum it comes from, which holds it for review or takes it", async () => {
+    const sub = await followCitations();
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    fake.state.peerSettings.set(PEER, { membersPush: "review" });
+
+    const p = await commitPlan(CITATIONS.package);
+    expect(p.plan).toEqual({
+      package: CITATIONS.package,
+      home: { peer: PEER },
+      base: { version: "1.3.0", digest: CITATIONS.digest },
+      changes: [edited(CITATIONS.package)],
+      reachable: true,
+      membersPush: "review",
+    });
+
+    // Held for review there: the row says so.
+    const held = await commitHere(CITATIONS.package, "Cite more courts");
+    expect(held.done).toMatchObject({ version: "1.3.1", state: "waiting", to: PEER });
+    expect(sub.pushed).toEqual([held.done!.digest]);
+    expect(await page()).toContain("Waiting for review");
+
+    // Taken at once by a Stadeum that takes changes.
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    const taken = await commitHere(CITATIONS.package, "Again");
+    expect(taken.done).toMatchObject({ state: "main", to: PEER });
+  });
+
+  it("sends a locked edit over the team's change only when the admin names it", async () => {
+    await followCitations();
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    const locked = edited(CITATIONS.package, { locked: true, replaces: true });
+    fake.state.changesHere.set(CITATIONS.package, [locked]);
+    expect((await commitPlan(CITATIONS.package)).plan?.changes).toEqual([locked]);
+
+    expect((await commitHere(CITATIONS.package, "Mine")).error).toMatch(/^The team changed something you changed here\. Strut says: /);
+    expect(fake.state.commits.at(-1)!.body).toEqual({ message: "Mine" });
+    const r = await commitHere(CITATIONS.package, "Mine", [locked.name]);
+    expect(r.done).toMatchObject({ state: "main", to: PEER });
+    expect(fake.state.commits.at(-1)!.body).toEqual({ message: "Mine", replace: [locked.name] });
+  });
+
+  it("says plainly what stops it: a Stadeum that takes no changes or isn't answering, nothing changed, a repository's, nothing here", async () => {
+    await followCitations();
+    fake.state.changesHere.set(CITATIONS.package, [edited(CITATIONS.package)]);
+    // Takes no changes: off is what an answer without the setting means.
+    expect((await commitPlan(CITATIONS.package)).plan).toMatchObject({ reachable: true, membersPush: "off" });
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^That Stadeum takes no changes now\./);
+    // Not answering just now.
+    fake.state.peerSettings.set(PEER, { down: true });
+    const p = await commitPlan(CITATIONS.package);
+    expect(p.plan).toMatchObject({ reachable: false });
+    expect(p.plan?.membersPush).toBeUndefined();
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^That Stadeum isn’t answering\. Try again later\./);
+    // Nothing changed here.
+    fake.state.peerSettings.set(PEER, { membersPush: "on" });
+    fake.state.changesHere.delete(CITATIONS.package);
+    expect((await commitHere(CITATIONS.package, "x")).error).toMatch(/^Nothing changed here\./);
+    // A repository's Commit… is Publishing's; one nothing here keeps or follows has none.
+    fake.state.opened.push({ package: CITATIONS.package, url: "https://github.com/legal/citations" } as never);
+    expect((await commitPlan(CITATIONS.package)).error).toMatch(/^It’s opened from a repository\. Commit it on Publishing\./);
+    fake.state.opened = [];
+    expect((await commitPlan("acme/nothing")).error).toMatch(/^Nothing here keeps or follows it\./);
+
+    // What isn't one is said before strut is asked.
+    fake.state.requests = [];
+    expect(await commitHere(CITATIONS.package, "  ")).toEqual({ error: "Say what changed first." });
+    expect(await commitHere("citations", "x")).toEqual({ error: "That isn’t a package name." });
+    expect(await commitHere(CITATIONS.package, "x", [""])).toEqual({ error: "That isn’t a change made here." });
+    expect(await commitPlan("citations")).toEqual({ error: "That isn’t a package name." });
+    expect(commitCalls()).toEqual([]);
+  });
+
+  it("refuses a member, sending them home, and strut sees nothing", async () => {
+    who.email = "ben@acme.test";
+    fake.state.requests = [];
+    const home = expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;replace;\/;/) });
+    await expect(commitPlan(CITATIONS.package)).rejects.toEqual(home);
+    await expect(commitHere(CITATIONS.package, "x")).rejects.toEqual(home);
+    expect(commitCalls()).toEqual([]);
   });
 });

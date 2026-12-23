@@ -11,6 +11,7 @@ import {
   followedFrom,
   followedOf,
   followedState,
+  groupWarnings,
   imagesNeeded,
   indexIdOf,
   installLinkHref,
@@ -24,6 +25,7 @@ import {
   secretsNeeded,
   settableSecret,
   subscriptionIdOf,
+  warningsSubject,
   type InstallWatch,
 } from "./packages";
 import type { InstalledPackage, PackageInstall } from "./strut/client";
@@ -359,5 +361,69 @@ describe("what the box follows", () => {
     expect(settableSecret("ACME_API_KEY", [], [{ waiting: { secrets: ["ACME_API_KEY"] } }])).toBe(true);
     expect(settableSecret("ACME_API_KEY", [], [{}])).toBe(false);
     expect(settableSecret("STRUT_MODELS", [], [{ waiting: { secrets: ["STRUT_MODELS"] } }])).toBe(false);
+  });
+});
+
+describe("warnings", () => {
+  // Strut's lint of an app's granted steps, as a followed stakwork/stakwork reported it.
+  const WHY =
+    "which a visitor's call never carries — a member's page runs it, but on a public page it fails for every visitor, each worker who signs in through Peel included. " +
+    'Keep what the page lists in rows of a type the app declares (data.graph) or in useAppState, and do shell, file or app-database work in a workflow the app grants and launches (the App Concept, "Signed-in visitors")';
+  const lint = (step: string, uses: string) => `the app stakwork/stakwork/admin: grants.steps: "stakwork/stakwork/${step}" uses ${uses}, ${WHY}`;
+  const seven = [
+    lint("workflows", "ctx.services.authoring"),
+    lint("workers", "ctx.services.pay"),
+    lint("worker", "ctx.services.pay"),
+    lint("invite", "ctx.services.invites"),
+    lint("invites", "ctx.services.invites, ctx.services.publicView"),
+    lint("cancel-invite", "ctx.services.invites"),
+    lint("migrate", "ctx.services.artifacts, ctx.services.parking"),
+  ];
+
+  it("says what warnings share once, around a line for each thing they name", () => {
+    expect(groupWarnings(seven)).toEqual([
+      {
+        head: "the app stakwork/stakwork/admin: grants.steps:",
+        items: [
+          '"stakwork/stakwork/workflows" uses ctx.services.authoring',
+          '"stakwork/stakwork/workers" uses ctx.services.pay',
+          '"stakwork/stakwork/worker" uses ctx.services.pay',
+          '"stakwork/stakwork/invite" uses ctx.services.invites',
+          '"stakwork/stakwork/invites" uses ctx.services.invites, ctx.services.publicView',
+          '"stakwork/stakwork/cancel-invite" uses ctx.services.invites',
+          '"stakwork/stakwork/migrate" uses ctx.services.artifacts, ctx.services.parking',
+        ],
+        tail: WHY,
+      },
+    ]);
+    expect(warningsSubject(seven)).toBe("the app stakwork/stakwork/admin");
+  });
+
+  it("keeps a warning like no other whole, in the order they came", () => {
+    const other = "stadeum/notes, left by the channel, was not uninstalled: busy";
+    expect(groupWarnings([seven[0]!, other, seven[1]!, seven[1]!])).toEqual([
+      { head: "the app stakwork/stakwork/admin: grants.steps:", items: ['"stakwork/stakwork/workflows" uses ctx.services.authoring', '"stakwork/stakwork/workers" uses ctx.services.pay'], tail: WHY },
+      { head: other, items: [], tail: "" },
+    ]);
+    expect(warningsSubject([seven[0]!, other])).toBeUndefined();
+  });
+
+  it("gives each a word of its own, even one that is the start of another", () => {
+    expect(groupWarnings(["a b c d", "a b c d e"])).toEqual([{ head: "a b c", items: ["d", "d e"], tail: "" }]);
+    expect(groupWarnings(["x was not uninstalled: busy", "y was not uninstalled: busy"])).toEqual([{ head: "", items: ["x", "y"], tail: "was not uninstalled: busy" }]);
+    expect(groupWarnings(["uses x, y, which a b", "uses x, which a b"])).toEqual([{ head: "uses", items: ["x, y", "x"], tail: "which a b" }]);
+    expect(groupWarnings([])).toEqual([]);
+  });
+
+  it("never cuts a list where one of them ends as another does", () => {
+    const why = "which a visitor's call never carries";
+    const own = (step: string, uses: string) => `the app a/b/c: grants.steps: "a/b/${step}" uses ${uses}, ${why}`;
+    expect(groupWarnings([own("add", "ctx.services.shell"), own("remove", "ctx.services.shell"), own("list", "ctx.services.artifacts, ctx.services.shell")])).toEqual([
+      {
+        head: "the app a/b/c: grants.steps:",
+        items: ['"a/b/add" uses ctx.services.shell', '"a/b/remove" uses ctx.services.shell', '"a/b/list" uses ctx.services.artifacts, ctx.services.shell'],
+        tail: why,
+      },
+    ]);
   });
 });

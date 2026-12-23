@@ -98,10 +98,12 @@ export function applyLimits(): Promise<{ updated: number; failed: number }> {
   return withLock(LOCK, writeAll);
 }
 
+import { personLabel } from "@/lib/peel-key";
+
 export type Change = { unchanged: true } | { unchanged?: false; failed: number };
 
 /** The default limit and how often limits reset: saved, recorded, then written to everyone. */
-export function changeDefaults(by: { email: string }, next: LimitSettings): Promise<Change> {
+export function changeDefaults(by: { email?: string | null; name?: string | null; peelPubkey?: string | null; actor?: string }, next: LimitSettings): Promise<Change> {
   return withLock(LOCK, async () => {
     const before = await readLimitSettings();
     if (before.limitUsd === next.limitUsd && before.reset === next.reset) return { unchanged: true };
@@ -109,7 +111,7 @@ export function changeDefaults(by: { email: string }, next: LimitSettings): Prom
     await db.$transaction([
       db.org.upsert({ where: { id: "org" }, create: { id: "org", ...data }, update: data }),
       db.limitChange.create({
-        data: { byEmail: by.email, subject: "everyone", before: describeDefault(before), after: describeDefault(next) },
+        data: { byEmail: by.email ?? personLabel(by), subject: "everyone", before: describeDefault(before), after: describeDefault(next) },
       }),
     ]);
     const { failed } = await writeAll();
@@ -121,11 +123,11 @@ export function changeDefaults(by: { email: string }, next: LimitSettings): Prom
  * One person's own limit, or `null` to put them back on everyone's. A limit
  * equal to the default is stored as `null`, so they follow later changes to it.
  */
-export function changePersonLimit(by: { email: string }, userId: string, own: number | null): Promise<Change> {
+export function changePersonLimit(by: { email?: string | null; name?: string | null; peelPubkey?: string | null; actor?: string }, userId: string, own: number | null): Promise<Change> {
   return withLock(LOCK, async () => {
     const [settings, person] = await Promise.all([
       readLimitSettings(),
-      db.user.findUnique({ where: { id: userId }, select: { email: true, spendLimitUsd: true } }),
+      db.user.findUnique({ where: { id: userId }, select: { email: true, name: true, peelPubkey: true, actor: true, spendLimitUsd: true } }),
     ]);
     if (!person) throw new NotAMember();
     const next = own === settings.limitUsd ? null : own;
@@ -134,8 +136,8 @@ export function changePersonLimit(by: { email: string }, userId: string, own: nu
       db.user.update({ where: { id: userId }, data: { spendLimitUsd: next } }),
       db.limitChange.create({
         data: {
-          byEmail: by.email,
-          subject: person.email,
+          byEmail: by.email ?? personLabel(by),
+          subject: person.email ?? personLabel(person),
           before: describeOwn(person.spendLimitUsd),
           after: describeOwn(next),
         },

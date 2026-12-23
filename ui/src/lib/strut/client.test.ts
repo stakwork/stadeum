@@ -383,7 +383,7 @@ describe("a person's linked accounts", () => {
 
   it("asks for a challenge naming the person, lists the link Peel made through it, and removes it, each as the person", async () => {
     expect(await listAccounts(ada.actor)).toEqual([]);
-    const offer = await accountChallenge(ada.actor);
+    const offer = await accountChallenge(ada.actor, "member");
     expect(fake.state.linkChallenges.get(offer.challenge)?.actor).toBe(ada.actor);
     expect(offer.link).toMatch(/^peel:\/\/strut\/link\?url=/);
     expect(new URL(offer.link).searchParams.get("challenge")).toBe(offer.challenge);
@@ -400,10 +400,17 @@ describe("a person's linked accounts", () => {
     expect(await listAccounts(ada.actor)).toEqual([]);
   });
 
+  it("sends the person's role on the challenge as the frame's ticket does: admin, anything else member", async () => {
+    const roleSent = async (role: string) => fake.state.linkChallenges.get((await accountChallenge(ada.actor, role)).challenge)?.role;
+    expect(await roleSent("admin")).toBe("admin");
+    expect(await roleSent("member")).toBe("member");
+    expect(await roleSent("owner")).toBe("member");
+  });
+
   it("lists newest first, and removes nothing that isn't the person's", async () => {
-    expect(await fake.peelLink((await accountChallenge(ada.actor)).challenge, KEY_A)).toBe(200);
+    expect(await fake.peelLink((await accountChallenge(ada.actor, "member")).challenge, KEY_A)).toBe(200);
     await new Promise((r) => setTimeout(r, 5));
-    expect(await fake.peelLink((await accountChallenge(ada.actor)).challenge, KEY_B)).toBe(200);
+    expect(await fake.peelLink((await accountChallenge(ada.actor, "member")).challenge, KEY_B)).toBe(200);
     expect(((await listAccounts(ada.actor)) as Array<{ key: string }>).map((l) => l.key)).toEqual([KEY_B, KEY_A]);
 
     expect(await unlinkAccount(BEN, `sphinx:${KEY_A}`)).toBe(false);
@@ -418,7 +425,7 @@ describe("a person's linked accounts", () => {
     fake.state.down.strut = true;
     try {
       await expect(listAccounts(ada.actor)).rejects.toBeInstanceOf(StrutHttpError);
-      await expect(accountChallenge(ada.actor)).rejects.toMatchObject({ status: 503 });
+      await expect(accountChallenge(ada.actor, "member")).rejects.toMatchObject({ status: 503 });
       await expect(unlinkAccount(ada.actor, `sphinx:${KEY_A}`)).rejects.toMatchObject({ status: 503 });
     } finally {
       fake.state.down.strut = false;

@@ -100,7 +100,7 @@ export function LinkPeel({ accounts }: { accounts: string[] }) {
     <div className="flex flex-col gap-4">
       {offer && waiting && <PeelOffer offer={offer} />}
       <div aria-live="polite" className="text-[13px] empty:hidden">
-        {showLinked && <p className="text-ok">Linked. Peel now opens this Stadeum as you, and Jamie in your tribes knows it’s you.</p>}
+        {showLinked && <p className="text-ok">Linked. You can now sign into Stadeum with Peel, Peel opens this Stadeum as you, and Jamie in your tribes knows it’s you.</p>}
         {expired && <p className="text-warn">This link has expired. Ask for a new one.</p>}
         {error && <p className="text-warn">{error}</p>}
       </div>

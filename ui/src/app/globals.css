@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
 /* Warm paper and ink. Neutrals do the work; clay is the one accent.
-   Moss = ready, ochre = needs attention. Red is kept for destructive actions. */
+   Moss = ready, ochre = needs attention and destructive actions.
+   Red (--danger) is reserved strictly for uncaught exceptions and infrastructure failures. */
 :root {
   --paper: #f6f4ee;
   --surface: #ffffff;

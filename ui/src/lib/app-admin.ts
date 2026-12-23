@@ -32,6 +32,8 @@ export interface ManagedApp {
   pinned: boolean;
   /** The live version's usage warnings in the last day. */
   warnings: number;
+  /** The live version's warning details, fetched when `warnings > 0`. */
+  warningDetails: StrutAppWarning[];
   /** Strut makes its committed version live at every start: read-only here, but for the pin. */
   seeded: boolean;
   /** An admin's app alone (§14.14): pinned, it is in an admin's rail alone. */
@@ -48,7 +50,12 @@ export const canDelete = (app: Pick<ManagedApp, "name" | "seeded">) => !isAssist
 export const versionsHref = (name: string, version?: string) =>
   `/apps/${encodeURIComponent(name)}/versions${version ? `/${encodeURIComponent(version)}` : ""}`;
 
-function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<string>): ManagedApp {
+function liveWarnings(warnings: StrutAppWarning[], active: string): StrutAppWarning[] {
+  const live = warnings.filter((w) => w.version === active);
+  return live.length > 0 ? live : warnings;
+}
+
+function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<string>, usageWarnings: StrutAppWarning[] = []): ManagedApp {
   return {
     name: app.name,
     title: app.title,
@@ -58,6 +65,7 @@ function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<strin
     drafts: draftsOf(v),
     pinned: !unpinned.has(app.name),
     warnings: app.warnings ?? 0,
+    warningDetails: (app.warnings ?? 0) > 0 ? liveWarnings(usageWarnings, v.active) : [],
     seeded: isSeeded(v),
     admin: !!app.admin,
   };
@@ -66,8 +74,21 @@ function managed(app: StrutApp, v: StrutAppVersions, unpinned: ReadonlySet<strin
 /** Every app a person opens, in the launcher's order. Throws when strut does not answer. */
 export async function managedApps(): Promise<ManagedApp[]> {
   const apps = launcherOrder(await listApps());
-  const [versions, unpinned] = await Promise.all([Promise.all(apps.map((a) => getAppVersions(a.name))), unpinnedApps()]);
-  return apps.map((a, i) => managed(a, versions[i]!, unpinned));
+  const [versions, usages, unpinned] = await Promise.all([
+    Promise.all(apps.map((a) => getAppVersions(a.name))),
+    Promise.all(
+      apps.map((a) =>
+        (a.warnings ?? 0) > 0
+          ? getAppUsage(a.name).catch((err: unknown) => {
+              console.warn(`[apps] usage of ${a.name} failed: ${err instanceof Error ? err.message : String(err)}`);
+              return { warnings: [] as StrutAppWarning[] };
+            })
+          : Promise.resolve({ warnings: [] as StrutAppWarning[] }),
+      ),
+    ),
+    unpinnedApps(),
+  ]);
+  return apps.map((a, i) => managed(a, versions[i]!, unpinned, usages[i]!.warnings));
 }
 
 /** One app with its versions and the last day's warnings; null when strut lists no such app a person opens. */
@@ -78,5 +99,5 @@ export async function managedApp(
   const app = (await listApps()).find((a) => a.name === name);
   if (!app) return null;
   const [versions, usage, unpinned] = await Promise.all([getAppVersions(name), getAppUsage(name), unpinnedApps()]);
-  return { app: managed(app, versions, unpinned), versions, usage: usage.warnings };
+  return { app: managed(app, versions, unpinned, usage.warnings), versions, usage: usage.warnings };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boxName, boxRepos, listAsk, listingRef, listingState, nameHeld, teamRows } from "./publishing";
+import { boxName, listAsk, listedRepos, listingRef, listingState, nameHeld, repoOnStore, teamRows } from "./publishing";
 import type { ListingLine, PackageCatalog, PackagePush } from "./strut/client";
 
 const BASE = "https://strut.acme.example.com";
@@ -19,12 +19,24 @@ describe("the box's listing", () => {
     expect(listingRef({ ...canvas, branch: "dev", ref: CANVAS })).toBe(CANVAS);
   });
 
-  it("lists the box under its name, else the first segment most of its packages share, with every package under it", () => {
+  it("lists the box under its name, else the first segment most of its packages share", () => {
     expect(boxName("acme", [other])).toBe("acme");
     expect(boxName(undefined, [other, canvas, tools])).toBe("acme");
     expect(boxName(undefined, [])).toBeUndefined();
-    expect(boxRepos("acme", [canvas, other, tools])).toEqual({ "acme/canvas": CANVAS, "acme/tools": TOOLS });
-    expect(boxRepos(undefined, [canvas])).toEqual({});
+  });
+
+  it("reads which repositories are on the store: listed, waiting, or one the index couldn't read, never one a refused request named", () => {
+    const listed = line({ listed: true, row: row({ "acme/canvas": CANVAS }) });
+    const waiting = line({ asked: { status: "pending", repos: { "acme/tools": TOOLS }, at: "" } });
+    const unread = line({ asked: { status: "error", reason: "listing_repo_invalid: git+https://github.com/acme/tools@main#package: not found", repos: { "acme/tools": TOOLS }, at: "" } });
+    expect(listedRepos(listed, "acme")).toEqual({ "acme/canvas": CANVAS });
+    expect(listedRepos(waiting, "acme")).toEqual({ "acme/tools": TOOLS });
+    expect(listedRepos(unread, "acme")).toEqual({});
+    expect(repoOnStore([listed], "acme", canvas)).toBe("on");
+    expect(repoOnStore([waiting], "acme", tools)).toBe("waiting");
+    expect(repoOnStore([unread], "acme", tools)).toBe("private");
+    expect(repoOnStore([unread], "acme", canvas)).toBeUndefined();
+    expect(repoOnStore([line()], "acme", canvas)).toBeUndefined();
   });
 
   it("reads how the box stands off the index's row and the last answer, and whether its packages changed since", () => {
@@ -62,6 +74,8 @@ describe("the box's listing", () => {
     const listed = line({ listed: true, row: row({ "acme/tools": TOOLS }, { description: "Acme's tools", url: "https://acme.example.com" }) });
     expect(listAsk(listed, wanted, BASE, "Acme")).toEqual({ index: "index-stakwork-ai", base: BASE, description: "Acme's tools", url: "https://acme.example.com", repos: wanted });
     expect(listAsk(line(), wanted, BASE, "")).toEqual({ index: "index-stakwork-ai", base: BASE, repos: wanted });
+    // Nothing in git on the store: the row lists what the box made public.
+    expect(listAsk(line(), {}, BASE, "Acme")).toEqual({ index: "index-stakwork-ai", base: BASE, description: "Acme" });
   });
 });
 
@@ -123,5 +137,11 @@ describe("team packages", () => {
     expect(rows.find((r) => r.package === "acme/tool")).toEqual({ package: "acme/tool", latest: { version: "1.3", digest: dig(3) }, waiting: [], earlier: [] });
     const lost = teamRows({ packages: { "acme/x": { releases: [] } }, channels: { main: { "acme/x": dig(3) } } }, []);
     expect(lost[0]!.latest).toEqual({ version: "3333333", digest: dig(3) });
+  });
+
+  it("reads what the store lists of a package kept here: the release made public, none before", () => {
+    const rows = teamRows(catalog({ channels: { ...catalog().channels, public: { "acme/tool": dig(2) } } }), []);
+    expect(rows.find((r) => r.package === "acme/tool")?.store).toEqual({ version: "1.2", digest: dig(2) });
+    expect(rows.find((r) => r.package === "acme/notes")?.store).toBeUndefined();
   });
 });

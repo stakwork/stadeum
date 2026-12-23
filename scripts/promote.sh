@@ -3,7 +3,8 @@
 # strut's or stadeum's to main's newest images, the Sphinx daemon's (the
 # treasury) to stakwork/sphinx master's newest, sphinx-voice's or
 # mothership's (the gateway) to its newest release, and a strut package's
-# (stakwork/strut-canvas, stakwork/strut-workers) to a commit of its main.
+# (stakwork/strut-canvas, stakwork/stakwork, stakwork/client) to a
+# commit of its main.
 # For an image it runs that repository's promote workflow (strut's
 # promote-image.yml, stadeum's promote-images.yml, sphinx's
 # promote-daemon.yml, sphinx-voice's and mothership's promote-image.yml),
@@ -11,7 +12,7 @@
 #
 #   scripts/promote.sh strut|stadeum|daemon [commit] [--dry-run]
 #   scripts/promote.sh voice|mothership [version] [--dry-run]
-#   scripts/promote.sh canvas|workers [commit] [--dry-run]
+#   scripts/promote.sh canvas|stakwork|client [commit] [--dry-run]
 #
 # strut, stadeum and daemon: it promotes the newest images at or before
 # COMMIT (the default branch's newest without one: main, or master for
@@ -32,13 +33,16 @@
 # built, or when its build failed. The workflow refuses an image without
 # both amd64 and arm64.
 #
-# canvas and workers: a package's `stable` is a git branch, which every box
-# that follows the package (git+https://github.com/stakwork/strut-canvas@stable)
-# reads every 10 minutes. It moves to COMMIT (main's newest without one) once
-# the repository's checks.yml passed on it, and refuses while they are still
+# canvas, stakwork and client: a package's `stable` is a git branch, which
+# every box that follows the package
+# (git+https://github.com/stakwork/strut-canvas@stable) reads every 10
+# minutes. It moves to COMMIT (main's newest without one) once the
+# repository's checks.yml passed on it, and refuses while they are still
 # running or after they failed. It moves the branch itself, with your gh
 # token, which needs the `workflow` scope: a workflow's own token cannot move
-# a branch across a change to the repository's workflows.
+# a branch across a change to the repository's workflows. stakwork/stakwork
+# and stakwork/client also have a promote workflow (Actions → promote) with the same rules, for
+# anyone without this checkout, which says when only this can make the move.
 #
 # --dry-run says what would move, and stops. Needs gh (signed in, allowed to
 # run the workflow), curl and jq.
@@ -47,7 +51,7 @@ set -euo pipefail
 usage() {
   echo "usage: $0 strut|stadeum|daemon [commit] [--dry-run]" >&2
   echo "       $0 voice|mothership [version] [--dry-run]" >&2
-  echo "       $0 canvas|workers [commit] [--dry-run]" >&2
+  echo "       $0 canvas|stakwork|client [commit] [--dry-run]" >&2
   exit 2
 }
 
@@ -70,7 +74,8 @@ case "$project" in
   voice) repo=stakwork/sphinx-voice branch=main promote=promote-image.yml publish=docker-release.yml images=(sphinx-voice) ;;
   mothership) repo=stakwork/mothership branch=main promote=promote-image.yml publish=publish.yml images=(mothership) ;;
   canvas) repo=stakwork/strut-canvas branch=main ;;
-  workers) repo=stakwork/strut-workers branch=main ;;
+  stakwork) repo=stakwork/stakwork branch=main ;;
+  client) repo=stakwork/client branch=main ;;
   *) usage ;;
 esac
 # voice and mothership are promoted by release; the image of mothership's
@@ -86,7 +91,7 @@ for tool in gh curl jq; do
 done
 
 # A package: its `stable` branch moves to a commit of main whose checks passed.
-if [ "$project" = canvas ] || [ "$project" = workers ]; then
+if [ "$project" = canvas ] || [ "$project" = stakwork ] || [ "$project" = client ]; then
   sha=$(gh api "repos/$repo/commits/${at:-$branch}" --jq .sha 2> /dev/null) ||
     { echo "no commit '${at:-$branch}' in $repo" >&2; exit 1; }
   case "$(gh api "repos/$repo/compare/$sha...$branch" --jq .status)" in

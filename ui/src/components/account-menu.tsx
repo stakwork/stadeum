@@ -91,7 +91,7 @@ export function AccountMenu({ person, admin }: { person: Person; admin: boolean 
         >
           <div className="mb-1 flex flex-col gap-0.5 border-b border-rule-soft px-2.5 pt-2 pb-3">
             <span className="truncate text-[14px] font-medium text-ink">{person.name}</span>
-            <span className="truncate text-[12px] text-ink-3">{person.email}</span>
+            {person.email && <span className="truncate text-[12px] text-ink-3">{person.email}</span>}
             {person.tone !== "ok" && (
               <span className="mt-2 text-[12px]">
                 <Dot tone={person.tone} label={`AI access: ${person.state.toLowerCase()}`} />

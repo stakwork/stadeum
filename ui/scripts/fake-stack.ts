@@ -34,10 +34,24 @@
  * says "Needs an image". FAKE_IMAGES_ANSWER=<name,…> are the images that
  * answer on strut's network; the rest are `missing.images`.
  *
- * Team packages, on Publishing: what people's desktops pushed to the box.
+ * FAKE_WARNINGS=1: stadeum/code, followed from its repository, installs
+ * with three warnings strut's lint of an app's grants would give: its row
+ * on the Packages page folds them to one line.
+ *
+ * A linked Stadeum, `legal-benchmarks`, keeps legal/citations: Find lists
+ * it beside the store's hits, with Follow. Followed, its row says two
+ * changes were made here, with Commit…, which that Stadeum holds for
+ * review. Its name shows once ui's database has a link with that peer id;
+ * until then the row shows the id.
+ *
+ * Kept here, on Publishing: what people's desktops pushed to the box.
  * stadeum/tool's latest is 1.3, 1.2 is released, and 1.4 waits for review;
- * stadeum/notes is released as it is. The pushers are `ana-dev` and
- * `bo-dev`: a person with that actor in ui's database is named.
+ * stadeum/notes is released as it is. The box runs neither, so each has
+ * Run here. Run here, stadeum/notes has a change made here, with Commit…. The pushers are `ana-dev` and `bo-dev`: a person with that
+ * actor in ui's database is named.
+ *
+ * Apps: acme/books (Book Scanner) is the box's own and not public, so its
+ * page's Sharing section can make it public and give it a domain.
  *
  * Publishing: strut/selling is listed, so its section frames the stand-in
  * app page. stadeum/canvas (stakwork/strut-canvas, made up) is open to edit
@@ -45,9 +59,10 @@
  * commit. A Commit pushes with the admin's own GitHub token, so the first
  * one asks to connect the fake GitHub. FAKE_PULL_CONFLICT=<file,…> makes
  * every Pull stop on a conflict in those files. Once Stakwork's index is
- * followed, List lists the box at once when stadeum-ui's STRUT_PUBLIC_URL
- * is a swarm's (`https://<one label>.sphinx.chat`), waits for the index's
- * operator at any other https name, and is refused at an http address.
+ * followed, Put on the store lists the box at once when stadeum-ui's
+ * STRUT_PUBLIC_URL is a swarm's (`https://<one label>.sphinx.chat`), waits
+ * for the index's operator at any other https name, and is refused at an
+ * http address.
  *
  * Link Peel on Your settings (`/me`) gets a challenge Peel would sign. With
  * no Peel, link it by hand: post the challenge (its Open in Peel link's
@@ -98,6 +113,24 @@ if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error
 if (FAKE_READY_AFTER) fake.state.readyAfter = Number(FAKE_READY_AFTER);
 // Strut's Selling app (strut/selling), framed on Publishing, as a strut that ships it lists it.
 fake.state.apps.push({ name: "strut/selling", activeVersion: "v1", versions: ["v1"], title: "Selling", icon: "store", grants: { workflows: [], steps: ["selling/view", "selling/save"], sqlite: false, automations: [] }, publisher: "strut", admin: true });
+fake.state.appRecords.set("strut/selling", { versions: { v1: { createdAt: "2026-11-05T12:00:00.000Z", source: "seed" } }, releases: [], warnings: [] });
+// An app of the box's own, not public yet: its page's Sharing section makes it public, with the workflow and read it grants, and gives it a domain.
+fake.publish("acme/books", "Book Scanner");
+fake.state.apps.find((a) => a.name === "acme/books")!.grants = { workflows: ["scan-book"], steps: ["books/list"], sqlite: false, automations: [] };
+fake.state.appRecords.get("acme/books")!.warnings.push({
+  kind: "fanout",
+  version: "v1",
+  type: "books/list",
+  window: "10s",
+  peak: 64,
+  distinct: 32,
+  times: 3,
+  firstAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  lastAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+  message: "books/list called 64 times in 10 s from one page, with 32 different configs — a loop that makes one call per item",
+  fix: "Gather what the view needs in one call: a step or a workflow that returns it all (granted in app.yaml), instead of a books/list per item.",
+  example: '{"shelf":"fiction","limit":1}',
+});
 fake.state.installMs = Number(process.env.FAKE_INSTALL_MS ?? 8000);
 // The canvas, opened to edit as Edit here opens one, then changed here.
 const opened = await fetch(`${fake.strutUrl}/packages/repos`, {
@@ -135,6 +168,17 @@ Object.assign(fake.state.opened[0]!, {
   pushRelease(team, { package: "stadeum/notes", version: "0.4", actor: "bo-dev", waiting: false, at: ago(1500) });
   publishRelease(team, "stadeum/notes", "0.4", "stable");
 }
+// A linked Stadeum's catalog: what Find lists of it, and what Follow installs.
+fake.state.peerCatalogs.set("legal-benchmarks", [
+  { package: "legal/citations", publisher: "legal", key: "", urls: [], version: "1.3.0", digest: releaseDigest("legal/citations", "1.3.0"), description: "Find a case's citations", items: [{ kind: "workflow", name: "cite" }] },
+]);
+fake.state.peerSettings.set("legal-benchmarks", { membersPush: "review" });
+fake.state.commitMessages.set("legal/citations", "Cite state courts too");
+fake.state.changesHere.set("stadeum/notes", [{ kind: "concept", name: "Meeting notes", change: "edited" }]);
+fake.state.changesHere.set("legal/citations", [
+  { kind: "workflow", name: "legal/citations/cite", change: "edited" },
+  { kind: "app", name: "legal/citations/board", change: "new" },
+]);
 if (process.env.FAKE_PULL_CONFLICT) fake.state.pullConflict = process.env.FAKE_PULL_CONFLICT.split(",");
 // FAKE_FORKS=1: Stakwork's index lists stadeum/code from its repository, which has a fork the admin can push to, and a GitHub token to ask as.
 if (process.env.FAKE_FORKS) {
@@ -150,6 +194,16 @@ if (process.env.FAKE_IMAGES) {
   fake.state.indexes.get(STAKWORK_INDEX_KEY)!.releases.push(structuredClone(UNBLOCKABLE_BROWSER));
   for (const name of (process.env.FAKE_IMAGES_ANSWER ?? "").split(",").filter(Boolean)) fake.state.imagesAnswering.add(name);
   console.log(`a package that needs an image: /packages?install=${UNBLOCKABLE_BROWSER.package}&index=${STAKWORK_INDEX_KEY}&index_url=${encodeURIComponent(STAKWORK_INDEX_URL)}`);
+}
+// FAKE_WARNINGS=1: an install of stadeum/code from its repository warns, as strut's lint of an app's granted steps words it.
+if (process.env.FAKE_WARNINGS) {
+  const lint = (step: string, uses: string) =>
+    `the app stadeum/code/code: grants.steps: "stadeum/code/${step}" uses ${uses}, which a visitor's call never carries — ` +
+    "a member's page runs it, but on a public page it fails for every visitor, each worker who signs in through Peel included. " +
+    'Keep what the page lists in rows of a type the app declares (data.graph) or in useAppState, and do shell, file or app-database work in a workflow the app grants and launches (the App Concept, "Signed-in visitors")';
+  const warnings = [lint("add", "ctx.services.shell"), lint("remove", "ctx.services.shell"), lint("list", "ctx.services.artifacts, ctx.services.shell")];
+  for (const ref of Object.values(fake.state.repos.get(STRUT_CODE_REPO)!.refs)) ref.release.warnings = warnings;
+  console.log(`warnings: following git+${STRUT_CODE_REPO}@main installs stadeum/code with ${warnings.length} of them`);
 }
 if (STRUT_VOICE_URL) fake.state.voice.forward = { url: STRUT_VOICE_URL.replace(/\/+$/, ""), token: STRUT_VOICE_TOKEN ?? "" };
 console.log(

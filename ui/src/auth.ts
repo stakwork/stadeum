@@ -7,6 +7,7 @@ import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { env } from "@/lib/env";
 import { signedInWithIt, signInGoogle, tryingHere, type SignInGoogle } from "@/lib/google-app";
 import { checkPassword } from "@/lib/password";
+import { redeemPeelTicket } from "@/lib/peel";
 import { bounceOptions } from "@/lib/signin-bounce";
 import { checkSignIn } from "@/lib/signin-check";
 import { maskEmail } from "@/lib/signin-message";
@@ -41,6 +42,18 @@ export function providers(google?: SignInGoogle): Provider[] {
     const { clientId, clientSecret, redirectProxyUrl } = google;
     list.push(Google({ clientId, clientSecret, ...(redirectProxyUrl ? { redirectProxyUrl } : {}), authorization: { params: { prompt: "select_account" } } }));
   }
+  list.push(
+    Credentials({
+      id: "peel",
+      name: "Peel",
+      credentials: { ticket: { label: "Ticket", type: "text" } },
+      authorize: async (creds) => {
+        const user = await redeemPeelTicket(creds?.ticket);
+        if (!user) return null;
+        return { id: user.id, email: user.email, name: user.name };
+      },
+    }),
+  );
   list.push(
     Credentials({
       id: "password",
@@ -99,6 +112,7 @@ export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
   },
   callbacks: {
     async signIn({ user, account, profile }) {
+      if (account?.provider === "peel") return !!user.id;
       const email = emailFrom(user, profile as Record<string, unknown> | undefined, account?.provider);
       const admitted = await checkSignIn(user, email, account?.provider);
       // An admin trying the box's own Google app got in with it: everyone signs in with it now.
@@ -107,7 +121,9 @@ export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
     },
     jwt({ token, user, profile }) {
       if (user) {
+        if (user.id) token.userId = user.id;
         if (user.email) token.email = user.email.toLowerCase();
+        else delete token.email;
         // The provider's profile picture (Google's `picture`), kept on the token so the avatar can show it.
         // Auth.js pre-populates `token.picture = user.image`, so strip non-https values (e.g. Entra data URIs).
         const picture = user.image ?? (profile as { picture?: unknown } | undefined)?.picture;
@@ -117,6 +133,7 @@ export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
       return token;
     },
     session({ session, token }) {
+      if (typeof token.userId === "string") session.user.id = token.userId;
       if (typeof token.email === "string") session.user.email = token.email;
       session.user.image = isHttpsUrl(token.picture) ? token.picture : null;
       return session;
@@ -130,5 +147,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => authConf
 export const signInOptions = async () => ({
   microsoft: !!env.entra(),
   google: !!(await signInGoogle()),
+  peel: !!env.authSecret(),
   dev: env.devLogin(),
 });

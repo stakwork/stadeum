@@ -42,7 +42,7 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 - Strut's shape check (`strut/src/mothership.ts`, `checkDelegationMacaroon`): v=2, exactly the two blocks (strut appends its own per run), block 1's `agent` is `strut-agent`, its `max_cost_usd` > 0 (the delegation ceiling) and its `run_id` set (the delegation id), valid exps. `ui/src/test/strut-shape.ts` mirrors it.
 
 ### e. Push to Strut (`strut-delegation.ts:194-245,301-361`)
-- `PUT {strut}/llm/delegations/{encodeURIComponent(actor)}`, headers `Content-Type: application/json`, `Authorization: Bearer` (shared token), body `{macaroon, apiKey: vk.value, baseUrl: gatewayRoot}` (`baseUrl` = gateway ROOT, `^https?://`) → `{actor, exp, delegationId}`.
+- `PUT {strut}/llm/delegations/{encodeURIComponent(actor)}`, headers `Content-Type: application/json`, `Authorization: Bearer` (strut's key; in Hive the shared token), body `{macaroon, apiKey: vk.value, baseUrl: gatewayRoot}` (`baseUrl` = gateway ROOT, `^https?://`) → `{actor, exp, delegationId}`.
 - `GET {strut}/llm/delegations` lists `[{actor, exp, delegationId, v}]` (404 = mothership not mounted; a strut from before v2 sends no `v`, read as 1); `DELETE` removes; `GET /llm/mothership` → `{enabled:true}`.
 - Renewal: re-push if missing, past half-life (`isPastHalfLife`, `:501`) or not `v: 2`; re-mint within 15 days of exp. Upkeep runs it for everyone a minute after stadeum-ui starts, so a release that moves to v2 replaces every old copy on its first pass.
 
@@ -56,10 +56,16 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 
 ## Embedding the Strut UI
 
-- Stadeum: per page load, `POST {strut}/auth/ticket {actor, role}` (Bearer shared token; `role` the person's stadeum role, `admin` | `member`) → `{ticket, expiresAt}`, a sign-in ticket good once for 60 s; iframe `{STRUT_PUBLIC_URL}/?ticket=<ticket>&embed_origin=<stadeum origin>[&wf=&run=]` (`ui/src/lib/strut/client.ts`). Strut's UI trades it at `POST /auth/session {ticket}` for its own `SameSite=Lax` session cookie as that actor, with that role, and takes it off the URL (strut `specs/API.md` §13.1).
+- Stadeum: per page load, `POST {strut}/auth/ticket {actor, role}` (Bearer strut's key; `role` the person's stadeum role, `admin` | `member`) → `{ticket, expiresAt}`, a sign-in ticket good once for 60 s; iframe `{STRUT_PUBLIC_URL}/?ticket=<ticket>&embed_origin=<stadeum origin>[&wf=&run=]` (`ui/src/lib/strut/client.ts`). Strut's UI trades it at `POST /auth/session {ticket}` for its own `SameSite=Lax` session cookie as that actor, with that role, and takes it off the URL (strut `specs/API.md` §13.1).
 - The cookie reaches the frame only when strut and stadeum-ui are the same site: `strut.$HOST` under `$HOST` (`stack/caddy/Caddyfile`).
 - `?embed_origin=` makes strut's UI post `{type:"strut:location", params:{wf,run,v,chat,elicit}}` to the parent (`web/src/embed.ts`); an app's page alone posts `{type:"strut:ready"}` once it is on screen, `strut:location` with its `input`, and `{type:"strut:open", app, input}` when it opens another app as the page, which stadeum shows as that app's page (`ui/src/app/(app)/apps/strut-frame.tsx`). `&embed_page=` (on that origin) names stadeum's page for an app, which strut hands the app to build its links to paste on.
 - Hive instead mints mcp's `POST {mcp}/mint-token` JWT and frames `{mcp}/lab/?key=<jwt>` (Hive `src/services/strut-embed.ts:45-136`).
+
+## Opening the gateway's dashboard
+
+- An admin's Mothership link (the Models pages) is `GET /mothership` (`ui/src/app/(app)/mothership/route.ts`), opened in a new tab. For an admin it calls `POST {gw}/_plugin/auth/ticket` (Bearer provisioning token) → `{ticket, expires_in: 30}`, a ticket good once for 30 s, and answers `303` to `https://mothership.$HOST/_plugin/ui/?ticket=<ticket>` (`no-store`, `no-referrer`). A member is sent home, a signed-out person to sign in; a gateway that gives no ticket is a `502`.
+- The dashboard takes the ticket off its address, trades it at `POST /_plugin/auth/redeem {ticket}` for its own session cookie (8 hours, path `/_plugin`) as the gateway's admin user, and calls only `/_plugin/*` with it (mothership `internal/adminapi/ui/src/main.tsx`, `tickets.go`). When the session ends it shows its password sign-in, which is not routed: the admin opens the link again.
+- Caddy routes `/_plugin/*` at `mothership.$HOST` but for `/_plugin/login`, `/_plugin/admin-credentials` and `/_plugin/auth/ticket` (`stack/caddy/Caddyfile`). The plugin's other Bearer-only routes answer there as on the network: only with the provisioning token, which no browser holds.
 - Gotcha: a raw `?key=STRUT_API_KEY` gives the browser admin rights and NO actor. Never hand the key to a browser.
 
 ## gatekey

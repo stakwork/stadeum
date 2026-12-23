@@ -19,8 +19,15 @@ describe("setRole", () => {
   it("promotes and demotes someone else", async () => {
     const ada = await person("ada@acme.test");
     const ben = await person("ben@acme.test");
-    expect(await setRole(ada, ben.id, "admin")).toEqual({ ok: true });
+    expect(await setRole(ada, ben.id, "admin")).toEqual({ ok: true, user: expect.objectContaining({ id: ben.id, role: "member" }) });
     expect(await roleOf(ben.id)).toBe("admin");
+    expect(await setRole(ada, ben.id, "member")).toEqual({ ok: true, user: expect.objectContaining({ id: ben.id, role: "admin" }) });
+    expect(await roleOf(ben.id)).toBe("member");
+  });
+
+  it("names no one when the role is the one they have", async () => {
+    const ada = await person("ada@acme.test");
+    const ben = await person("ben@acme.test");
     expect(await setRole(ada, ben.id, "member")).toEqual({ ok: true });
     expect(await roleOf(ben.id)).toBe("member");
   });

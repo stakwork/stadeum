@@ -188,6 +188,17 @@ if grep -q 'tenant-token-1' "$WORK/out"; then fail "the pods token was printed";
 if rerun pods-bad.env STADEUM_PODS_URL=http://pods.example.com; then fail "a pods URL that isn't https was taken"; fi
 echo "ok - pods a host gives are added, the token unprinted"
 
+# 9. The treasury's invite, as a host gives it at a claim: added when .env
+# lacks it (unprinted, quoted for compose); a value that is not an invite
+# link stops the install.
+INVITE='sphinx.chat://?action=i&d=AbC-12_xyz&c=Zz9-q_8'
+rerun invite.env "STADEUM_DAEMON_INVITE=$INVITE" || fail "a re-run given the treasury's invite"
+grep -qxF "DAEMON_INVITE='$INVITE'" "$WORK/invite.env" || fail "DAEMON_INVITE: $(grep '^DAEMON_INVITE=' "$WORK/invite.env")"
+if grep -q 'AbC-12_xyz' "$WORK/out"; then fail "the treasury's invite was printed"; fi
+cmp -s "$WORK/before.env" <(without DAEMON_INVITE "$WORK/invite.env") || fail "adding the invite changed another value"
+if rerun invite-bad.env STADEUM_DAEMON_INVITE=https://example.com/invite; then fail "a value that isn't an invite link was taken"; fi
+echo "ok - the treasury's invite a host gives is added, unprinted"
+
 # 9. The GitHub App a host gives for the connect seam: added when .env lacks
 # it (the secret unprinted), kept on a re-run, its secret rotated by
 # STADEUM_REPLACE alone; a client ID without its secret, or a slug that is
@@ -341,7 +352,8 @@ echo "ok - a move replaces the name and the bounce, and adds the old name"
 # plain http, every upstream absent, so 502 means "proxied"), with and
 # without an old name: the old name's pages go on to HOST, path and query
 # kept; another Stadeum's three routes, strut and the gateway are served on
-# it as they are; and without one, the old name gets none of that.
+# it as they are; and without one, the old name gets none of that. And the
+# gateway's dashboard is served, but none of the three ways to its session.
 if docker info >/dev/null 2>&1; then
   caddy_image=$(grep -m1 -oE 'caddy:[0-9.]+-alpine' "$ROOT/stack/stadeum.yml")
   # caddy_env OLD NAME [box]: the caddy service's environment as compose makes it, with HOST and
@@ -385,6 +397,13 @@ if docker info >/dev/null 2>&1; then
   expect strut.old.localhost /health '502 ' "strut is served on the old name"
   expect mothership.old.localhost /.well-known/openid-configuration '502 ' "the gateway's issuer document is served on the old name"
   expect mothership.old.localhost /api/keys '404 ' "the gateway's admin API stays closed on the old name"
+  for path in /_plugin/ui/ /_plugin/ui/agents /_plugin/auth/redeem /_plugin/me /_plugin/spend/by-user; do
+    expect mothership.new.localhost "$path" '502 ' "the gateway's dashboard is served"
+  done
+  for path in /_plugin/login /_plugin/admin-credentials /_plugin/auth/ticket /_plugin/%6cogin \
+    / /api/governance/customers /v1/chat/completions /health; do
+    expect mothership.new.localhost "$path" '404 ' "only the box's network gets a dashboard session, the admin API or Bifrost's own pages"
+  done
   docker rm -f "stadeum-install-test-moved-$$" >/dev/null
 
   serve plain ""
@@ -394,7 +413,7 @@ if docker info >/dev/null 2>&1; then
     case "$(answer "$name" /members)" in 308* | 502*) fail "$name is served without an old name" ;; esac
   done
   docker rm -f "stadeum-install-test-plain-$$" >/dev/null
-  echo "ok - Caddy serves the old name's three names after a move, and nothing without one"
+  echo "ok - Caddy serves the old name's three names after a move, and nothing without one; the dashboard but not its sign-in"
 
   # 15. An app's own domain, over https as on a box. The Caddyfile as it is
   # but for one line (`local_certs`: Caddy's own CA signs, since no ACME
@@ -469,3 +488,104 @@ rerun shared2.env 'STADEUM_SHARED_MODEL_PROVIDERS=[{"provider":"numes","key":"nm
   fail "a re-run with a new key for every box"
 grep -qxF "STADEUM_SHARED_MODEL_PROVIDERS='[{\"provider\":\"numes\",\"key\":\"nm-2\"}]'" "$WORK/shared2.env" || fail "a new key for every box not written"
 echo "ok - every box's model providers sit beside the box's own, and are replaced"
+
+# 8. A host's Exa key fills .env's blank line without STADEUM_REPLACE, and a
+# new one replaces it with it. The key is never printed.
+echo "EXA_API_KEY=" >>"$WORK/before.env"
+rerun exa.env STADEUM_EXA_API_KEY=exa-1 || fail "a re-run giving an Exa key"
+grep -qxF "EXA_API_KEY=exa-1" "$WORK/exa.env" || fail "the Exa key not written: $(grep '^EXA_API_KEY=' "$WORK/exa.env")"
+cmp -s <(without EXA_API_KEY "$WORK/before.env") <(without EXA_API_KEY "$WORK/exa.env") || fail "the Exa key changed another line"
+if grep -q 'exa-1' "$WORK/out"; then fail "the Exa key was printed"; fi
+cp "$WORK/exa.env" "$WORK/before.env"
+rerun exa-kept.env STADEUM_EXA_API_KEY=exa-2 || fail "a re-run with another Exa key"
+grep -qxF "EXA_API_KEY=exa-1" "$WORK/exa-kept.env" || fail "an Exa key .env has was changed without STADEUM_REPLACE"
+rerun exa2.env STADEUM_EXA_API_KEY=exa-2 STADEUM_REPLACE=EXA_API_KEY || fail "a re-run replacing the Exa key"
+grep -qxF "EXA_API_KEY=exa-2" "$WORK/exa2.env" || fail "a new Exa key not written"
+echo "ok - a host's Exa key fills the blank, is kept, and is replaced"
+
+# 16. The install never runs compose beside ops: it waits for a one-off ops
+# (a release going in) to end, then stops the ops service, and brings ops up
+# after the rest. A run that ends before that starts the ops it stopped.
+# What an up cut short left under a temporary name goes first.
+# Docker and compose are fakes that write down what they were asked.
+cat >"$WORK/ops.sh" <<'EOF'
+eval "$(sed '/^main "\$@"$/,$d' "$INSTALL")"
+BOX=$OPS_DIR
+printf 'stadeum-ops-handover\n' >"$OPS_DIR/oneoff"
+printf 'stadeum-ops-1\n' >"$OPS_DIR/service"
+docker() {
+  printf 'docker %s\n' "$*" >>"$OPS_DIR/log"
+  case "$1" in
+    ps) case "$*" in
+        # What an up cut short leaves, beside a container made and not started yet.
+        *status=created*) printf 'b39fd50cc8e9_stadeum-strut-1\nstadeum-caddy-1\n' ;;
+        *oneoff=True*) cat "$OPS_DIR/oneoff" ;;
+        *) cat "$OPS_DIR/service" ;;
+      esac ;;
+    wait) : >"$OPS_DIR/oneoff" ;;
+    stop) : >"$OPS_DIR/service" ;;
+    start) printf '%s\n' "$2" >"$OPS_DIR/service" ;;
+  esac
+}
+compose() {
+  printf 'compose %s\n' "$*" >>"$OPS_DIR/log"
+  [ "$1" != config ] || printf 'caddy\nops\nstrut\n'
+}
+pull_images() { :; }
+neo4j_guard() { :; }
+trap restart_ops EXIT
+quiet_ops
+clear_leftovers
+case "$1" in
+  early) die "DNS does not point here yet" ;;
+  start) start ;;
+esac
+EOF
+opsrun() {
+  local dir=$WORK/ops-$1
+  mkdir -p "$dir"
+  env -i PATH="$PATH" INSTALL="$ROOT/scripts/install.sh" OPS_DIR="$dir" bash "$WORK/ops.sh" "$1" >"$WORK/out" 2>&1
+}
+opsrun start || fail "an install with ops at work"
+grep -E '^docker (wait|stop|start|rm)|^compose up' "$WORK/ops-start/log" >"$WORK/ops-steps"
+printf '%s\n' 'docker wait stadeum-ops-handover' 'docker stop stadeum-ops-1' 'docker rm b39fd50cc8e9_stadeum-strut-1' \
+  'compose up -d --wait caddy strut' 'compose up -d --wait ops' |
+  cmp -s - "$WORK/ops-steps" || fail "the install ran beside ops, kept what an up cut short left, or brought ops up before the rest: $(cat "$WORK/ops-steps")"
+if opsrun early; then fail "a run that ends early"; fi
+[ "$(grep -E '^docker (stop|start)' "$WORK/ops-early/log")" = $'docker stop stadeum-ops-1\ndocker start stadeum-ops-1' ] ||
+  fail "a run that ends early did not start ops again: $(cat "$WORK/ops-early/log")"
+echo "ok - the install waits for ops, stops it, clears what an up cut short left, and starts ops again"
+
+# 17. The treasury alone not healthy (its LSP out of reach) is a warning:
+# the rest is waited for again without it, and ops still comes up. Anything
+# else not healthy stops the install, and ops is not brought up.
+# Compose is a fake whose $BAD service never turns healthy.
+cat >"$WORK/treasury.sh" <<'EOF'
+eval "$(sed '/^main "\$@"$/,$d' "$INSTALL")"
+BOX=$T_DIR
+compose() {
+  printf 'compose %s\n' "$*" >>"$T_DIR/log"
+  case "$1" in
+    config) printf 'caddy\nops\nstrut\ntreasury\n' ;;
+    ps) if [ "$BAD" = treasury ]; then echo unhealthy; else echo healthy; fi ;;
+    up) shift 3; for s in "$@"; do [ "$s" != "$BAD" ] || return 1; done ;;
+  esac
+}
+pull_images() { :; }
+neo4j_guard() { :; }
+start
+EOF
+trun() {
+  mkdir -p "$WORK/t-$1"
+  env -i PATH="$PATH" INSTALL="$ROOT/scripts/install.sh" T_DIR="$WORK/t-$1" BAD="$1" bash "$WORK/treasury.sh" >"$WORK/out" 2>&1
+}
+trun treasury || fail "an install whose treasury can't reach its LSP"
+grep -q '^warning: the treasury' "$WORK/out" || fail "a treasury that is not up gives no warning"
+printf '%s\n' 'compose up -d --wait caddy strut treasury' 'compose up -d --wait caddy strut' 'compose up -d --wait ops' |
+  cmp -s - <(grep '^compose up' "$WORK/t-treasury/log") || fail "the rest not waited for without the treasury, or ops not brought up: $(cat "$WORK/t-treasury/log")"
+if trun strut; then fail "an install whose strut is not healthy"; fi
+grep -q 'did not come up healthy' "$WORK/out" || fail "a strut that is not healthy does not say so"
+if grep -q '^compose up -d --wait ops' "$WORK/t-strut/log"; then fail "ops brought up beside a strut that is not healthy"; fi
+trun none || fail "an install that comes up healthy"
+if grep -q 'warning' "$WORK/out"; then fail "an install that comes up healthy warns"; fi
+echo "ok - the treasury alone not healthy is a warning; anything else stops the install"

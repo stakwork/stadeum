@@ -28,4 +28,7 @@ RUN npm install --prefix /opt/prisma --no-save --omit=dev prisma@6.19.3 && npm c
 USER stadeum
 VOLUME /data
 EXPOSE 3000
-CMD ["sh", "-c", "/opt/prisma/node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma && node server.js"]
+# exec: node takes the shell's place, so a stop reaches it. Under sh, Docker's
+# SIGTERM went unheard and every stop waited out its timeout (2 minutes in a
+# backup) before the kill.
+CMD ["sh", "-c", "/opt/prisma/node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma && exec node server.js"]

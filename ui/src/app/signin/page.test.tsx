@@ -1,8 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const box = vi.hoisted(() => ({
-  options: { microsoft: false, google: false, dev: false },
+  options: { microsoft: false, google: false, peel: false, dev: false } as {
+    microsoft: boolean;
+    google: boolean;
+    peel?: boolean;
+    dev: boolean;
+  },
   passwords: false,
 }));
 // next-auth's entry imports next/server, which vitest's node env cannot resolve; the page needs only its error classes.
@@ -13,9 +18,20 @@ vi.mock("@/lib/session", () => ({ currentUser: async () => null }));
 
 const { default: SignInPage } = await import("./page");
 
+const savedEnv = { podName: process.env.POD_NAME, adminEmail: process.env.STADEUM_ADMIN_EMAIL };
+
 beforeEach(() => {
   box.options = { microsoft: false, google: false, dev: false };
   box.passwords = false;
+  delete process.env.POD_NAME;
+  delete process.env.STADEUM_ADMIN_EMAIL;
+});
+
+afterEach(() => {
+  if (savedEnv.podName === undefined) delete process.env.POD_NAME;
+  else process.env.POD_NAME = savedEnv.podName;
+  if (savedEnv.adminEmail === undefined) delete process.env.STADEUM_ADMIN_EMAIL;
+  else process.env.STADEUM_ADMIN_EMAIL = savedEnv.adminEmail;
 });
 
 async function page(): Promise<string> {
@@ -79,5 +95,65 @@ describe("the sign-in page", () => {
     const html = await page();
     expect(html).not.toContain("Continue with");
     expect(html).toContain("set up yet.");
+  });
+
+  it("hides pod dev sign-in instructions outside a pod", async () => {
+    box.options = { microsoft: false, google: false, dev: true };
+    process.env.STADEUM_ADMIN_EMAIL = "test@example.com";
+    const html = await page();
+    expect(html).not.toContain("Pod dev sign-in");
+    expect(html).not.toContain("test@example.com");
+  });
+
+  it("hides pod dev sign-in instructions in a pod when dev login is off", async () => {
+    process.env.POD_NAME = "pod-abc123";
+    process.env.STADEUM_ADMIN_EMAIL = "test@example.com";
+    box.options = { microsoft: false, google: true, dev: false };
+    const html = await page();
+    expect(html).not.toContain("Pod dev sign-in");
+    expect(html).not.toContain("test@example.com");
+  });
+
+  it("shows pod dev sign-in instructions with the admin email when dev is the only method", async () => {
+    process.env.POD_NAME = "pod-abc123";
+    process.env.STADEUM_ADMIN_EMAIL = "test@example.com";
+    box.options = { microsoft: false, google: false, dev: true };
+    const html = await page();
+    expect(html).toContain("Pod dev sign-in");
+    expect(html).toContain("test@example.com");
+    expect(html).not.toContain("Turn on the Dev switch");
+  });
+
+  it("mentions the Dev switch in pod dev sign-in instructions when another method is configured", async () => {
+    process.env.POD_NAME = "pod-abc123";
+    process.env.STADEUM_ADMIN_EMAIL = "test@example.com";
+    box.options = { microsoft: false, google: true, dev: true };
+    const html = await page();
+    expect(html).toContain("Pod dev sign-in");
+    expect(html).toContain("Turn on the Dev switch");
+    expect(html).toContain("test@example.com");
+  });
+
+  it("places Continue with Peel directly below Continue with Google, secondary when Google is configured and primary when alone", async () => {
+    box.options = { microsoft: false, google: true, peel: true, dev: false };
+    const html = await page();
+    const google = button(html, "Continue with Google");
+    const peelBtn = button(html, "Continue with Peel");
+    expect(html.indexOf("Continue with Google")).toBeLessThan(html.indexOf("Continue with Peel"));
+    expect(dark(google)).toBe(true);
+    expect(dark(peelBtn)).toBe(false);
+
+    box.options = { microsoft: false, google: false, peel: true, dev: false };
+    const peelOnly = await page();
+    expect(dark(button(peelOnly, "Continue with Peel"))).toBe(true);
+  });
+
+  it("tells the user to enter any email in a pod when no admin email is set", async () => {
+    process.env.POD_NAME = "pod-abc123";
+    box.options = { microsoft: false, google: false, dev: true };
+    const html = await page();
+    expect(html).toContain("Pod dev sign-in");
+    expect(html).toContain("any email");
+    expect(html).not.toContain("as admin");
   });
 });

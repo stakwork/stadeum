@@ -9,7 +9,7 @@ import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 const who = vi.hoisted(() => ({ email: null as string | null }));
 vi.mock("@/auth", () => ({ auth: async () => (who.email ? { user: { email: who.email } } : null) }));
 
-const { appPage } = await import("./open");
+const { appPage, openApp } = await import("./open");
 
 let fake: FakeStack;
 const saved = { ...process.env };
@@ -62,5 +62,18 @@ describe("appPage", () => {
     expect(await appPage(42 as unknown as string)).toBeNull();
     process.env.STRUT_URL = "http://127.0.0.1:9";
     expect(await appPage("strut/jamie")).toBeNull();
+  });
+});
+
+describe("openApp", () => {
+  it("returns unreachable when strut cannot be reached", async () => {
+    process.env.STRUT_URL = "http://127.0.0.1:9";
+    expect(await openApp("strut/jamie")).toEqual({ error: "unreachable" });
+  });
+
+  it("returns unavailable for an invalid app key or an admin-only app for a member", async () => {
+    expect(await openApp("../bad")).toEqual({ error: "unavailable" });
+    expect(await openApp("strut/earnings")).toEqual({ error: "unavailable" });
+    expect(await openApp("strut/jamie@v1")).toEqual({ error: "unavailable" });
   });
 });

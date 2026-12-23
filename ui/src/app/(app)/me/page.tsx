@@ -9,6 +9,7 @@ import { ThemeCards } from "@/components/theme-switch";
 import { db } from "@/lib/db";
 import { absoluteTime, longDate, relativeTime } from "@/lib/format";
 import { ensureDelegation } from "@/lib/mothership/delegation";
+import { personLabel, personSecondary, shortPubkey } from "@/lib/peel-key";
 import { isAdmin, roleLabel, isRole } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
 import { grantsOf, hostOf } from "@/lib/stadeums";
@@ -43,6 +44,9 @@ export default async function MePage() {
   const sphinx = Array.isArray(accounts) ? accounts.filter((a) => a.kind === "sphinx") : [];
   const access = describeDelegation(m);
   const admin = isAdmin(user.role);
+  const canUnlinkPeel = !!user.email || sphinx.length > 1;
+  const profileName = personLabel(user);
+  const profileSecondary = personSecondary(user);
   const now = new Date();
 
   return (
@@ -54,8 +58,8 @@ export default async function MePage() {
         <div className="rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="truncate text-[15px] font-medium text-ink">{user.name || user.email}</span>
-              {user.name && <span className="truncate text-[14px] text-ink-3">{user.email}</span>}
+              <span className="truncate text-[15px] font-medium text-ink">{profileName}</span>
+              {profileSecondary && <span className="truncate text-[14px] text-ink-3">{profileSecondary}</span>}
             </div>
             <form action={signOutAction}>
               <button type="submit" className={buttonClass.secondary}>
@@ -72,10 +76,14 @@ export default async function MePage() {
 
       {/* A strut from before the accounts routes answers 404: nothing to show. */}
       {accounts !== "unsupported" && (
-        <section aria-labelledby="sphinx" className="flex max-w-3xl flex-col gap-3">
-          <SectionLabel id="sphinx">Sphinx</SectionLabel>
+        <section aria-labelledby="peel" className="flex max-w-3xl flex-col gap-3">
+          <SectionLabel id="peel">Peel</SectionLabel>
           <div className="flex flex-col gap-4 rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
-            <p className="max-w-xl text-[14.5px] text-ink-2">Link Peel, so Jamie in a Sphinx tribe knows it’s you, and Peel opens this Stadeum’s apps as you.</p>
+            <p className="max-w-xl text-[14.5px] text-ink-2">
+              {sphinx.length > 0
+                ? "Peel is linked to your account. You can sign into Stadeum with Peel, open this Stadeum’s apps from Peel as you, and Jamie in your Sphinx tribes knows it’s you."
+                : "Link Peel so you can sign into Stadeum with Peel, open this Stadeum’s apps from Peel as you, and let Jamie in a Sphinx tribe know it’s you."}
+            </p>
             {accounts === null ? (
               <p className="text-[13px] text-warn">Strut isn’t answering, so your links can’t be shown. Try again in a moment.</p>
             ) : (
@@ -89,17 +97,24 @@ export default async function MePage() {
                       <span className="truncate text-[15px] font-medium text-ink">{a.name || "Sphinx account"}</span>
                       <span className="text-[13px] text-ink-3">
                         <code className="font-mono text-[12.5px] text-ink-2" title={a.key}>
-                          {shortKey(a.key)}
+                          {shortPubkey(a.key)}
                         </code>{" "}
                         · Linked {longDate(new Date(a.at))}
                       </span>
+                      {!canUnlinkPeel && (
+                        <span className="mt-1 text-[12.5px] text-ink-3">
+                          Peel is your only sign-in method, so this link cannot be removed.
+                        </span>
+                      )}
                     </div>
-                    <form action={removeAccount}>
-                      <input type="hidden" name="account" value={a.account} />
-                      <button type="submit" className={buttonClass.danger}>
-                        Remove
-                      </button>
-                    </form>
+                    {canUnlinkPeel && (
+                      <form action={removeAccount}>
+                        <input type="hidden" name="account" value={a.account} />
+                        <button type="submit" className={buttonClass.danger}>
+                          Remove
+                        </button>
+                      </form>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -203,9 +218,6 @@ export default async function MePage() {
     </>
   );
 }
-
-/** A key as a person reads it: its ends. */
-const shortKey = (key: string) => (key.length > 16 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key);
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (

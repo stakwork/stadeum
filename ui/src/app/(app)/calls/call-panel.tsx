@@ -378,7 +378,7 @@ function Controls({ call, risen }: { call: Call; risen: boolean }) {
           >
             <MicIcon off={!call.microphone} />
           </RoundButton>
-          <RoundButton label="End" onClick={call.hangUp} className="bg-danger text-white hover:opacity-90">
+          <RoundButton label="End" onClick={call.hangUp} className="bg-warn text-paper hover:opacity-90">
             <HangUpIcon />
           </RoundButton>
         </>

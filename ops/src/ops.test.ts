@@ -139,6 +139,58 @@ describe("the loop", () => {
     expect(stack.tags.get("ghcr.io/stakwork/stadeum-ui:stable")).toBe("sha256:stadeum-ui-1");
   });
 
+  it("stopped while it updates, finishes the update and hands no release over", async () => {
+    const { ops, stadeum, stack } = setup();
+    stack.publish("strut", "sha256:strut-2");
+    stack.release("sha256:ops-2", stack.releases.get("sha256:ops-1")!, "sha256:ui-2");
+    stadeum.current = settings({ requests: [{ id: "r7", kind: "update", at: "2026-11-05T11:59:00Z" }] });
+    const up = stack.up.bind(stack);
+    stack.up = async (s, o) => {
+      ops.stop();
+      await up(s, o);
+    };
+    await ops.tick();
+    expect(stack.containers.get("strut")).toBe("sha256:strut-2");
+    expect(stadeum.events.map((e) => [e.kind, e.outcome, e.detail])).toEqual([
+      ["update", "ok", expect.stringContaining("Updated strut")],
+      ["update", "skipped", "The release was not applied: ops was stopped first. The next update applies it."],
+    ]);
+    expect(stack.calls.filter((c) => c.startsWith("spawn"))).toEqual([]);
+    // The release's tags stay on what runs: the compose up after the stop brings none of it in.
+    expect(stack.tags.get("ghcr.io/stakwork/stadeum-ui:stable")).toBe("sha256:stadeum-ui-1");
+    expect(stadeum.statuses.flatMap((s) => s.done ?? [])).toEqual(["r7"]);
+    expect(stadeum.statuses.at(-1)!.phase).toBe("idle");
+  });
+
+  it("stopped during the nightly backup, finishes it and leaves the updates", async () => {
+    const { ops, stadeum, stack, restic } = setup("2026-11-05T03:20:00Z");
+    stack.publish("strut", "sha256:strut-2");
+    stadeum.current = settings({ backups: destination });
+    const backup = restic.backup.bind(restic);
+    restic.backup = async (paths, host, tag) => {
+      ops.stop();
+      return backup(paths, host, tag);
+    };
+    await ops.tick();
+    expect(restic.calls).toEqual(["open", expect.stringMatching(/^backup warmup /), expect.stringMatching(/^backup stadeum /), "forget"]);
+    expect(stadeum.events.map((e) => [e.kind, e.outcome])).toEqual([
+      ["backup", "ok"],
+      ["update", "skipped"],
+    ]);
+    expect(stack.containers.get("strut")).toBe("sha256:strut-1");
+  });
+
+  it("stopped, starts nothing: what was asked waits for the next ops", async () => {
+    const { ops, stadeum, stack } = setup();
+    stack.publish("strut", "sha256:strut-2");
+    stadeum.current = settings({ requests: [{ id: "r8", kind: "update", at: "2026-11-05T11:59:00Z" }] });
+    ops.stop();
+    await ops.tick();
+    expect(stack.calls).toEqual([]);
+    expect(stadeum.events).toEqual([]);
+    expect(stadeum.statuses.flatMap((s) => s.done ?? [])).toEqual([]);
+  });
+
   it("keeps still while a release is being applied", async () => {
     const { ops, stadeum, stack, registry } = setup();
     stack.handover = true;

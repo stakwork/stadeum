@@ -1,4 +1,4 @@
-import type { DeclaredImage, InstalledPackage, PackageCan, PackageHit, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
+import type { DeclaredImage, InstalledPackage, PackageCan, PackageHit, PackageHome, PackageIndex, PackageInstall, PackageRepo, PackageSubscription } from "@/lib/strut/client";
 
 /**
  * The Packages page's reading of strut's packages (strut `specs/API.md`
@@ -261,6 +261,15 @@ const LEADS: Record<string, string> = {
   package_repo_unreachable: "The repo isn’t answering. Try again later.",
   package_ref_not_found: "That branch or tag doesn’t exist.",
   subscription_invalid: "Strut won’t follow that.",
+  peer_unknown: "This Stadeum isn’t linked to that one.",
+  package_commit_repository: "It’s opened from a repository. Commit it on Publishing.",
+  package_commit_no_home: "Nothing here keeps or follows it.",
+  release_present: "Nothing changed here.",
+  release_conflict: "The team changed something you changed here.",
+  release_push_off: "That Stadeum takes no changes now.",
+  release_unreachable: "That Stadeum isn’t answering. Try again later.",
+  release_refused: "It can’t be committed from here.",
+  release_behind: "The latest moved. Try again.",
   subscription_unknown: "That isn’t followed any more.",
   package_repo_owned: "It’s open for editing here. Close it on the Publishing page first.",
   package_repo_open: "It’s already open for editing here.",
@@ -293,6 +302,71 @@ export function explainRefusal(detail: string | undefined, status: number, leads
   const lead = leads?.[code] ?? LEADS[code] ?? (code.startsWith("catalog_") ? "The publisher’s catalog failed its checks. Nothing was installed." : undefined);
   if (!lead) return detail;
   return words ? `${lead} Strut says: ${words}` : lead;
+}
+
+// ── warnings ─────────────────────────────────────────────────────────────
+
+/**
+ * Warnings that say the same thing of different things, said once: the
+ * words they share before what differs (`head`) and after it (`tail`), and
+ * what differs, one item each. A warning like no other is a group of its
+ * own, its words all in `head`.
+ */
+export interface WarningGroup {
+  head: string;
+  items: string[];
+  tail: string;
+}
+
+/** Two warnings say the same thing when the words they share at their ends are at least this share of the longer. */
+const SAME_SHARE = 0.5;
+
+const wordsOf = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+const sharedStart = (a: readonly string[], b: readonly string[]) => {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  return n;
+};
+const sharedEnd = (a: readonly string[], b: readonly string[]) => sharedStart([...a].reverse(), [...b].reverse());
+
+/** Strut's warnings, each as it says it (strut words them; this reads none of them), grouped as `WarningGroup` says, in the order they came. */
+export function groupWarnings(warnings: readonly string[]): WarningGroup[] {
+  const groups: string[][][] = [];
+  for (const w of [...new Set(warnings.map((x) => x.trim()).filter(Boolean))]) {
+    const words = wordsOf(w);
+    const same = groups.find(([first]) => {
+      const start = sharedStart(first!, words);
+      const end = Math.min(sharedEnd(first!, words), Math.min(first!.length, words.length) - start);
+      return start + end >= SAME_SHARE * Math.max(first!.length, words.length);
+    });
+    if (same) same.push(words);
+    else groups.push([words]);
+  }
+  return groups.map((members) => {
+    const [first] = members;
+    if (members.length === 1) return { head: first!.join(" "), items: [], tail: "" };
+    let start = Math.min(...members.map((m) => sharedStart(first!, m)));
+    const endAt = (start: number) => Math.min(...members.map((m) => Math.min(sharedEnd(first!, m), m.length - start)));
+    // Every one keeps a word of its own: one that is another with words put in gives back some of the start.
+    while (start > 0 && members.some((m) => m.length - start - endAt(start) < 1)) start--;
+    let end = Math.max(0, Math.min(endAt(start), ...members.map((m) => m.length - start - 1)));
+    // What differs is whole: never cut where it is a word in one and the end of a clause (a list's comma) in another.
+    const clean = (words: string[]) => new Set(words.map((w) => /[,;:.]$/.test(w))).size === 1;
+    while (end > 0 && !clean(members.map((m) => m[m.length - end - 1]!))) end--;
+    while (start > 0 && !clean(members.map((m) => m[start]!))) start--;
+    return {
+      head: first!.slice(0, start).join(" "),
+      items: members.map((m) => m.slice(start, m.length - end).join(" ").replace(/[,;:]$/, "")),
+      tail: first!.slice(first!.length - end).join(" "),
+    };
+  });
+}
+
+/** What every warning is about, when they all start by naming the same thing (`the app x/y: …`); its words, else undefined. */
+export function warningsSubject(warnings: readonly string[]): string | undefined {
+  const subjects = new Set(warnings.map((w) => w.trim().match(/^([^:]{1,120}):\s/)?.[1]));
+  const [only] = subjects;
+  return subjects.size === 1 && only ? only : undefined;
 }
 
 // ── an install as it goes ────────────────────────────────────────────────
@@ -488,9 +562,9 @@ export function subscriptionIdOf(r: Pick<RepositoryRef, "source">): string {
 /** Something the box follows, as the page shows it: strut's record, and the person it is (none: nobody's); a bundle's parts the same. */
 export type Followed = Omit<PackageSubscription, "parts"> & { whose?: string; mine: boolean; parts?: Followed[] };
 
-/** Where it comes from: a branch's ref, or a catalog's address and channel. */
-export const followedFrom = (f: Pick<PackageSubscription, "id" | "ref" | "url" | "channel">) =>
-  f.ref ?? (f.url ? `${hostOf(f.url)}${f.channel ? `, channel ${f.channel}` : ""}` : f.id);
+/** Where it comes from: a branch's ref, the package it follows of a catalog, or a catalog's address and channel. */
+export const followedFrom = (f: Pick<PackageSubscription, "id" | "ref" | "url" | "channel" | "package">) =>
+  f.ref ?? f.package ?? (f.url ? `${hostOf(f.url)}${f.channel ? `, channel ${f.channel}` : ""}` : f.id);
 
 /**
  * How it stands, as a dot and a word: its last read failed (a bundle's
@@ -670,3 +744,57 @@ export const repoEdits = (r: Pick<PackageRepo, "added" | "forked" | "deleted">) 
   ...r.forked.map((i) => ({ ...i, mark: "edited" as const })),
   ...r.deleted.map((i) => ({ ...i, mark: "deleted" as const })),
 ];
+
+// ── homes ───────────────────────────────────────────────────────────────
+
+/** A repository as a person reads it, from its `git+` ref or address: `github.com/acme/tools`. */
+export const repositoryOf = (ref: string) =>
+  ref
+    .replace(/^git\+/, "")
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/[@#].*$/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
+
+/**
+ * Where a package is kept, in the words a row shows: "This Stadeum", the
+ * repository, the linked Stadeum by its name (`peers`: strut's peer id →
+ * the name it gave), or the store (a catalog at an address: its host).
+ */
+export function homeWords(home: PackageHome | undefined, peers: Readonly<Record<string, string>>): string {
+  if (!home) return "";
+  if ("here" in home) return "This Stadeum";
+  if ("repository" in home) return home.repository;
+  if ("peer" in home) return peers[home.peer] ?? home.peer;
+  return home.url ? hostOf(home.url) : "Store";
+}
+
+/** Where something the box follows is kept: this box, a linked Stadeum, a repository, or a catalog at an address. */
+export function followedHome(f: Pick<PackageSubscription, "here" | "peer" | "ref" | "url" | "package">): PackageHome | undefined {
+  if (f.here) return { here: true };
+  if (f.peer) return { peer: f.peer };
+  if (f.ref) return { repository: repositoryOf(f.ref) };
+  if (f.url) return { publisher: f.package?.split("/")[0] ?? "", url: f.url };
+  return undefined;
+}
+
+/** What is changed here and not sent home yet: items edited or made here, never an edit a release set aside. */
+export const changesHere = (p: Pick<InstalledPackage, "changes">) => (p.changes ?? []).filter((c) => c.change !== "set-aside").length;
+
+/** "1 change here", "3 changes here". */
+export const changesWords = (n: number) => `${n} change${n === 1 ? "" : "s"} here`;
+
+/**
+ * A subscription to a linked Stadeum's package, or this box's own, as
+ * strut names one: `<peer>.<publisher>.<name>` (`here.…` for the box's
+ * own), cut to strut's grammar. One already following the same package is
+ * the same subscription.
+ */
+export function catalogSubscriptionId(from: string, pkg: string, subs: ReadonlyArray<Pick<PackageSubscription, "id" | "peer" | "here" | "package">>): string {
+  const same = subs.find((s) => s.package === pkg && (from === "here" ? s.here : s.peer === from));
+  if (same) return same.id;
+  const taken = new Set(subs.map((s) => s.id));
+  let id = `${from}.${pkg.replace("/", ".")}`.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 56) || "follow";
+  while (taken.has(id)) id = `${id.slice(0, 56)}-${fnv1a(`${id}:${taken.size}`).slice(0, 6)}`;
+  return id;
+}

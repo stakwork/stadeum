@@ -15,12 +15,18 @@ import {
   pinNote,
   restoreNote,
 } from "@/lib/app-versions";
-import { listApps } from "@/lib/apps";
+import { isAssistant, listApps } from "@/lib/apps";
 import { db } from "@/lib/db";
+import { domainDns, type DomainDns } from "@/lib/domain-dns";
+import { env } from "@/lib/env";
 import { absoluteTime, relativeTime } from "@/lib/format";
+import { publicLink, sharedWith, staysPublic } from "@/lib/public-view";
 import { requireAdmin } from "@/lib/session";
+import { getPublicView, getPublicViewNeeds, StrutHttpError, type PublicViewNeeds } from "@/lib/strut/client";
 import { appName } from "../../app-name";
 import { LiveChange, PinToggle } from "../../manage";
+import { PublicSection } from "../../public";
+import { WarningList } from "../../warnings";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +67,9 @@ export default async function AppVersionsPage({ params }: Params) {
   const release = liveRelease(versions);
   const by = release?.by ? await db.user.findUnique({ where: { actor: release.by } }) : null;
   const published = versions.versions[app.active]?.createdAt;
+  const sharing = app.admin || isAssistant(app.name) ? null : await publicState(app.name);
+  const currentWarnings = usage.filter((w) => w.version === app.active);
+  const earlierWarnings = usage.filter((w) => w.version !== app.active);
 
   return (
     <>
@@ -77,7 +86,7 @@ export default async function AppVersionsPage({ params }: Params) {
               {app.seeded
                 ? "Built-in apps always run their latest version."
                 : release
-                  ? `Live since ${relativeTime(release.createdAt)}${by ? `, by ${by.name || by.email}` : ""}`
+                  ? `Live since ${relativeTime(release.createdAt)}${by ? `, by ${by.name || by.email || by.actor}` : ""}`
                   : `${app.active}${published ? `, published ${relativeTime(published)}` : ""}`}
             </span>
           </div>
@@ -89,6 +98,34 @@ export default async function AppVersionsPage({ params }: Params) {
             ))}
         </div>
       </section>
+
+      {usage.length > 0 && (
+        <section aria-labelledby="warnings" className="flex flex-col gap-3">
+          <SectionLabel id="warnings">Usage warnings, last day</SectionLabel>
+          {currentWarnings.length > 0 && <WarningList warnings={currentWarnings} />}
+          {earlierWarnings.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {currentWarnings.length > 0 && <span className="text-[12.5px] font-medium text-ink-3">Earlier versions</span>}
+              <WarningList warnings={earlierWarnings} earlier />
+            </div>
+          )}
+        </section>
+      )}
+
+      {sharing && (
+        <section aria-labelledby="sharing" className="flex flex-col gap-3">
+          <SectionLabel id="sharing">Sharing</SectionLabel>
+          <PublicSection
+            name={app.name}
+            title={app.title}
+            shared={sharing.shared}
+            needs={sharing.needs ? sharedWith(sharing.needs) : []}
+            needsError={sharing.needsError}
+            holdsAt={!app.held && !app.seeded ? app.active : undefined}
+            link={publicLink(env.strutPublicUrl(), app.name)}
+          />
+        </section>
+      )}
 
       <section aria-labelledby="versions" className="flex flex-col gap-3">
         <SectionLabel id="versions">Versions</SectionLabel>
@@ -146,23 +183,33 @@ export default async function AppVersionsPage({ params }: Params) {
           </table>
         </div>
       </section>
-
-      {usage.length > 0 && (
-        <section aria-labelledby="warnings" className="flex flex-col gap-3">
-          <SectionLabel id="warnings">Usage warnings, last day</SectionLabel>
-          <ul className="flex flex-col gap-2">
-            {usage.map((w, i) => (
-              <li key={i} className="flex flex-col gap-1.5 rounded-xl border border-rule bg-surface px-5 py-4">
-                <span className="text-[14px] text-ink">{w.message}</span>
-                <span className="text-[13px] text-ink-2">{w.fix}</span>
-                <span className="text-[12.5px] text-ink-3">
-                  {w.version} · {w.times === 1 ? "once" : `${w.times} times`}, last {relativeTime(w.lastAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </>
   );
+}
+
+/**
+ * The app in strut's public view: its domains (each with its record and
+ * whether it points here) and what taking it out leaves public when it is
+ * there, else what making it public would share. Null when strut can't say (it isn't
+ * answering, or is older than the public view): the section is left out.
+ */
+async function publicState(
+  name: string,
+): Promise<{ shared: { domains: string[]; dns: DomainDns[]; stays: string[] } | null; needs?: PublicViewNeeds; needsError?: string } | null> {
+  const view = await getPublicView().catch((err: unknown) => {
+    console.warn(`[apps] GET /public-view failed: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  });
+  if (!view) return null;
+  const listed = view.apps.find((a) => a.name === name);
+  if (listed) {
+    const domains = listed.domains ?? [];
+    const [needs, dns] = await Promise.all([getPublicViewNeeds(name).catch(() => null), domainDns(domains, env.publicUrl())]);
+    return { shared: { domains, dns, stays: needs ? staysPublic(view, needs) : [] } };
+  }
+  try {
+    return { shared: null, needs: await getPublicViewNeeds(name) };
+  } catch (err) {
+    return { shared: null, needsError: err instanceof StrutHttpError && err.detail ? err.detail : "Strut isn’t answering." };
+  }
 }

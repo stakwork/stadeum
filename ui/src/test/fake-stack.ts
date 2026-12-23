@@ -1,14 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- request bodies are arbitrary JSON in a test fake */
 /**
  * A fake of the stadeum stack on one port, for tests and local runs:
- *   /bifrost  — gateway: /_plugin/* (Bearer) and /api/* (Basic): customers,
+ *   /bifrost  — gateway: /_plugin/* (Bearer: its dashboard's tickets among
+ *               them) and /api/* (Basic): customers,
  *               virtual keys (with their expiry, and deleted), each
  *               provider's keys (Anthropic's federated ones too) and their
  *               check, the client config (bifrost transports/v2.6.0
  *               handlers); and, unauthenticated, the issuer documents a
  *               mothership gateway publishes (`state.issuer`)
  *   /strut    — strut: /health, /apps (the list, each app's versions,
- *               usage, what is live and the pin), /brand, /auth/ticket and
+ *               usage, what is live and the pin), /public-view (the
+ *               record, and what making an app public brings along), /brand, /auth/ticket and
  *               the app page a ticket opens (it posts `strut:ready` to its
  *               host, as strut's does, and `strut:open` for a chat in
  *               Jamie from a button), /llm/delegations, /llm/models,
@@ -16,10 +18,12 @@
  *               installed, search, install — with `wait: false` a record
  *               that walks strut's phases over `state.installMs`, read at
  *               /packages/installs[/:id] — uninstall, the indexes followed,
- *               over the indexes in `state.indexes`; `git+` installs and the
- *               subscriptions that follow a branch or a bundle's parts,
- *               over the repositories in `state.repos`, each read with the
- *               token for its host; a package opened as a repo, edited,
+ *               over the indexes in `state.indexes`, and what each linked
+ *               Stadeum keeps, `state.peerCatalogs`; each package's home;
+ *               `git+` installs and the subscriptions that follow a branch
+ *               or a bundle's parts, over the repositories in
+ *               `state.repos`, each read with the token for its host, a
+ *               linked Stadeum's package, or the box's own; a package opened as a repo, edited,
  *               committed and pushed, pulled and closed), /publisher and
  *               its listings on the indexes it follows (each index's desk
  *               decides as strut's does), the box's own catalog, its
@@ -58,7 +62,7 @@ import { decodeToken, verify } from "gatekey";
 import { brandStyles } from "@/lib/brand";
 import type { AccountLink, StrutBrand } from "@/lib/strut/client";
 import { brandProblem, normalizeBrand } from "./strut-brand";
-import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, type FakeTeam } from "./strut-pushes";
+import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, releaseDigest, type FakeTeam } from "./strut-pushes";
 import {
   fakeIndexes,
   fakeRepos,
@@ -74,6 +78,9 @@ import {
 } from "./strut-packages";
 import { baseProblem, decideListing, normalizeBase, PUBLISHER_NAME, reposProblem, type FakeIndexAnswer } from "./strut-listings";
 import { checkDelegationShape } from "./strut-shape";
+
+/** A key in z-base-32, as strut mints one (a publisher's, its public one). */
+const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
 
 /** Strut's answer to a `tokenSecret` in a request (`src/packages/git-source.ts`, gone 2026-11-20). */
 const TOKEN_SECRET_GONE =
@@ -194,8 +201,37 @@ export interface FakeAppRecord {
   /** Oldest first. Strut keeps every release. */
   releases: Array<{ id: string; version: string; createdAt: string; by?: string }>;
   /** `GET /apps/:name/usage`'s warnings; `GET /apps` counts the live version's. */
-  warnings: Array<{ kind: string; version: string; times: number; lastAt: string; message: string; fix: string }>;
+  warnings: Array<{
+    kind: string;
+    version: string;
+    perViewer?: boolean;
+    type?: string;
+    window?: string;
+    peak?: number;
+    distinct?: number;
+    times: number;
+    firstAt?: string;
+    lastAt: string;
+    message: string;
+    fix: string;
+    example?: string;
+    error?: string;
+  }>;
 }
+
+/** Strut's public view (§17.1), the fields its checks read; the rest is kept as sent. */
+export interface FakePublicView {
+  concepts: string[];
+  workflows: Array<{ name: string; runs?: boolean }>;
+  steps: string[];
+  types: string[];
+  apps: Array<{ name: string; reads?: string[]; domains?: string[] }>;
+  runnable: unknown[];
+  [field: string]: unknown;
+}
+
+/** A host name as strut's public view takes one (`src/public-surface.ts`). */
+const PUBLIC_HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 const seededRecord = (): FakeAppRecord => ({ versions: { v1: { createdAt: "2026-11-05T12:00:00.000Z", source: "seed" } }, releases: [], warnings: [] });
 const versionNumber = (v: string) => Number(v.replace(/^v/, "")) || 0;
@@ -230,11 +266,11 @@ export const FAKE_JWKS = {
 
 /** strut's `GET /llm/models` (aieo's aliases, strut src/llm.ts `listModelOptions`). */
 export const FAKE_MODEL_CATALOG = {
-  default: "anthropic/claude-sonnet-5-5",
+  default: "google/gemini-4-neon",
   models: [
     { provider: "anthropic", alias: "sonnet", modelId: "claude-sonnet-5-5", name: "anthropic/claude-sonnet-5-5", default: true, available: false },
     { provider: "anthropic", alias: "opus", modelId: "claude-opus-5-5", name: "anthropic/claude-opus-5-5", default: false, available: false },
-    { provider: "google", alias: "gemini", modelId: "gemini-3.8-flash", name: "google/gemini-3.8-flash", default: true, available: false },
+    { provider: "google", alias: "neon", modelId: "gemini-4-neon", name: "google/gemini-4-neon", default: true, available: false },
     { provider: "openai", alias: "gpt", modelId: "gpt-5.6-luna", name: "openai/gpt-5.6-luna", default: true, available: false },
     { provider: "openrouter", alias: "kimi", modelId: "moonshotai/kimi-k3", name: "openrouter/moonshotai/kimi-k3", default: true, available: false },
     { provider: "maple", alias: "maple", modelId: "gemma4-31b", name: "maple/gemma4-31b", default: true, available: false, pricing: { inputTokenPrice: 0.8, outputTokenPrice: 2 } },
@@ -354,6 +390,8 @@ export interface FakeState {
   providerNetwork: Map<string, Record<string, unknown>>;
   /** The gateway's runtime price table (`PUT /_plugin/pricing`). Null: the gateway predates the route (404). */
   pricing: Record<string, unknown> | null;
+  /** The dashboard tickets minted (`POST /_plugin/auth/ticket`), oldest first. */
+  dashboardTickets: string[];
   /** The gateway's client config (`GET /api/config`'s `client_config`). */
   clientConfig: Record<string, unknown>;
   /** The issuer a mothership gateway publishes (`BIFROST_IDENTITY_ISSUER`); null: an older gateway, which publishes none (404). */
@@ -372,6 +410,16 @@ export interface FakeState {
   strutEnv: Set<string>;
   /** Set to answer `GET /packages` as a strut from before stakwork/strut#829: no `missing`. */
   packagesOmitMissing: boolean;
+  /** What each linked Stadeum keeps on its latest, by strut's peer id: what Find lists of it and a subscription through it installs. */
+  peerCatalogs: Map<string, FakeRelease[]>;
+  /** What is edited, made or set aside here, by package (strut `PackageChange`): the full `GET /packages` says it, never the light one. */
+  changesHere: Map<string, Array<{ kind: string; name: string; change: "edited" | "new" | "set-aside"; locked?: true; replaces?: true }>>;
+  /** Each linked Stadeum's own answer to a Commit… sent there: what it does with a change, or that it isn't answering. Absent: takes none ("off"). */
+  peerSettings: Map<string, { membersPush?: "off" | "review" | "on"; down?: boolean }>;
+  /** The commit message an agent saved for a package's edits (`package/commit-message`): a Commit… starts from it, and spends it. */
+  commitMessages: Map<string, string>;
+  /** Each `POST /packages/:publisher/:name/commit` as it came: who, and the body. */
+  commits: Array<{ package: string; actor?: string; body: unknown }>;
   /** The declared images that answer on strut's network (`requires.images` by name): the rest are `missing.images`. */
   imagesAnswering: Set<string>;
   customers: Array<{
@@ -407,6 +455,8 @@ export interface FakeState {
   appRecords: Map<string, FakeAppRecord>;
   /** Set to make the next `PUT /apps/:name/active { release }` a 409 with this message. */
   refuseRelease: string | null;
+  /** `GET /public-view`'s record (strut §17.1): `PUT` replaces it whole, holding an app it adds that follows latest. */
+  publicView: FakePublicView;
   /** `GET /brand`'s record, as strut keeps it (normalized). */
   brand: StrutBrand;
   /** The indexes strut can reach, by key: where each card is served and what it lists. Following one by another key or address reads no card. */
@@ -448,9 +498,9 @@ export interface FakeState {
   /** Sign-in tickets strut minted: who each signs in, as what, by what name, until when, whether spent. */
   tickets: Map<string, { actor: string; role: "admin" | "member"; name?: string; exp: number; used: boolean }>;
   /** The accounts linked to people (strut's `people.db` `accounts`), by `<kind>:<key>`: one person each, and the link as strut lists it. */
-  accounts: Map<string, { actor: string; link: AccountLink }>;
-  /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, until when (ms), whether Peel spent it. */
-  linkChallenges: Map<string, { actor: string; exp: number; used: boolean }>;
+  accounts: Map<string, { actor: string; role?: "admin" | "member"; link: AccountLink }>;
+  /** Link challenges strut minted (`POST /people/accounts/challenge`): whom each names, the role the host sent (none: strut's member), until when (ms), whether Peel spent it. */
+  linkChallenges: Map<string, { actor: string; role?: "admin" | "member"; exp: number; used: boolean }>;
   /** Set to answer `/people/accounts` as a strut from before stakwork/strut#1139: 404. */
   accountsMissing: boolean;
   /** Set to make strut's /health report a drain. */
@@ -517,14 +567,24 @@ type FakePlan = ({ status: 201; result: unknown; error?: never } | { status: num
   commit?: () => void;
 };
 
-/** A subscription to a git branch (strut `src/packages/subscriptions.ts`): its record and what its last read left. */
+/**
+ * A subscription (strut `src/packages/subscriptions.ts`): to a git branch
+ * (`ref`), a linked Stadeum's package (`peer`, `package`, `channel`), or
+ * the box's own (`here`, `package`); its record and what its last read left.
+ */
 export interface FakeSubscription {
   id: string;
-  ref: string;
+  ref?: string;
+  peer?: string;
+  package?: string;
+  channel?: string;
+  here?: true;
+  /** Releases this box sent home and hasn't applied yet. */
+  pushed?: string[];
   actor?: string;
   applied?: {
-    ref: string;
-    commit: string;
+    ref?: string;
+    commit?: string;
     digest: string;
     at: string;
     packages: Array<{ package: string; version: string; digest: string }>;
@@ -619,6 +679,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       providers.map((p) => [p, { default_request_timeout_in_seconds: 30, max_retries: 0, retry_backoff_initial: 500, retry_backoff_max: 5000 }]),
     ),
     pricing: {},
+    dashboardTickets: [],
     clientConfig: { log_retention_days: 365, enable_logging: true, disable_content_logging: false, drop_excess_requests: false },
     issuer: "http://mothership.fake.localhost",
     keySetUnread: false,
@@ -628,6 +689,11 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     personTokens: new Map(),
     strutEnv: new Set(),
     packagesOmitMissing: false,
+    peerCatalogs: new Map(),
+    changesHere: new Map(),
+    peerSettings: new Map(),
+    commitMessages: new Map(),
+    commits: [],
     imagesAnswering: new Set(),
     customers: [],
     calls: [],
@@ -641,6 +707,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     apps: SEEDED_APPS.map((a) => ({ ...a })),
     appRecords: new Map(SEEDED_APPS.map((a) => [a.name, seededRecord()])),
     refuseRelease: null,
+    publicView: { concepts: [], workflows: [], steps: [], types: [], apps: [], runnable: [] },
     brand: {},
     indexes: fakeIndexes(),
     followed: [],
@@ -725,6 +792,11 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (path.startsWith("/_plugin/")) {
       if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, "unauthorized");
       if (path === "/_plugin/admin-credentials") return send(res, 200, { admin_username: adminUser, admin_password: adminPass });
+      if (path === "/_plugin/auth/ticket" && m === "POST") {
+        const ticket = randomUUID();
+        state.dashboardTickets.push(ticket);
+        return send(res, 200, { ticket, expires_in: 30 });
+      }
       if (path === "/_plugin/trust/status" && m === "GET") {
         return send(res, 200, {
           claimed: state.trust.size > 0,
@@ -1017,7 +1089,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     // Peel's own route, open to anyone: the challenge is the credential.
     if (path === "/people/link" && m === "POST") return peelLink(res, body);
     if (!keyed) return send(res, 401, { error: "unauthorized" });
-    if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path);
+    if (path === "/people/accounts" || path.startsWith("/people/accounts/")) return accountsRoute(req, res, path, body);
     if (path === "/auth/ticket" && m === "POST") {
       const actor = typeof body?.actor === "string" ? body.actor.trim() : "";
       if (!actor || actor.length > 120) return send(res, 400, { error: "actor is required" });
@@ -1048,6 +1120,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     }
     const one = path.match(/^\/apps\/([^/]+)\/(versions|usage|active|pin)$/);
     if (one) return appRoute(req, res, decodeURIComponent(one[1]!), one[2]!, body);
+    if (path.startsWith("/public-view")) return publicViewRoute(req, res, path, url, body);
     // Unpublish (strut §14): the app leaves the list; strut keeps its files.
     const gone = m === "DELETE" && path.match(/^\/apps\/([^/]+)$/);
     if (gone) {
@@ -1341,14 +1414,37 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    * A host's `/people/accounts` routes (strut specs/API.md §13.6, "From a
    * host's settings"), for the person the request names (`x-strut-actor`
    * beside the key): their links, newest first and without `actor`; a link
-   * challenge naming them, ten minutes, good once; removing one of their
-   * own (`removed: false` for anyone else's, which stays).
+   * challenge naming them and the role the host sends (`{ role }`, none a
+   * member's, any other a 400, stakwork/strut#1362), ten minutes, good once;
+   * removing one of their own (`removed: false` for anyone else's, which
+   * stays).
    */
-  function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+  function accountsRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
     if (state.accountsMissing) return send(res, 404, { error: "not found" });
+    const m = req.method;
+    if (path === "/people/accounts/lookup" && m === "GET") {
+      const parsed = new URL(req.url ?? path, "http://127.0.0.1");
+      const raw = parsed.searchParams.get("account") ?? "";
+      const account = raw.trim().toLowerCase();
+      if (!/^sphinx:0[23][0-9a-f]{64}$/.test(account) && !/^[a-z]+:\S+$/.test(account)) {
+        return send(res, 400, { error: `"${raw}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      if (account.startsWith("sphinx:") && !/^sphinx:0[23][0-9a-f]{64}$/.test(account)) {
+        return send(res, 400, { error: `"${raw}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      const entry = state.accounts.get(account);
+      if (!entry) return send(res, 200, { linked: false });
+      return send(res, 200, {
+        linked: true,
+        actor: entry.actor,
+        ...(entry.role === "admin" ? { role: "admin" } : {}),
+        ...(entry.link.name ? { name: entry.link.name } : {}),
+        ...(entry.link.address ? { address: entry.link.address } : {}),
+        at: entry.link.at,
+      });
+    }
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : "";
     if (!actor) return send(res, 400, { error: "a person's accounts need x-strut-actor beside the key" });
-    const m = req.method;
     if (path === "/people/accounts" && m === "GET") {
       const links = [...state.accounts.values()]
         .filter((a) => a.actor === actor)
@@ -1356,10 +1452,40 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         .sort((a, b) => b.at - a.at);
       return send(res, 200, { links });
     }
+    if (path === "/people/accounts" && m === "POST") {
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return send(res, 400, { error: "the body is JSON: { account, role?, name?, address? }" });
+      }
+      const rawAccount = typeof body.account === "string" ? body.account.trim().toLowerCase() : "";
+      const mSphinx = /^sphinx:(0[23][0-9a-f]{64})$/.exec(rawAccount);
+      if (!mSphinx) {
+        return send(res, 400, { error: `"${rawAccount}" is not an account: <kind>:<key>, such as sphinx:<66 hex>` });
+      }
+      const role = body.role ?? "member";
+      if (role !== "admin" && role !== "member") {
+        return send(res, 400, { error: 'role must be "admin" or "member"' });
+      }
+      const held = state.accounts.get(rawAccount);
+      if (held && held.actor !== actor) {
+        return send(res, 409, { error: `linked_elsewhere: ${rawAccount} is linked to another person here` });
+      }
+      const link: AccountLink = {
+        account: rawAccount,
+        kind: "sphinx",
+        key: mSphinx[1]!,
+        ...(body.name !== undefined ? (typeof body.name === "string" && body.name ? { name: body.name } : {}) : held?.link.name ? { name: held.link.name } : {}),
+        ...(body.address !== undefined ? (typeof body.address === "string" && body.address ? { address: body.address } : {}) : held?.link.address ? { address: held.link.address } : {}),
+        at: Date.now(),
+      };
+      state.accounts.set(rawAccount, { actor, ...(role === "admin" ? { role: "admin" } : {}), link });
+      return send(res, 200, { link });
+    }
     if (path === "/people/accounts/challenge" && m === "POST") {
+      const role = body?.role;
+      if (role !== undefined && role !== "admin" && role !== "member") return send(res, 400, { error: 'role must be "admin" or "member"' });
       const challenge = `strut-link.${randomBytes(24).toString("base64url")}`;
       const exp = Date.now() + 10 * 60_000;
-      state.linkChallenges.set(challenge, { actor, exp, used: false });
+      state.linkChallenges.set(challenge, { actor, ...(role ? { role } : {}), exp, used: false });
       // Bound to the request's address, as strut does without STRUT_PUBLIC_URL.
       const base = `http://${req.headers.host ?? "127.0.0.1"}/strut`;
       const link = `peel://strut/link?url=${encodeURIComponent(base)}&challenge=${encodeURIComponent(challenge)}`;
@@ -1396,6 +1522,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     c.used = true;
     state.accounts.set(account, {
       actor: c.actor,
+      ...(c.role === "admin" ? { role: "admin" as const } : {}),
       link: {
         account,
         kind: "sphinx",
@@ -1527,7 +1654,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
           },
         ],
         missing: { secrets: secrets.filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
-        warnings: [],
+        warnings: release.warnings ?? [],
       },
       // Strut's phases, each with the counts it reports.
       steps: [
@@ -1661,7 +1788,37 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       return !!r;
     };
 
-    if (path === "/packages" && m === "GET") return send(res, 200, { packages: state.installed.map(listed) });
+    if (path === "/packages" && m === "GET") {
+      // Each with its home (strut `homeOf`); a team's with what changed here, unless `light`.
+      const light = url.searchParams.get("light") === "1";
+      const subOf = (id: string) => state.subscriptions.flatMap((x) => [x, ...(x.parts ?? [])]).find((x) => x.id === id);
+      const repoOf = (ref: string) => ref.replace(/^git\+[a-z]+:\/\//i, "").replace(/[@#].*$/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+      return send(res, 200, {
+        packages: state.installed.map((rec) => {
+          const out = listed(rec);
+          const ref = out.source.ref;
+          const sub = ref.startsWith("subscription:") ? subOf(ref.slice("subscription:".length)) : undefined;
+          const home =
+            rec.door === "repo" || ref.startsWith("git+")
+              ? { repository: repoOf(ref) }
+              : sub?.here
+                ? { here: true }
+                : sub?.peer
+                  ? { peer: sub.peer }
+                  : sub?.ref
+                    ? { repository: repoOf(sub.ref) }
+                    : { publisher: rec.release.package.split("/")[0] };
+          const team = sub && (sub.peer || sub.here) ? sub : undefined;
+          const changes = state.changesHere.get(rec.release.package);
+          return {
+            ...out,
+            home,
+            ...(team?.peer ? { team: { peer: team.peer, subscription: team.id } } : {}),
+            ...(!light && (team || changes) ? { changes: changes ?? [] } : {}),
+          };
+        }),
+      });
+    }
     if (path === "/packages/indexes" && m === "GET") return send(res, 200, { indexes: state.followed.map(info) });
     const ix = path.match(/^\/packages\/indexes\/([^/]+)$/);
     if (ix && m === "PUT") {
@@ -1691,7 +1848,14 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         if (!card) errors.push({ index: sub.id, error: "package_index_unreachable: its card could not be read" });
         else for (const r of card.releases.filter((r) => matches(r, q))) packages.push({ ...r, items: undefined, index: sub.id });
       }
-      return send(res, 200, { packages: packages.slice(0, limit), peers: [], errors });
+      // What each linked Stadeum keeps (its latest), unless `peers=0`.
+      const peers =
+        url.searchParams.get("peers") === "0"
+          ? []
+          : [...state.peerCatalogs].flatMap(([peer, releases]) =>
+              releases.filter((r) => matches(r, q)).map((r) => ({ peer, package: r.package, version: r.version, digest: r.digest, ...(r.description ? { description: r.description } : {}) })),
+            );
+      return send(res, 200, { packages: packages.slice(0, limit), peers: peers.slice(0, limit), errors });
     }
     if (path === "/packages/install" && m === "POST") {
       const ref = body?.ref;
@@ -1722,7 +1886,22 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const key = () => state.publisher?.key ?? "";
     if (path === "/packages/catalog" && m === "GET") return answer(catalogCard(state.team, key()));
     const channel = path.match(/^\/packages\/channels\/([^/]+)$/);
-    if (channel && m === "PUT") return answer(moveChannel(state.team, key(), decodeURIComponent(channel[1]!), body));
+    if (channel && m === "PUT") {
+      // `public: true` marks the channel public first, for good; moving `stable` moves `public` for a package it holds (Decided 28).
+      const name = decodeURIComponent(channel[1]!);
+      const isPublic = !!state.publisher?.publicChannels.includes(name);
+      if (body?.public === false && isPublic) return send(res, 409, { error: `catalog_channel_public: ${name} is public — what was published stays published` });
+      const moved = moveChannel(state.team, key(), name, body);
+      if (moved.status !== 200) return answer(moved);
+      if (body?.public === true && !isPublic) {
+        const pub: FakePublisher = (state.publisher ??= { key: z32(), publicChannels: [] });
+        pub.publicChannels.push(name);
+        pub.public ??= z32();
+      }
+      const held = state.team.catalog!.channels.public;
+      if (name === "stable" && typeof body.digest === "string" && held?.[body.package]) held[body.package] = body.digest;
+      return send(res, 200, { ...moved.body, public: !!state.publisher?.publicChannels.includes(name) });
+    }
     if (state.team.unsupported && path.startsWith("/packages/releases")) return send(res, 404, { error: "not found" });
     if (path === "/packages/releases" && m === "GET") return send(res, 200, { releases: listPushes(state.team) });
     const pushed = path.match(/^\/packages\/releases\/([^/]+)\/(diff|merge|decline)$/);
@@ -1742,6 +1921,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (path === "/packages/subscriptions" && m === "GET") return send(res, 200, { subscriptions: state.subscriptions.map(subscriptionInfo) });
     const sub = path.match(/^\/packages\/subscriptions\/([^/]+)(\/sync)?$/);
     if (sub) return subscriptionRoute(res, m, decodeURIComponent(sub[1]!), !!sub[2], url, body, actor);
+    const commit = path.match(/^\/packages\/([^/]+)\/([^/]+)\/commit$/);
+    if (commit) return commitRoute(res, m, `${decodeURIComponent(commit[1]!)}/${decodeURIComponent(commit[2]!)}`, body, actor);
     const one = path.match(/^\/packages\/([^/]+)\/([^/]+)$/);
     if (one && m === "DELETE") {
       const pkg = `${decodeURIComponent(one[1]!)}/${decodeURIComponent(one[2]!)}`;
@@ -1765,6 +1946,88 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
   }
 
   /**
+   * Commit… for a package whose home is a strut (strut
+   * `GET|POST /packages/:publisher/:name/commit`): kept here (the box runs
+   * it from its own catalog, or made it under its name and never released
+   * it), a release onto the box's latest; followed from a linked Stadeum,
+   * sent there, which takes it (`on`), holds it for review (`review`, a
+   * 202), takes none (`off`, its 403), or isn't answering (`down`). A
+   * locked edit the team changed since (`replaces`) goes only when named.
+   */
+  function commitRoute(res: ServerResponse, m: string | undefined, pkg: string, body: any, actor: string | undefined) {
+    if (!/^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/.test(pkg)) return send(res, 400, { error: "package is publisher/name" });
+    const nextPatch = (v?: string) => {
+      const x = /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? "");
+      return x ? `${x[1]}.${x[2]}.${Number(x[3]) + 1}` : undefined;
+    };
+    const rec = state.installed.find((p) => p.release.package === pkg);
+    const sub = rec?.source?.ref.startsWith("subscription:") ? state.subscriptions.find((x) => `subscription:${x.id}` === rec.source!.ref) : undefined;
+    const changes = state.changesHere.get(pkg) ?? [];
+    const opened = state.opened.find((o) => o.package === pkg);
+    let home: { here: true } | { peer: string };
+    if (opened) return send(res, 409, { error: `package_commit_repository: ${pkg} is opened from ${opened.url}: its Commit… is POST /packages/repos/${pkg}/commit` });
+    if (sub?.here || (!rec && state.publisher?.name === pkg.split("/")[0] && changes.length)) home = { here: true };
+    else if (sub?.peer) home = { peer: sub.peer };
+    else return send(res, 409, { error: `package_commit_no_home: ${pkg} is not kept here or followed from another strut server, so no Commit… here sends it anywhere` });
+    const base = rec ? { version: rec.release.version, digest: rec.release.digest } : undefined;
+    const message = state.commitMessages.get(pkg);
+
+    if (m === "GET") {
+      if ("here" in home) return send(res, 200, { package: pkg, home, version: base ? nextPatch(base.version) : "1.0.0", ...(base ? { base } : {}), changes, ...(message ? { message } : {}) });
+      const there = state.peerSettings.get(home.peer);
+      return send(res, 200, {
+        package: pkg,
+        home,
+        ...(base ? { base } : {}),
+        changes,
+        reachable: !there?.down,
+        ...(there?.down ? {} : { membersPush: there?.membersPush ?? "off" }),
+        ...(message ? { message } : {}),
+      });
+    }
+    if (m !== "POST") return send(res, 404, { error: "not found" });
+    state.commits.push({ package: pkg, ...(actor ? { actor } : {}), body });
+    if (typeof body?.message !== "string" || !body.message.trim()) return send(res, 400, { error: "message is what changed, in the person's words" });
+    const replace: string[] = Array.isArray(body.replace) ? body.replace : [];
+    if (!changes.some((c) => c.change !== "set-aside")) return send(res, 409, { error: `release_present: ${pkg} has nothing changed here` });
+    const version = (base ? nextPatch(base.version) : "1.0.0") ?? "1.0.0";
+    const digest = releaseDigest(pkg, version);
+    const spent = () => {
+      state.changesHere.delete(pkg);
+      state.commitMessages.delete(pkg);
+    };
+    if ("here" in home) {
+      // Onto the box's own latest, with the message on its record; the box's own subscription runs it.
+      const team = state.team;
+      const catalog = (team.catalog ??= { seq: 0, packages: {}, channels: {} });
+      (catalog.packages[pkg] ??= { releases: [] }).releases.unshift({ version, digest });
+      (catalog.channels.main ??= {})[pkg] = digest;
+      catalog.seq += 1;
+      team.pushes.push({ package: pkg, version, digest, ...(base ? { base: base.digest } : {}), ...(actor ? { actor } : {}), at: new Date().toISOString(), state: "main" });
+      if (rec) rec.release = { ...rec.release, version, digest };
+      spent();
+      return send(res, 201, { package: pkg, version, digest, state: "main", ...(base ? { base: base.digest } : {}) });
+    }
+    const peer = home.peer;
+    const there = state.peerSettings.get(peer);
+    if (there?.down) return send(res, 502, { error: `release_unreachable: the peer ${peer}: fetch failed` });
+    if ((there?.membersPush ?? "off") === "off") return send(res, 403, { error: `release_push_off: ${peer} takes no pushes from its members` });
+    const unnamed = changes.filter((c) => c.replaces && !replace.includes(c.name)).map((c) => c.name);
+    if (unnamed.length) return send(res, 409, { error: `release_conflict: the team changed ${unnamed.join(", ")} since your locked edit: name it in replace to send yours over it`, current: base?.digest ?? null });
+    const waiting = there!.membersPush === "review";
+    if (waiting) sub!.pushed = [...(sub!.pushed ?? []), digest];
+    else {
+      // In at once: the linked Stadeum's latest, which this box's subscription takes.
+      const kept = state.peerCatalogs.get(peer)!;
+      const at = kept.findIndex((r) => r.package === pkg);
+      if (at >= 0) kept[at] = { ...kept[at]!, version, digest };
+      rec!.release = { ...rec!.release, version, digest };
+    }
+    spent();
+    return send(res, waiting ? 202 : 201, { package: pkg, version, digest, state: waiting ? "waiting" : "main", ...(base ? { base: base.digest } : {}), to: peer });
+  }
+
+  /**
    * The box as a publisher (strut `src/packages/publisher.ts`) and its
    * listings (`publisher-listings.ts`): its name, set once and minting the
    * key; one line per followed index, "listed" read off that index's card;
@@ -1774,7 +2037,6 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
   function publisherRoute(req: IncomingMessage, res: ServerResponse, path: string, body: any) {
     const m = req.method;
     const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
-    const z32 = () => Array.from(randomBytes(52), (b) => "ybndrfg8ejkmcpqxot1uwisza345h769"[b % 32]).join("");
     const info = (p: FakePublisher) => ({
       key: p.key,
       ...(p.name ? { name: p.name } : {}),
@@ -1948,7 +2210,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       digest: release.digest,
       packages: [{ package: release.package, version: release.version, digest: release.digest, source: { ref }, status, items: release.items.map((i) => ({ kind: i.kind, name: i.name, status })) }],
       missing: { secrets: requiredSecrets(release).filter((s) => !state.deploymentSecrets.has(s) && !state.strutEnv.has(s)).sort(), binaries: [], runtimes: [], images: missingImages(release, state.imagesAnswering) },
-      warnings: [],
+      warnings: release.warnings ?? [],
     });
     /** The package's install through the repo's door, at the remote's commit. */
     const apply = (o: FakeOpened, release: FakeRelease, commit: string) => {
@@ -2186,7 +2448,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
    */
   function subscriptionInfo(s: FakeSubscription): any {
     const { parts, ...rest } = s;
-    const secret = secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, ""));
+    const secret = s.ref ? secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, "")) : undefined;
     const base = { ...rest, ...(secret ? { tokenSecret: secret } : {}) };
     const refs = s.applied?.bundle?.refs;
     if (!refs) {
@@ -2213,6 +2475,22 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
   };
 
   /**
+   * The release a catalog's subscription is at (strut `syncCatalog`): a
+   * linked Stadeum's latest of the package, or the box's own (`main`).
+   */
+  function catalogRelease(s: FakeSubscription): { release: FakeRelease; commit: undefined } | { error: string } {
+    if (s.peer) {
+      const release = state.peerCatalogs.get(s.peer)?.find((r) => r.package === s.package);
+      return release ? { release, commit: undefined } : { error: `package_not_published: ${s.peer} keeps no ${s.package} on its latest` };
+    }
+    const digest = state.team.catalog?.channels.main?.[s.package!];
+    const r = digest && state.team.catalog!.packages[s.package!]!.releases.find((x) => x.digest === digest);
+    if (!r) return { error: `package_not_published: this strut server's latest holds no ${s.package}` };
+    const publisher = s.package!.split("/")[0]!;
+    return { release: { package: s.package!, publisher, key: state.publisher?.key ?? "", urls: [], version: r.version, digest: r.digest, items: [] }, commit: undefined };
+  }
+
+  /**
    * One read of a subscription (strut `syncGit`): the branch read with its
    * person's own token for its host alone (nobody's: the deployment's),
    * then a package another subscription holds left to it, the secrets gate
@@ -2224,13 +2502,13 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const at = () => new Date().toISOString();
     const from = s.applied?.commit;
     const own = (name: string) => (s.actor ? state.secrets.get(`${s.actor}/${name}`) : state.deploymentSecrets.get(name));
-    const got = readRepo(s.ref, { token: own, branch: true });
+    const got = s.ref ? readRepo(s.ref, { token: own, branch: true }) : catalogRelease(s);
     const fail = (error: string, to?: string) => {
       Object.assign(s, { error, checkedAt: at() });
       return { id: s.id, status: "error", ...(from ? { from } : {}), ...(to ? { to } : {}), error };
     };
     if ("error" in got) {
-      const name = secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, ""));
+      const name = s.ref ? secretOfHost(s.ref.replace(/^git\+/, "").replace(/[@#].*$/, "")) : undefined;
       return fail(
         s.actor && name && got.error.startsWith("package_repo_denied:")
           ? `${got.error} — this subscription is ${s.actor}'s, and is read with their own ${name} alone (never the deployment's), which they have not set: they set it (PUT /actors/${encodeURIComponent(s.actor)}/secrets/${name}), or a person who has one makes the subscription again (PUT /packages/subscriptions/${encodeURIComponent(s.id.split("/")[0]!)}) and it is theirs`
@@ -2240,7 +2518,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     const { release, commit: to } = got;
     if (release.bundle) {
       if (s.id.includes("/")) return fail(`package_is_bundle: ${s.ref} holds the bundle ${release.package}, and a bundle lists packages, not bundles — list the packages it lists instead`, to);
-      return syncBundle(s, release, to);
+      return syncBundle(s, release, to!);
     }
     const mine = state.installed.filter((p) => p.source?.ref === `subscription:${s.id}`);
     // What its last read left stays until this one ends, as strut writes its state once done.
@@ -2282,7 +2560,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     Object.assign(s, {
       applied: { ref: s.ref, commit: to, digest: release.digest, at: at(), packages: [{ package: release.package, version: release.version, digest: release.digest }] },
       checkedAt: at(),
-      warnings: [],
+      warnings: release.warnings ?? [],
     });
     return { id: s.id, status: "applied", ...(from ? { from } : {}), to, result: plan.result };
   }
@@ -2360,11 +2638,28 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (body && typeof body === "object" && "actor" in body) return bad("a subscription's person is whoever makes the PUT (the request's actor), never a field of its body");
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) return bad(`id "${id}" is not a peer id (letters, digits, ". _ -" inside, a letter or digit first, at most 64)`);
       if (body && typeof body === "object" && body.tokenSecret !== undefined) return bad(TOKEN_SECRET_GONE);
-      if (typeof body?.ref !== "string" || !body.ref.startsWith("git+")) return bad("ref is git+https://host/org/repo[@<branch>][#<folder>] (the fake follows git branches only)");
-      if (/@[0-9a-f]{40}(#|$)/i.test(body.ref)) return bad(`ref ${body.ref}: names a commit, which does not move — a subscription follows a branch`);
-      const next: FakeSubscription = { id, ref: body.ref, ...(actor ? { actor } : {}), warnings: [] };
-      // The same ref keeps what its reads left; another starts over. A bundle's parts keep theirs.
-      if (s && s.ref === next.ref) Object.assign(next, { ...(s.applied ? { applied: s.applied } : {}), ...(s.checkedAt ? { checkedAt: s.checkedAt } : {}), ...(s.error ? { error: s.error } : {}), ...(s.waiting ? { waiting: s.waiting } : {}), ...(s.held ? { held: s.held } : {}), warnings: s.warnings });
+      const shapes = ["ref", "peer", "here", "url"].filter((k) => body?.[k] !== undefined);
+      if (shapes.length !== 1) return bad("a subscription is { key, url, channel?, package?, token? } (a catalog), { peer, channel?, package?, key? } (a catalog through a peer), { here: true, package } (this box's own) or { ref } (a git branch), not both");
+      const NAME = /^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/;
+      let next: FakeSubscription;
+      if (body.here !== undefined) {
+        if (body.here !== true || body.key !== undefined || body.token !== undefined) return bad("a subscription to this box's own catalog is { here: true, package }: it takes no key, url, peer or token");
+        if (typeof body.package !== "string" || !NAME.test(body.package)) return bad("package is the package of this box's catalog it runs (publisher/name)");
+        if (body.channel !== undefined && body.channel !== "main") return bad("a subscription to this box's own catalog follows its latest (main), no other channel");
+        next = { id, here: true, package: body.package, ...(actor ? { actor } : {}), warnings: [] };
+      } else if (body.peer !== undefined) {
+        if (body.token !== undefined) return bad("a subscription through a peer is { peer, channel?, package?, key? }: it takes no url or token");
+        if (typeof body.package !== "string" || !NAME.test(body.package)) return bad("package is publisher/name");
+        if (!state.peerCatalogs.has(body.peer)) return send(res, 404, { error: `peer_unknown: no token reaches the peer "${body.peer}" for this person` });
+        next = { id, peer: body.peer, package: body.package, ...(typeof body.channel === "string" ? { channel: body.channel } : {}), ...(actor ? { actor } : {}), warnings: [] };
+      } else {
+        if (typeof body?.ref !== "string" || !body.ref.startsWith("git+")) return bad("ref is git+https://host/org/repo[@<branch>][#<folder>] (the fake follows git branches, linked Stadeums and the box's own catalog)");
+        if (/@[0-9a-f]{40}(#|$)/i.test(body.ref)) return bad(`ref ${body.ref}: names a commit, which does not move — a subscription follows a branch`);
+        next = { id, ref: body.ref, ...(actor ? { actor } : {}), warnings: [] };
+      }
+      const source = (x: FakeSubscription) => JSON.stringify([x.ref, x.peer, x.package, x.here]);
+      // The same source keeps what its reads left; another starts over. A bundle's parts keep theirs.
+      if (s && source(s) === source(next)) Object.assign(next, { ...(s.applied ? { applied: s.applied } : {}), ...(s.checkedAt ? { checkedAt: s.checkedAt } : {}), ...(s.error ? { error: s.error } : {}), ...(s.waiting ? { waiting: s.waiting } : {}), ...(s.held ? { held: s.held } : {}), warnings: s.warnings });
       if (s?.parts) next.parts = s.parts;
       if (s) state.subscriptions[at] = next;
       else state.subscriptions.push(next);
@@ -2446,6 +2741,59 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         app.pinned = true;
       } else delete app.pinned;
       return send(res, 200, { ok: true, name, pinned: body.pinned, live: app.live ?? "latest", ...(made ? { release: made } : {}) });
+    }
+    send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * Strut's public view (§17.1): the record, replaced whole by `PUT` (an
+   * app it adds that follows latest is held at the version it shows), and
+   * what making an app public brings along: each workflow it grants, with
+   * its runs, and each step it grants as a read.
+   */
+  function publicViewRoute(req: IncomingMessage, res: ServerResponse, path: string, url: URL, body: any) {
+    const m = req.method;
+    const missing = { workflows: [], steps: [], concepts: [], apps: [] };
+    if (path === "/public-view" && m === "GET") return send(res, 200, { surface: state.publicView, missing });
+    if (path === "/public-view" && m === "PUT") {
+      if (!body || typeof body !== "object" || !Array.isArray(body.apps)) return send(res, 400, { error: "apps is a list of { name, reads?, domains?, peer? }" });
+      for (const a of body.apps) {
+        if (a?.domains !== undefined && (!Array.isArray(a.domains) || !a.domains.every((d: unknown) => typeof d === "string" && PUBLIC_HOST.test(d)))) {
+          return send(res, 400, { error: `apps "${a?.name}": domains is a list of lowercase host names (openlaw.ai)` });
+        }
+      }
+      const actor = typeof req.headers["x-strut-actor"] === "string" ? req.headers["x-strut-actor"] : undefined;
+      const before = new Set(state.publicView.apps.map((a) => a.name));
+      const held: Array<{ app: string; version: string; release: string }> = [];
+      for (const a of body.apps as FakePublicView["apps"]) {
+        const app = state.apps.find((x) => x.name === a.name);
+        const rec = state.appRecords.get(a.name);
+        if (before.has(a.name) || !app || !rec || app.live || rec.versions[app.activeVersion]?.source === "seed") continue;
+        const r = { id: `r${rec.releases.length + 1}`, version: app.activeVersion, createdAt: new Date().toISOString(), ...(actor ? { by: actor } : {}) };
+        rec.releases.push(r);
+        app.live = r.id;
+        held.push({ app: a.name, version: r.version, release: r.id });
+      }
+      state.publicView = { concepts: [], workflows: [], steps: [], types: [], runnable: [], ...body };
+      return send(res, 200, { surface: state.publicView, missing, ...(held.length ? { held } : {}) });
+    }
+    if (path === "/public-view/needs" && m === "GET") {
+      const name = url.searchParams.get("app") ?? "";
+      const app = state.apps.find((a) => a.name === name);
+      if (!app?.activeVersion) return send(res, 404, { error: `no app "${name}" on this strut server` });
+      return send(res, 200, {
+        app: { name, version: app.activeVersion, title: app.title },
+        workflows: app.grants.workflows.map((w) => ({
+          name: w,
+          runs: true,
+          checked: true,
+          note: "its definition and versions, and every run, whole: its input, outputs, agents' transcripts and files",
+        })),
+        steps: [],
+        reads: app.grants.steps.map((s) => ({ name: s, checked: true, note: "reads what this server keeps" })),
+        concepts: [],
+        perRun: [],
+      });
     }
     send(res, 404, { error: "not found" });
   }

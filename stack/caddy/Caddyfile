@@ -111,18 +111,25 @@
 }
 
 # The gateway, for a machine outside the box that strut grants model calls
-# (a pod's apps): the providers' own endpoints and nothing else, so a
-# standard SDK works with a base URL and a key. Its admin API (/api/*), its
-# plugin's routes (/_plugin/*) and its dashboard are never routed here.
-# Caddy cleans the path before it matches, so `..` cannot step out of them.
-# The key is `<virtual key>.<macaroon>`: the gateway itself splits it into
-# the key's own header and `x-macaroon` (mothership wrapper/authsplit.go),
-# and refuses a call without both, as on the box's network. docs/models.md,
-# "A grant's key".
+# (a pod's apps): the providers' own endpoints, so a standard SDK works with
+# a base URL and a key. Its admin API (/api/*) and Bifrost's own pages are
+# never routed here. Caddy cleans the path before it matches, so `..` cannot
+# step out of them. The key is `<virtual key>.<macaroon>`: the gateway itself
+# splits it into the key's own header and `x-macaroon` (mothership
+# wrapper/authsplit.go), and refuses a call without both, as on the box's
+# network. docs/models.md, "A grant's key".
 #
 # Also the gateway's two issuer documents, for Anthropic to check the
 # identity tokens it signs (docs/models.md, "Anthropic without a key"):
 # public keys only, and nothing else under /.well-known/.
+#
+# And its dashboard, for an admin: the plugin's routes (/_plugin/*), which
+# answer only a dashboard session or bifrost's own key. stadeum-ui's
+# Mothership link (ui/src/app/(app)/mothership/route.ts) asks the gateway on
+# the box's network for a one-use ticket and sends the admin here with it;
+# the dashboard trades it for its session. The three ways to a session stay
+# on the box's network: the password sign-in (/_plugin/login), the password
+# itself (/_plugin/admin-credentials) and a new ticket (/_plugin/auth/ticket).
 #
 # The old name's is served as it is: a pod's key, granted before the move,
 # names it until it is renewed.
@@ -138,6 +145,15 @@
 	}
 	@issuer path /.well-known/openid-configuration /.well-known/mothership-jwks.json
 	handle @issuer {
+		reverse_proxy bifrost:8181 {
+			import hold_while_down
+		}
+	}
+	@dashboard {
+		path /_plugin/*
+		not path /_plugin/login /_plugin/admin-credentials /_plugin/auth/ticket
+	}
+	handle @dashboard {
 		reverse_proxy bifrost:8181 {
 			import hold_while_down
 		}

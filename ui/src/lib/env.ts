@@ -1,3 +1,5 @@
+import { parsePeelPubkey } from "@/lib/peel-key";
+
 /**
  * Every setting stadeum-ui reads, in one place. Read at call time (not
  * module load) so tests and phase-2 bootstrap can set env late.
@@ -24,6 +26,8 @@ export function hostName(url: string): string | undefined {
 
 export const env = {
   devLogin: () => process.env.STADEUM_DEV_LOGIN === "1",
+  /** True only inside a pod (set by the pod runtime; never set in production). */
+  pod: () => !!trimmed("POD_NAME"),
   allowedDomains: (): string[] =>
     (trimmed("STADEUM_ALLOWED_DOMAINS") ?? "")
       .split(",")
@@ -31,6 +35,8 @@ export const env = {
       .filter(Boolean),
   /** The first admin, named at install: lower-cased, as `admit` compares. */
   adminEmail: () => trimmed("STADEUM_ADMIN_EMAIL")?.toLowerCase(),
+  /** The first admin's Peel pubkey (or full Sphinx address), normalized to 66-hex. */
+  adminPeelPubkey: () => parsePeelPubkey(trimmed("STADEUM_ADMIN_PEEL_PUBKEY")) ?? undefined,
   orgSlug: () => trimmed("STADEUM_ORG_SLUG") ?? "org",
   /**
    * Shown beside the wordmark, on sign-in and to other Stadeums: STADEUM_ORG_NAME,
@@ -38,6 +44,17 @@ export const env = {
    * slug, which names the org's signing identity and is `org` unless set.
    */
   orgName: () => trimmed("STADEUM_ORG_NAME") ?? hostName(env.publicUrl()) ?? "Your organisation",
+  /**
+   * Browser tab and link-preview site name: STADEUM_ORG_NAME, else the box's
+   * host name capitalized (`Peel` for peel.stakwork.ai), else "Stadeum".
+   */
+  siteName: () => {
+    const org = trimmed("STADEUM_ORG_NAME");
+    if (org) return org;
+    const host = hostName(env.publicUrl());
+    if (!host || host.toLowerCase() === "localhost") return "Stadeum";
+    return host[0]!.toUpperCase() + host.slice(1);
+  },
   /**
    * The box's keys, one per door (docs/stack-spec.md, "The box's keys"), so
    * holding one opens nothing else. Each falls back to SHARED_API_TOKEN, the

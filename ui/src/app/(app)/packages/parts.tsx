@@ -5,7 +5,7 @@ import { useEffect, useState, useTransition } from "react";
 import { buttonClass } from "@/components/button";
 import { fieldClass } from "@/components/form";
 import { Dot } from "@/components/state";
-import { connectHref, takenBy, type ConnectOffer, type ImageNeed } from "@/lib/packages";
+import { connectHref, groupWarnings, takenBy, warningsSubject, type ConnectOffer, type ImageNeed } from "@/lib/packages";
 import { addImage, imagesFor, setSecret } from "./actions";
 
 /** What the Packages and Publishing pages share: their cards, a key or an image a package needs, and an account to connect. */
@@ -14,6 +14,27 @@ export const card = "rounded-xl border border-rule bg-surface";
 export const small =
   "inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-rule-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150 hover:border-ink-3 disabled:pointer-events-none disabled:opacity-50";
 export const empty = "rounded-xl border border-dashed border-dash px-5 py-6 text-[14px] text-ink-2";
+
+/** Each package's full status, read in the background (`/api/packages/status`): the keys it still needs, and how many changes were made here. */
+export type PackageStatus = { needs: Record<string, string[]>; changes: Record<string, number> };
+
+/** The full status, read after the page drew from the light list; `reload` reads it again (after a Commit…). Null while it is read, or when it failed. */
+export function usePackageStatus(): { status: PackageStatus | null; failed: boolean; reload: () => void } {
+  const [status, setStatus] = useState<PackageStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch("/api/packages/status", { signal: ctl.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ needs: Record<string, string[]>; changes?: Record<string, number> }>) : Promise.reject(new Error(String(r.status)))))
+      .then((r) => setStatus({ needs: r.needs, changes: r.changes ?? {} }))
+      .catch(() => {
+        if (!ctl.signal.aborted) setFailed(true);
+      });
+    return () => ctl.abort();
+  }, [n]);
+  return { status, failed, reload: () => setN((x) => x + 1) };
+}
 
 /** One key a package reads: write-only, it goes to strut's store and is never shown again. */
 export function SecretField({ name, onSaved }: { name: string; onSaved?: () => void }) {
@@ -78,6 +99,49 @@ export function KeysNeeded({ names }: { names: string[] }) {
         <SecretField key={name} name={name} />
       ))}
     </div>
+  );
+}
+
+/**
+ * Strut's warnings about a package, folded to one line: how many, and what
+ * they are about when they all name it. Opened, the warnings that say the
+ * same thing say it once, around a line for each thing they name.
+ */
+export function Warnings({ warnings }: { warnings: readonly string[] }) {
+  const groups = groupWarnings(warnings);
+  if (!groups.length) return null;
+  const count = groups.reduce((n, g) => n + Math.max(1, g.items.length), 0);
+  const subject = count > 1 ? warningsSubject(warnings) : undefined;
+  // Said once, in the line: not again in each group.
+  const unnamed = (s: string) => (subject && s === `${subject}:` ? "" : subject && s.startsWith(`${subject}: `) ? s.slice(subject.length + 2) : s);
+  return (
+    <details className="group/warnings text-[13px]">
+      <summary className="flex w-fit cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 [&::-webkit-details-marker]:hidden">
+        <Dot tone="attention" label={count === 1 ? "1 warning" : `${count} warnings`} />
+        {subject && <span className="break-all text-ink-2">about {subject}</span>}
+        <span className="text-ink-3">
+          <span className="group-open/warnings:hidden">Show</span>
+          <span className="hidden group-open/warnings:inline">Hide</span>
+        </span>
+      </summary>
+      <div className="mt-2 flex flex-col gap-3 border-l-2 border-rule-soft pl-3 text-ink-3">
+        {groups.map((g, i) => (
+          <div key={i} className="flex flex-col gap-1.5">
+            {unnamed(g.head) && <p className="break-words">{unnamed(g.head)}</p>}
+            {g.items.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {g.items.map((item) => (
+                  <li key={item} className="font-mono text-[12.5px] break-all text-ink-2">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {g.tail && <p className="break-words">…{g.tail}</p>}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
