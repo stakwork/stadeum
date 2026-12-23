@@ -665,7 +665,7 @@ checked".
 - One strut client, `ui/src/lib/strut/client.ts`, with
   `Authorization: Bearer <SHARED_API_TOKEN>`: `GET /health` (Status),
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
-  `GET /llm/mothership` (the formats it takes, asked only for Baklava),
+  `GET /llm/mothership` (the formats it takes),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
   connect seam's), `POST /auth/ticket` (the frame, and
   a call's artifact), `POST /peers/tokens`, `GET /peers`,

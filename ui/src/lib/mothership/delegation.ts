@@ -92,11 +92,10 @@ export async function pushDelegation(user: DelegationUser, as: Pick<MintInput, "
  * about anyone's delegation.
  *
  * Only the format changes of a live v2 or Baklava one: it stays the same
- * delegation (`sameLayers`), and is left as it is while the gateway or strut
- * does not take the format wanted. Everything else is a new delegation with
- * new ids, a macaroon v1 (which the mothership gateway refuses) among them:
- * in the format wanted, or as v2 where that is Baklava and can't be used.
- * While the gateway or strut doesn't say whether it can, nothing is minted.
+ * delegation (`sameLayers`). Everything else is a new delegation with new
+ * ids, a macaroon v1 (which the mothership gateway refuses) among them. It
+ * is minted in the format wanted, or as v2 where that is Baklava and can't
+ * be used, or not at all (`chooseFormat`).
  */
 export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force?: boolean } = {}): Promise<DelegationResult> {
   return withLock(`delegation:${user.id}`, async () => {
@@ -107,21 +106,13 @@ export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force
       const live = !opts.force && current && !isPastHalfLife(current.exp, now) ? current : undefined;
       const held = live && FORMATS[live.v ?? 1];
       const wanted = wantedFormat();
-      // Only Baklava, or going back from it, needs to ask: a box on v2 makes no call it did not make before.
-      let why: string | undefined;
-      if (held !== wanted && (held || wanted !== "v2")) {
-        why = await whyNot(wanted, user.actor).catch((err: unknown) => {
-          // No answer is no reason for v2, which the gateway may refuse: what strut holds stays, and the next pass asks again.
-          if (!held) throw err;
-          return err instanceof Error ? err.message : String(err);
-        });
-      }
-      if (live && held && (held === wanted || why)) {
+      const { format, why } = await chooseFormat(user.actor, wanted, held, current?.v);
+      if (live && held === format) {
         if (why) warnOnce(`delegations stay ${held}, not ${wanted}: ${why}`);
         result = { status: "fresh", actor: user.actor, exp: live.exp, delegationId: live.delegationId };
       } else {
-        if (why) console.warn(`[mothership] delegation for ${user.actor} minted as v2, not ${wanted}: ${why}`);
-        const pushed = await pushDelegation(user, { format: why ? "v2" : wanted, layers: live && held ? sameLayers(live, now) : undefined });
+        if (why) console.warn(`[mothership] delegation for ${user.actor} minted as ${format}, not ${wanted}: ${why}`);
+        const pushed = await pushDelegation(user, { format, layers: live && held ? sameLayers(live, now) : undefined });
         result = { status: "pushed", actor: user.actor, exp: pushed.exp, delegationId: pushed.delegationId };
       }
     } catch (err) {
@@ -171,15 +162,55 @@ function wantedFormat(): DelegationFormat {
   return "v2";
 }
 
-/** Why this person's delegation can't be minted in `format` now, or nothing when the gateway and strut both say they take it. Throws when either doesn't answer. */
-async function whyNot(format: DelegationFormat, actor: string): Promise<string | undefined> {
-  const { orgId } = await ensureOrgKeys();
-  if (format === "baklava" && !isName(orgId)) return `Baklava does not take the org's name, ${orgId}`;
-  if (format === "baklava" && !isLabel(actor)) return `the gateway takes no Baklava token for the actor ${JSON.stringify(actor)}`;
-  const [gateway, strut] = await Promise.all([pluginClient().getTrustStatus(), delegationFormats()]);
-  const tokens = Array.isArray(gateway.tokens) ? gateway.tokens : ["v2"];
-  if (!tokens.includes(format)) return `the gateway takes only ${tokens.join(" and ")}`;
-  if (!strut.includes(format)) return `strut takes only ${strut.join(" and ")}`;
+/**
+ * The format to mint, or the live one's (`held`) to leave it as it is, and
+ * why it is not the one wanted. Throws where nothing may be minted: a token
+ * the gateway or strut refuses would replace one that may still work, and
+ * look fresh after. `holds` is the `v` of what strut has, live or not.
+ */
+async function chooseFormat(actor: string, wanted: DelegationFormat, held?: DelegationFormat, holds?: number): Promise<{ format: DelegationFormat; why?: string }> {
+  // A box on v2 asks only when it is about to mint.
+  if (held === "v2" && wanted === "v2") return { format: "v2" };
+  const [gateway, strut] = await Promise.allSettled([gatewayFormats(), delegationFormats()]);
+
+  /** Why a delegation can't be minted in `format`, or nothing. Throws when that isn't known. */
+  async function whyNot(format: DelegationFormat): Promise<string | undefined> {
+    if (format === "baklava") {
+      const { orgId } = await ensureOrgKeys();
+      if (!isName(orgId)) return `Baklava does not take the org's name, ${orgId}`;
+      if (!isLabel(actor)) return `the gateway takes no Baklava token for the actor ${JSON.stringify(actor)}`;
+    }
+    // One's no is enough, whether or not the other answers.
+    if (gateway.status === "fulfilled" && !gateway.value.includes(format)) return `the gateway takes only ${gateway.value.join(" and ")}`;
+    if (strut.status === "fulfilled" && !strut.value.includes(format)) return `strut takes only ${strut.value.join(" and ")}`;
+    // A box that never had Baklava must not fail for a question nobody answered.
+    if (format === "v2" && holds !== 3) return undefined;
+    if (gateway.status === "rejected") throw gateway.reason;
+    if (strut.status === "rejected") throw strut.reason;
+  }
+
+  let why: string | undefined;
+  try {
+    why = await whyNot(wanted);
+  } catch (err) {
+    if (!held) throw err;
+    return { format: held, why: held === wanted ? undefined : err instanceof Error ? err.message : String(err) };
+  }
+  if (!why) return { format: wanted };
+  if (wanted === "v2") {
+    // Baklava is never minted unasked, but a live one still works.
+    if (held) return { format: held, why };
+    throw new Error(`not minted as v2: ${why}`);
+  }
+  const norV2 = await whyNot("v2");
+  if (norV2) throw new Error(`not minted: ${why}, and ${norV2}`);
+  return { format: "v2", why };
+}
+
+/** The formats the gateway takes. One from before Baklava names none, and takes v2. */
+async function gatewayFormats(): Promise<string[]> {
+  const { tokens } = await pluginClient().getTrustStatus();
+  return Array.isArray(tokens) ? tokens : ["v2"];
 }
 
 const said = new Set<string>();

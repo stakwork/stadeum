@@ -222,7 +222,7 @@ describe("ensureDelegation, the format", () => {
     fake.state.strutTakes = ["v1", "v2", "baklava"];
   });
 
-  it("is v2 unless set, and v2 asks nobody what they take", async () => {
+  it("is v2 unless set, and a fresh v2 one asks nobody what they take", async () => {
     both();
     for (const set of [undefined, "", " ", "v2", " V2 "]) {
       const who = await newPerson();
@@ -230,7 +230,6 @@ describe("ensureDelegation, the format", () => {
       const minting = await calls(() => ensureDelegation(who));
       expect(held(who)).toMatchObject({ v: 2, macaroon: expect.stringMatching(/^eyJ/) });
       expect(minting).toContain(`PUT /strut/llm/delegations/${who.actor}`);
-      expect(minting.filter((c) => /trust\/status|llm\/mothership/.test(c))).toEqual([]);
       expect(await calls(() => ensureDelegation(who))).toEqual(["GET /strut/llm/delegations"]);
     }
     expect(warned()).toBe("");
@@ -252,11 +251,15 @@ describe("ensureDelegation, the format", () => {
     expect((await ensureDelegation(user)).status).toBe("pushed");
     expect(held()).toMatchObject({ v: 3, macaroon: expect.stringMatching(/^bklv1_/) });
     expect(checkDelegationShape(held().macaroon).ceilingUsd).toBe(250);
-    // A gateway that takes nothing else will do too, and one in the format wanted asks nobody.
+    // A gateway that takes nothing else will do too.
     fake.state.tokens = ["baklava"];
     expect((await ensureDelegation(user, { force: true })).status).toBe("pushed");
-    expect(held().v).toBe(3);
-    expect(await calls(() => ensureDelegation(user))).toEqual(["GET /strut/llm/delegations"]);
+    const before = held();
+    expect(before.v).toBe(3);
+    // Asked each time: a gateway or strut set back to v2 must not go unnoticed.
+    const asked = await calls(async () => expect((await ensureDelegation(user)).status).toBe("fresh"));
+    expect(asked.sort()).toEqual(["GET /bifrost/_plugin/trust/status", "GET /strut/llm/delegations", "GET /strut/llm/mothership"]);
+    expect(held()).toBe(before);
     expect(warned()).toBe("");
   });
 
@@ -333,6 +336,125 @@ describe("ensureDelegation, the format", () => {
     }
     await ensureDelegation(user);
     expect(held().v).toBe(3);
+  });
+
+  const refusesBaklava: Array<[string, () => void, RegExp]> = [
+    ["a gateway set back to v2", () => (fake.state.tokens = ["v2"]), /the gateway takes only v2/],
+    ["a gateway from before Baklava", () => (fake.state.tokens = null), /the gateway takes only v2/],
+    ["a strut that takes it no more", () => (fake.state.strutTakes = ["v1", "v2"]), /strut takes only v1 and v2/],
+  ];
+  it.each(refusesBaklava)("%s, with Baklava still set: upkeep mints each live one again as v2, the same delegation", async (_, arrange, why) => {
+    both();
+    mint("baklava");
+    const people = [user, await newPerson()];
+    for (const p of people) await ensureDelegation(p);
+    const before = people.map((p) => held(p));
+    arrange();
+    await renewAllDelegations();
+    for (const [i, p] of people.entries()) {
+      expect(before[i]!.v).toBe(3);
+      expect(held(p)).toMatchObject({ v: 2, delegationId: before[i]!.delegationId, layers: before[i]!.layers });
+      expect(warned()).toContain(`delegation for ${p.actor} minted as v2, not baklava`);
+    }
+    expect(warned()).toMatch(why);
+    const after = held();
+    expect((await ensureDelegation(user)).status).toBe("fresh");
+    expect(held()).toBe(after);
+    // And back again once it is taken.
+    both();
+    fake.state.strutTakes = ["v1", "v2", "baklava"];
+    await ensureDelegation(user);
+    expect(held()).toMatchObject({ v: 3, delegationId: before[0]!.delegationId, layers: before[0]!.layers });
+  });
+
+  it("a live Baklava one that can be neither, by what the gateway and strut take, is left and said to fail", async () => {
+    both();
+    mint("baklava");
+    await ensureDelegation(user);
+    const before = held();
+    fake.state.tokens = ["baklava"];
+    fake.state.strutTakes = null;
+    expect(await ensureDelegation(user)).toMatchObject({ status: "failed", error: expect.stringMatching(/strut takes only v1 and v2.*the gateway takes only baklava/) });
+    expect(held()).toBe(before);
+  });
+
+  const unanswered: Array<[string, () => void]> = [
+    ["a gateway that doesn't answer", () => silent("/_plugin/trust/status")],
+    ["a strut that doesn't say what it takes", () => silent("/llm/mothership")],
+  ];
+  it.each(unanswered)("%s: a live Baklava one is left alone, with Baklava set", async (_, arrange) => {
+    both();
+    mint("baklava");
+    await ensureDelegation(user);
+    const before = held();
+    arrange();
+    expect((await ensureDelegation(user)).status).toBe("fresh");
+    expect(held()).toBe(before);
+    expect(warned()).toBe("");
+  });
+
+  const refusesV2: Array<[string, () => void, RegExp]> = [
+    ["a gateway set to Baklava only", () => (fake.state.tokens = ["baklava"]), /the gateway takes only baklava/],
+    ["a strut that takes no v2", () => (fake.state.strutTakes = ["baklava"]), /strut takes only baklava/],
+    // The gateway's no is enough.
+    ["the same gateway, and a strut that doesn't answer", () => ((fake.state.tokens = ["baklava"]), silent("/llm/mothership")), /the gateway takes only baklava/],
+  ];
+  it.each(refusesV2)("%s, with v2 set, or nothing, or a mistake: no v2 is minted, what strut holds stays, and it says why", async (_, arrange, why) => {
+    both();
+    const [old, joiner] = [await newPerson(), await newPerson()];
+    await ensureDelegation(old);
+    mint("baklava");
+    await ensureDelegation(user);
+    const before = [held(), held(old)];
+    expect(before.map((d) => d.v)).toEqual([3, 2]);
+    arrange();
+    for (const set of ["v2", "", "baclava"]) {
+      mint(set);
+      const made = await calls(async () => {
+        for (const [who, opts] of [[user, { now: halfway() }], [user, { force: true }], [old, { now: halfway() }], [joiner, {}]] as const) {
+          expect(await ensureDelegation(who, opts)).toMatchObject({ status: "failed", error: expect.stringMatching(why) });
+          expect(await db.mothershipUser.findUnique({ where: { userId: who.id } })).toMatchObject({ delegationStatus: "failed", delegationError: expect.stringMatching(why) });
+        }
+        // One with over half its life left still works: no failure.
+        expect((await ensureDelegation(user)).status).toBe("fresh");
+      });
+      expect(made.filter((c) => !c.startsWith("GET "))).toEqual([]);
+      expect([held(), held(old), held(joiner)]).toEqual([...before, undefined]);
+    }
+  });
+
+  it.each(unanswered)("%s, with v2 set: a v2 one, a v1 and a new one are minted as before, and no Baklava one becomes v2", async (_, arrange) => {
+    both();
+    const [old, older, joiner] = [await newPerson(), await newPerson(), await newPerson()];
+    await ensureDelegation(old);
+    await ensureDelegation(older);
+    fake.state.delegations.set(older.actor, { ...held(older), v: undefined });
+    mint("baklava");
+    await ensureDelegation(user);
+    const [baklava, v2] = [held(), held(old)];
+    mint("v2");
+    arrange();
+    for (const [who, opts] of [[old, { now: halfway() }], [older, {}], [joiner, {}]] as const) {
+      expect((await ensureDelegation(who, opts)).status).toBe("pushed");
+      expect(held(who).v).toBe(2);
+    }
+    expect(held(old).delegationId).not.toBe(v2.delegationId);
+    for (const opts of [{ now: halfway() }, { force: true }]) expect((await ensureDelegation(user, opts)).status).not.toBe("pushed");
+    expect(held()).toBe(baklava);
+  });
+
+  it.each(unanswered)("%s, and an org name Baklava does not take: a new one is v2, and no Baklava one becomes v2", async (_, arrange) => {
+    both();
+    mint("baklava");
+    await ensureDelegation(user);
+    const before = held();
+    process.env.STADEUM_ORG_SLUG = "Acme";
+    arrange();
+    const joiner = await newPerson();
+    expect((await ensureDelegation(joiner)).status).toBe("pushed");
+    expect(held(joiner).v).toBe(2);
+    expect((await ensureDelegation(user, { now: halfway() })).status).not.toBe("pushed");
+    expect(held()).toBe(before);
   });
 
   const cannotGoBack: Array<[string, () => void]> = [

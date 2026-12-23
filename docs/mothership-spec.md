@@ -66,15 +66,21 @@ says for the gateway, why, and the whole order are in mothership
 | `MOTHERSHIP_TOKENS` | the gateway (`BIFROST_PLUGIN_TOKENS`): what it takes | `v2`, `both`, `baklava` |
 | `MOTHERSHIP_MINT` | stadeum-ui: what it mints | `v2`, `baklava` |
 
-**Which is minted** (`delegation.ts`). Baklava only when it is set, the gateway's `tokens` and strut's `delegations` (`GET /llm/mothership`) both name it, Baklava takes the org's name (`[a-z0-9][a-z0-9._-]{0,63}`), and the gateway the person's actor. Otherwise v2, with the reason in the log. The gateway wants every `run_id`, `user_id` and agent in 1 to 256 printable ASCII characters, with no space and no `/`: what `buildActor` makes always is. A gateway without `tokens` takes v2; a strut without `delegations` takes v1 and v2. When either doesn't answer, nothing is minted: what strut holds stays, and the next visit or upkeep pass asks again. On v2 stadeum asks neither.
+**Which is minted** (`delegation.ts`). Baklava only when it is set, the gateway's `tokens` and strut's `delegations` (`GET /llm/mothership`) both name it, Baklava takes the org's name (`[a-z0-9][a-z0-9._-]{0,63}`), and the gateway the person's actor. Otherwise v2, with the reason in the log, and only if both take v2. The gateway wants every `run_id`, `user_id` and agent in 1 to 256 printable ASCII characters, with no space and no `/`: what `buildActor` makes always is. A gateway without `tokens` takes v2; a strut without `delegations` takes v1 and v2. Stadeum asks both before it mints, and on every visit and upkeep pass while Baklava is set or held:
 
-**A change of format keeps the delegation.** Strut lists each one's `layers`, `[{runId, nonce, iat, exp}]`, the org's then the person's. One with over half its life left is minted again with those ids, nonces and times (rounded down to the second) and stadeum's own ceiling. So what was spent stays spent, and a revoked nonce, a cutoff and a kill still hold. Layers that stadeum could not have minted itself (`sameLayers`) make a new delegation instead, and one whose new format the gateway or strut does not take is left alone.
+| They say | Then |
+| --- | --- |
+| Baklava is set, and one does not take it | v2. A live Baklava delegation is minted again as v2, the same one |
+| One does not take v2, where v2 is what would be minted | Nothing is minted, what strut holds stays, and the person's page says why. A live Baklava one goes on |
+| One doesn't answer, and the other has no objection | What strut holds stays, and the next visit or pass asks again. Where v2 is due anyway (it is set, or the org's name or the actor rules Baklava out), whoever holds no Baklava one still gets it |
+
+**A change of format keeps the delegation.** Strut lists each one's `layers`, `[{runId, nonce, iat, exp}]`, the org's then the person's. One with over half its life left is minted again with those ids, nonces and times (rounded down to the second) and stadeum's own ceiling. So what was spent stays spent, and a revoked nonce, a cutoff and a kill still hold. Layers that stadeum could not have minted itself (`sameLayers`) make a new delegation instead.
 
 **To change a box**, once its gateway, strut and stadeum images all know Baklava. Set each in `.env`, then `docker compose … up -d`:
 
 1. **On:** `MOTHERSHIP_TOKENS=both`, then `MOTHERSHIP_MINT=baklava`. When strut lists no `v: 2`, and a day after that, `MOTHERSHIP_TOKENS=baklava`.
 2. **Back:** `MOTHERSHIP_TOKENS=both`, then `MOTHERSHIP_MINT=v2`. When strut lists no `v: 3`, and a day after that, `MOTHERSHIP_TOKENS=v2`. The gateway last: the other way round refuses every token in use. No older strut or stadeum image before then.
-3. **If Baklava itself is broken:** both to `v2` at once. Calls fail until upkeep has run, about a minute after stadeum-ui starts.
+3. **If Baklava itself is broken:** both to `v2` at once. Calls fail until upkeep has run, about a minute after stadeum-ui starts. Runs in progress then go on with their delegation's new format; a key an outside machine already has (`docs/models.md`, "A grant's key") fails until it asks for another. With `MOTHERSHIP_TOKENS` alone set to `v2`, the next visit or upkeep pass, at most six hours on, does the same.
 
 **Refusals.** The gateway answers 401 with `baklava_<code>` (Baklava's own codes: `baklava_expired`, `baklava_bad_signature`, …) or `token_format_not_accepted`. Revoked, killed and spent keep v2's codes.
 

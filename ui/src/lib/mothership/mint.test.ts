@@ -173,6 +173,8 @@ describe("mintDelegation, as a Baklava token", () => {
     expect(cap(250)).toBe(250_000_000);
     expect(cap(1.0000019)).toBe(1_000_001);
     expect(cap(0.000001)).toBe(1);
+    // More than a layer can say is the most it can.
+    expect(cap(9_999_999_999)).toBe(Number.MAX_SAFE_INTEGER);
     for (const usd of [0.0000009, 0, -1, NaN, Infinity]) expect(() => cap(usd), String(usd)).toThrow();
     expect(() => cap(0.0000009)).toThrow(MintError);
   });

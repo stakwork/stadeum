@@ -94,10 +94,10 @@ function signMacaroon(input: MintInput, [org, person]: readonly [DelegationLayer
   );
 }
 
-/** Baklava's unit, millionths of a dollar, rounded down. 0 is an error: it must not turn into "no cap". */
+/** Baklava's unit, millionths of a dollar, rounded down, and at most what a layer can say. 0 is an error: it must not turn into "no cap". */
 function toMicros(usd: number): number {
-  const micros = Math.floor(usd * 1e6);
-  if (!(micros > 0)) throw new MintError(`a delegation ceiling of $${usd} is under a millionth of a dollar`);
+  const micros = Math.min(Math.floor(usd * 1e6), Number.MAX_SAFE_INTEGER);
+  if (!Number.isFinite(usd) || micros < 1) throw new MintError(`a delegation ceiling of $${usd} is no amount of a millionth of a dollar or more`);
   return micros;
 }
 
