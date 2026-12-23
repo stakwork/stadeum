@@ -479,9 +479,11 @@ gateway's public route with it.
   `x-api-key` or `x-goog-api-key` into the key's header and `x-macaroon`
   (stakgraph `gateway/wrapper/authsplit.go`, since stakwork/stakgraph#1297,
   in the pinned v0.4.399). Neither half holds a `.`: a virtual key is
-  `sk-bf-<uuid>`, a macaroon unpadded base64url. So an app on a standard
-  SDK needs a base URL and a key, nothing more: `OPENAI_BASE_URL` is
-  `<address>/openai/v1`, `ANTHROPIC_BASE_URL` `<address>/anthropic`.
+  `sk-bf-<uuid>`, a macaroon unpadded base64url, and a Baklava token
+  (`docs/mothership-spec.md`, f), which strut sends in the same field, that
+  after its `bklv1_`. So an app on a standard SDK needs a base URL and a
+  key, nothing more: `OPENAI_BASE_URL` is `<address>/openai/v1`,
+  `ANTHROPIC_BASE_URL` `<address>/anthropic`.
 - **The route** is `mothership.$HOST` (`stack/caddy/Caddyfile`): bifrost's
   `/openai/*`, `/anthropic/*` and `/genai/*`. Its admin API (`/api/*`)
   stays on the box's network. Its dashboard is served there too, for an

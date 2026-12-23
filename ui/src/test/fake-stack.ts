@@ -13,7 +13,7 @@
  *               record, and what making an app public brings along), /brand, /auth/ticket and
  *               the app page a ticket opens (it posts `strut:ready` to its
  *               host, as strut's does, and `strut:open` for a chat in
- *               Jamie from a button), /llm/delegations, /llm/models,
+ *               Jamie from a button), /llm/delegations, /llm/mothership, /llm/models,
  *               /secrets[/:name], /actors/:actor/secrets, /packages (what is
  *               installed, search, install — with `wait: false` a record
  *               that walks strut's phases over `state.installMs`, read at
@@ -51,8 +51,9 @@
  *               token that lasts an hour and a refresh token, and a refresh
  *               token for a new access token
  * Wire shapes follow docs/mothership-spec.md. The delegation PUT runs
- * Strut's own shape check and verifies the macaroon against the org key
- * the trust registry holds, like the real gateway would.
+ * Strut's own shape check and verifies the token, a macaroon v2 or a
+ * Baklava one, against the org key the trust registry holds, like the real
+ * gateway would.
  */
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -60,7 +61,8 @@ import type { AddressInfo } from "node:net";
 import { decodeToken, verify } from "gatekey";
 
 import { brandStyles } from "@/lib/brand";
-import type { AccountLink, StrutBrand } from "@/lib/strut/client";
+import { checkBaklava } from "@/lib/mothership/baklava";
+import type { AccountLink, DelegationLayer, StrutBrand } from "@/lib/strut/client";
 import { brandProblem, normalizeBrand } from "./strut-brand";
 import { catalogCard, decidePush, freshTeam, listPushes, moveChannel, pushDiff, releaseDigest, type FakeTeam } from "./strut-pushes";
 import {
@@ -442,10 +444,17 @@ export interface FakeState {
     provider_configs: unknown[];
   }>;
   trust: Map<string, { org_id: string; pubkey: string; issuer_url: string; revocation_poll_seconds: number }>;
+  /** The formats the gateway says it takes (`tokens` in its trust status); null: one from before Baklava, which says nothing. */
+  tokens: string[] | null;
   realmId: string;
   agents: unknown[];
-  /** `v` is the macaroon version strut reports; set it to 1 (or delete it) to stand in for a copy minted before v2. */
-  delegations: Map<string, { actor: string; exp: string; delegationId: string; apiKey: string; baseUrl: string; v?: number }>;
+  /** The formats strut says it takes (`GET /llm/mothership`); null: one from before Baklava, which names none, reports no `layers` and refuses a Baklava token. */
+  strutTakes: string[] | null;
+  /** `v` is the version strut reports; set it to 1 (or delete it) to stand in for a copy minted before v2. `macaroon` is the token itself. */
+  delegations: Map<
+    string,
+    { actor: string; exp: string; delegationId: string; apiKey: string; baseUrl: string; macaroon: string; v?: number; layers?: DelegationLayer[] }
+  >;
   secrets: Map<string, string>;
   /** What came beside a person's secret that expires (`<actor>/<NAME>`): its lifetime, its refresh token, its provider. */
   secretRefresh: Map<string, { expires_in: number; refresh_token: string; provider: string }>;
@@ -699,8 +708,10 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     calls: [],
     vks: [],
     trust: new Map(),
+    tokens: ["v2"],
     realmId: "",
     agents: [],
+    strutTakes: ["v1", "v2", "baklava"],
     delegations: new Map(),
     secrets: new Map(),
     secretRefresh: new Map(),
@@ -805,6 +816,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
           seed_source: state.trust.size ? "api" : "",
           last_modified: new Date().toISOString(),
           ...(state.realmId ? { realm_id: state.realmId } : {}),
+          ...(state.tokens ? { tokens: state.tokens } : {}),
         });
       }
       if (path === "/_plugin/trust/realm_id" && m === "PUT") {
@@ -1130,8 +1142,16 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       state.appRecords.delete(name);
       return send(res, 200, { ok: true, name });
     }
+    if (path === "/llm/mothership" && m === "GET") return send(res, 200, { enabled: true, ...(state.strutTakes ? { delegations: state.strutTakes } : {}) });
     if (path === "/llm/delegations" && m === "GET") {
-      return send(res, 200, [...state.delegations.values()].map(({ actor, exp, delegationId, v }) => ({ actor, exp, delegationId, ...(v ? { v } : {}) })));
+      const list = [...state.delegations.values()].map(({ actor, exp, delegationId, v, layers }) => ({
+        actor,
+        exp,
+        delegationId,
+        ...(v ? { v } : {}),
+        ...(state.strutTakes && v && v > 1 ? { layers } : {}),
+      }));
+      return send(res, 200, list);
     }
     const del = path.match(/^\/llm\/delegations\/([^/]+)$/);
     if (del) {
@@ -1143,16 +1163,18 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         let shape;
         try {
           shape = checkDelegationShape(body.macaroon);
-          const mac = decodeToken(body.macaroon);
-          const trusted = state.trust.get(mac.org_id);
-          if (!trusted) throw new Error(`org ${mac.org_id} is not in the trust registry`);
-          if (mac.blocks[0]!.caveats.user_id !== who) throw new Error("macaroon user_id is not the actor");
-          verify(mac, { type: "single", key: { alg: "ecdsa-secp256k1-sha256", key: trusted.pubkey } }, new Date());
+          if (shape.v === 3 && !state.strutTakes?.includes("baklava")) throw new Error("macaroon does not decode");
+          const trusted = state.trust.get(shape.orgId);
+          if (!trusted) throw new Error(`org ${shape.orgId} is not in the trust registry`);
+          if (shape.userId !== who) throw new Error("macaroon user_id is not the actor");
+          if (shape.v === 3) checkBaklava(body.macaroon, { orgId: shape.orgId, pubkey: trusted.pubkey }, new Date());
+          else verify(decodeToken(body.macaroon), { type: "single", key: { alg: "ecdsa-secp256k1-sha256", key: trusted.pubkey } }, new Date());
         } catch (err) {
           return send(res, 400, { error: err instanceof Error ? err.message : String(err) });
         }
-        state.delegations.set(who, { actor: who, exp: shape.exp, delegationId: shape.delegationId, apiKey: body.apiKey, baseUrl: body.baseUrl, v: 2 });
-        return send(res, 200, { actor: who, exp: shape.exp, delegationId: shape.delegationId });
+        const { exp, delegationId, v, layers } = shape;
+        state.delegations.set(who, { actor: who, exp, delegationId, apiKey: body.apiKey, baseUrl: body.baseUrl, macaroon: body.macaroon, v, layers });
+        return send(res, 200, { actor: who, exp, delegationId, v });
       }
     }
     if (path === "/llm/models" && m === "GET") return send(res, 200, FAKE_MODEL_CATALOG);

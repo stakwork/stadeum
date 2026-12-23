@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { admit } from "@/lib/access";
 import { db } from "@/lib/db";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
+import { checkDelegationShape } from "@/test/strut-shape";
 import { ensureDelegation, isPastHalfLife } from "./delegation";
+import { renewAllDelegations } from "./renew";
 import { ensureOrgTrust } from "./trust";
 
 let fake: FakeStack;
@@ -173,6 +175,254 @@ describe("ensureDelegation", () => {
     } finally {
       process.env.SHARED_API_TOKEN = saved;
     }
+  });
+});
+
+describe("ensureDelegation, the format", () => {
+  const DAY = 86_400_000;
+  type User = { id: string; actor: string };
+  let user: User;
+  let n = 0;
+  const newPerson = () => db.user.create({ data: { email: `format-${++n}@acme.test`, actor: `format-${n}` } });
+  const held = (u: User = user) => fake.state.delegations.get(u.actor)!;
+  const both = () => (fake.state.tokens = ["v2", "baklava"]);
+  const mint = (format: string) => (process.env.MOTHERSHIP_MINT = format);
+  let warn: ReturnType<typeof vi.spyOn>;
+  const warned = () => warn.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+
+  /** Every call for which `match` holds gets no answer, or `status`. */
+  function refuse(match: (method: string, path: string) => boolean, status?: number) {
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (!match(init?.method ?? "GET", new URL(String(url)).pathname)) return real(url, init);
+      if (status) return Response.json({ error: "no" }, { status });
+      throw new TypeError("fetch failed");
+    });
+  }
+  const silent = (path: string) => refuse((_, p) => p.endsWith(path));
+  /** The calls `fn` makes. */
+  async function calls(fn: () => Promise<unknown>) {
+    const before = fake.state.requests.length;
+    await fn();
+    return fake.state.requests.slice(before);
+  }
+
+  beforeEach(async () => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    user = await newPerson();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete process.env.MOTHERSHIP_MINT;
+    delete process.env.STRUT_DELEGATION_MAX_COST_USD;
+    process.env.STADEUM_ORG_SLUG = "acme";
+    fake.state.tokens = ["v2"];
+    fake.state.strutTakes = ["v1", "v2", "baklava"];
+  });
+
+  it("is v2 unless set, and v2 asks nobody what they take", async () => {
+    both();
+    for (const set of [undefined, "", " ", "v2", " V2 "]) {
+      const who = await newPerson();
+      if (set !== undefined) mint(set);
+      const minting = await calls(() => ensureDelegation(who));
+      expect(held(who)).toMatchObject({ v: 2, macaroon: expect.stringMatching(/^eyJ/) });
+      expect(minting).toContain(`PUT /strut/llm/delegations/${who.actor}`);
+      expect(minting.filter((c) => /trust\/status|llm\/mothership/.test(c))).toEqual([]);
+      expect(await calls(() => ensureDelegation(who))).toEqual(["GET /strut/llm/delegations"]);
+    }
+    expect(warned()).toBe("");
+  });
+
+  it("is v2 for a setting it can't read, which it says once", async () => {
+    both();
+    mint("macaroon");
+    await ensureDelegation(user);
+    await ensureDelegation(user, { force: true });
+    expect(held().v).toBe(2);
+    expect(warned().match(/MOTHERSHIP_MINT is "macaroon"/g)).toHaveLength(1);
+  });
+
+  it("is Baklava when set and both take it, with stadeum's own ceiling", async () => {
+    both();
+    mint("baklava");
+    process.env.STRUT_DELEGATION_MAX_COST_USD = "250";
+    expect((await ensureDelegation(user)).status).toBe("pushed");
+    expect(held()).toMatchObject({ v: 3, macaroon: expect.stringMatching(/^bklv1_/) });
+    expect(checkDelegationShape(held().macaroon).ceilingUsd).toBe(250);
+    // A gateway that takes nothing else will do too, and one in the format wanted asks nobody.
+    fake.state.tokens = ["baklava"];
+    expect((await ensureDelegation(user, { force: true })).status).toBe("pushed");
+    expect(held().v).toBe(3);
+    expect(await calls(() => ensureDelegation(user))).toEqual(["GET /strut/llm/delegations"]);
+    expect(warned()).toBe("");
+  });
+
+  const cannot: Array<[string, () => void, RegExp]> = [
+    ["a gateway from before Baklava", () => (fake.state.tokens = null), /the gateway takes only v2/],
+    ["a gateway set to v2", () => (fake.state.tokens = ["v2"]), /the gateway takes only v2/],
+    ["a gateway that doesn't answer", () => silent("/_plugin/trust/status"), /trust\/status network error/],
+    ["a strut from before Baklava", () => (fake.state.strutTakes = null), /strut takes only v1 and v2/],
+    ["a strut that doesn't answer", () => silent("/llm/mothership"), /llm\/mothership failed/],
+    ["a strut that fails", () => refuse((_, p) => p.endsWith("/llm/mothership"), 500), /llm\/mothership returned 500/],
+    ["an org name Baklava does not take", () => (process.env.STADEUM_ORG_SLUG = "Acme"), /stadeum_Acme/],
+  ];
+  it.each(cannot)("%s: a new one is v2, and says why; a live v2 one is left alone", async (_, arrange, why) => {
+    both();
+    mint("baklava");
+    arrange();
+    expect((await ensureDelegation(user)).status).toBe("pushed");
+    expect(held().v).toBe(2);
+    expect(warned()).toContain(`delegation for ${user.actor} minted as v2, not baklava`);
+    expect(warned()).toMatch(why);
+
+    const before = held();
+    expect(await ensureDelegation(user)).toMatchObject({ status: "fresh", delegationId: before.delegationId });
+    expect(held()).toBe(before);
+  });
+
+  const cannotGoBack: Array<[string, () => void]> = [
+    ["a gateway set to Baklava only", () => (fake.state.tokens = ["baklava"])],
+    ["a gateway that doesn't answer", () => silent("/_plugin/trust/status")],
+    ["a strut that doesn't answer", () => silent("/llm/mothership")],
+  ];
+  it.each(cannotGoBack)("going back to v2, %s: a live Baklava one is left alone", async (_, arrange) => {
+    both();
+    mint("baklava");
+    await ensureDelegation(user);
+    const before = held();
+    mint("v2");
+    arrange();
+    expect((await ensureDelegation(user)).status).toBe("fresh");
+    expect(held()).toBe(before);
+    expect(before.v).toBe(3);
+  });
+
+  it("moves a live one as the same delegation, there and back, and neither longer nor again", async () => {
+    await ensureDelegation(user);
+    const first = held();
+    const whole = first.layers!.map((l) => ({ ...l, iat: l.iat.replace(/\.\d+Z$/, ".000Z"), exp: l.exp.replace(/\.\d+Z$/, ".000Z") }));
+
+    both();
+    let puts = 0;
+    for (const [i, format] of ["baklava", "v2", "baklava", "v2"].entries()) {
+      mint(format);
+      // The ceiling is stadeum's setting now, whatever the one before had.
+      process.env.STRUT_DELEGATION_MAX_COST_USD = String(100 + i);
+      const made = await calls(() => ensureDelegation(user));
+      puts += made.filter((c) => c.startsWith("PUT /strut/llm/delegations/")).length;
+      expect(held().v).toBe(format === "v2" ? 2 : 3);
+      expect(held().layers).toEqual(whole);
+      expect(held().delegationId).toBe(first.delegationId);
+      expect(checkDelegationShape(held().macaroon)).toMatchObject({ layers: whole, ceilingUsd: 100 + i, userId: user.actor });
+      expect(Date.parse(held().exp)).toBeLessThanOrEqual(Date.parse(first.exp));
+      expect((await ensureDelegation(user)).status).toBe("fresh");
+    }
+    expect(puts).toBe(4);
+  });
+
+  it("takes each layer's own times, and an old start", async () => {
+    await ensureDelegation(user);
+    const ago = (days: number) => `${new Date(Date.now() - days * DAY).toISOString().slice(0, 19)}Z`;
+    const [org, person] = held().layers!;
+    const layers = [{ ...org!, iat: ago(20), exp: ago(-40) }, { ...person!, iat: ago(10), exp: ago(-35) }];
+    fake.state.delegations.set(user.actor, { ...held(), exp: ago(-35), layers });
+    both();
+    mint("baklava");
+    await ensureDelegation(user);
+    expect(held().layers).toEqual(layers.map((l) => ({ ...l, iat: l.iat.replace("Z", ".000Z"), exp: l.exp.replace("Z", ".000Z") })));
+  });
+
+  const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+  type Layer = { runId: string; nonce: string; iat: string; exp: string };
+  const bad: Array<[string, (org: Layer, person: Layer) => unknown]> = [
+    ["none", () => undefined],
+    ["null", () => null],
+    ["a text", () => "layers"],
+    ["one layer", (org) => [org]],
+    ["three layers", (org, person) => [org, person, person]],
+    ["the two the other way round", (org, person) => [person, org]],
+    ["a null for a layer", (org) => [org, null]],
+    ["an org's run id without ua_", (org, person) => [{ ...org, runId: org.runId.slice(3) }, person]],
+    ["an org's run id that is no uuid", (org, person) => [{ ...org, runId: "ua_1" }, person]],
+    ["an org's run id with a colon", (org, person) => [{ ...org, runId: `${org.runId}:x` }, person]],
+    ["a run id with a line end", (org, person) => [{ ...org, runId: `${org.runId}\n` }, person]],
+    ["a run id that is not the delegation id", (org, person) => [org, { ...person, runId: crypto.randomUUID() }]],
+    ["a run id in capitals", (org, person) => [{ ...org, runId: `ua_${org.runId.slice(3).toUpperCase()}` }, person]],
+    ["a run id that is a number", (org, person) => [{ ...org, runId: 1 }, person]],
+    ["a short nonce", (org, person) => [{ ...org, nonce: org.nonce.slice(2) }, person]],
+    ["a nonce that is not hex", (org, person) => [org, { ...person, nonce: "z".repeat(32) }]],
+    ["no nonce", (org, person) => [org, { ...person, nonce: undefined }]],
+    ["a start to come", (org, person) => [org, { ...person, iat: iso(60_000) }]],
+    ["an end that has passed", (org, person) => [{ ...org, exp: iso(-1000) }, person]],
+    ["an end over 60 days away", (org, person) => [org, { ...person, exp: iso(60 * DAY + 5000) }]],
+    ["a person's that starts before the org's", (org, person) => [org, { ...person, iat: iso(-DAY) }]],
+    ["a person's that ends after the org's", (org, person) => [{ ...org, exp: iso(50 * DAY) }, person]],
+    ["one nonce for both", (org, person) => [org, { ...person, nonce: org.nonce }]],
+    ["a time that is no ISO time", (org, person) => [org, { ...person, exp: "2027" }]],
+    ["a time with a zone nobody has", (org, person) => [org, { ...person, exp: "2027-01-20T00:00:00+99:99" }]],
+    ["a time that is a number", (org, person) => [org, { ...person, iat: 0 }]],
+  ];
+  it.each(bad)("layers that are %s: a new delegation, with new ids", async (_, layers) => {
+    await ensureDelegation(user);
+    const before = held();
+    const [org, person] = before.layers!;
+    fake.state.delegations.set(user.actor, { ...before, layers: layers(org!, person!) as never });
+    both();
+    mint("baklava");
+    expect((await ensureDelegation(user)).status).toBe("pushed");
+    const after = held();
+    expect(after.v).toBe(3);
+    const ids = (l: Layer[]) => l.flatMap((one) => [one.runId, one.nonce]);
+    expect(ids(after.layers!).filter((id) => ids([org!, person!]).includes(id))).toEqual([]);
+    // Sixty days of its own, from now.
+    expect(Date.parse(after.exp) - Date.now()).toBeGreaterThan(60 * DAY - 10_000);
+  });
+
+  it("past half its life, forced, or a v1: a new delegation, with new ids", async () => {
+    both();
+    await ensureDelegation(user);
+    mint("baklava");
+    const renewed = async (again: () => Promise<unknown>) => {
+      const before = held();
+      await again();
+      expect(held().v).toBe(3);
+      expect(held().delegationId).not.toBe(before.delegationId);
+      expect(held().layers![0]!.runId).not.toBe(before.layers![0]!.runId);
+    };
+    // From v2, then as Baklava already.
+    for (let i = 0; i < 2; i++) await renewed(() => ensureDelegation(user, { now: new Date(Date.now() + 31 * DAY) }));
+    for (let i = 0; i < 2; i++) await renewed(() => ensureDelegation(user, { force: true }));
+    for (const v of [1, undefined]) {
+      fake.state.delegations.set(user.actor, { ...held(), v });
+      await renewed(() => ensureDelegation(user));
+    }
+    // And with v2 wanted, a Baklava one past half its life is renewed as v2.
+    mint("v2");
+    const before = held().delegationId;
+    await ensureDelegation(user, { now: new Date(Date.now() + 31 * DAY) });
+    expect(held()).toMatchObject({ v: 2 });
+    expect(held().delegationId).not.toBe(before);
+  });
+
+  it("upkeep moves everybody, and one person's failure stops nobody else", async () => {
+    const people = [user, await newPerson(), await newPerson()];
+    for (const p of people) await ensureDelegation(p);
+    const before = new Map(people.map((p) => [p.actor, held(p).delegationId]));
+    both();
+    mint("baklava");
+    const [, failing] = people;
+    refuse((m, p) => m === "PUT" && p.endsWith(`/llm/delegations/${failing!.actor}`), 400);
+    const first = await renewAllDelegations();
+    expect(people.map((p) => first[p.actor])).toEqual(["pushed", "failed", "pushed"]);
+    expect(people.map((p) => held(p).v)).toEqual([3, 2, 3]);
+    vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const second = await renewAllDelegations();
+    expect(people.map((p) => second[p.actor])).toEqual(["fresh", "pushed", "fresh"]);
+    for (const p of people) expect(held(p)).toMatchObject({ v: 3, delegationId: before.get(p.actor) });
+    expect(new Set(Object.values(await renewAllDelegations()))).toEqual(new Set(["fresh"]));
   });
 });
 

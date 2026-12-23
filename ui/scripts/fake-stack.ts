@@ -38,6 +38,10 @@
  * with three warnings strut's lint of an app's grants would give: its row
  * on the Packages page folds them to one line.
  *
+ * FAKE_TOKENS=both (or v2, the default, or baklava): the formats the gateway
+ * says it takes, as BIFROST_PLUGIN_TOKENS sets a real one's. With
+ * MOTHERSHIP_MINT=baklava in ui/.env, delegations are then Baklava tokens.
+ *
  * A linked Stadeum, `legal-benchmarks`, keeps legal/citations: Find lists
  * it beside the store's hits, with Follow. Followed, its row says two
  * changes were made here, with Commit…, which that Stadeum holds for
@@ -107,6 +111,7 @@ const fake = await startFakeStack(
   },
   port,
 );
+if (process.env.FAKE_TOKENS) fake.state.tokens = process.env.FAKE_TOKENS === "both" ? ["v2", "baklava"] : [process.env.FAKE_TOKENS];
 if (FAKE_VOICE === "off") fake.state.voice.livekit = null;
 if (FAKE_VOICE === "402") fake.state.voice.refuse = { status: 402, body: { error: "your balance is below the minimum", balance: 120, minimum: 500 } };
 if (FAKE_VOICE === "503") fake.state.voice.refuse = { status: 503, body: { error: "the voice service is not answering" } };
