@@ -599,7 +599,7 @@ describe("ensureDelegation, the format", () => {
     expect(people.map((p) => second[p.actor])).toEqual(["fresh", "pushed", "fresh"]);
     for (const p of people) expect(held(p)).toMatchObject({ v: 3, delegationId: before.get(p.actor) });
     expect(new Set(Object.values(await renewAllDelegations()))).toEqual(new Set(["fresh"]));
-  });
+  }, 30_000); // Three passes over everybody the tests above left: about 4 s.
 });
 
 describe("isPastHalfLife", () => {
