@@ -16,7 +16,7 @@ their own beside them (ops, "Added images").
 | `caddy` | `caddy:2.11.8-alpine` | TLS and routing, the only published ports: `$HOST` → stadeum-ui, `strut.$HOST` → strut, an app's own domain → strut | None (stadeum-ui never calls it) |
 | `neo4j` | `neo4j:5.26.32` | The graph: strut's workflows, steps and knowledge graph; bifrost's agent catalog | `GET {NEO4J_HTTP_URL}/` |
 | `redis` | `redis:7.4.12-alpine` | bifrost's plugin state | None (stadeum-ui never calls it) |
-| `bifrost` | `ghcr.io/stakwork/mothership:stable` | Model gateway: provider keys, a virtual key and a cap per person, the price table; accepts only macaroon v2; its own OIDC issuer for Anthropic | `/_plugin/trust/status` |
+| `bifrost` | `ghcr.io/stakwork/mothership:stable` | Model gateway: provider keys, a virtual key and a cap per person, the price table; accepts macaroon v2 (and Baklava, when set to); its own OIDC issuer for Anthropic | `/_plugin/trust/status` |
 | `maple` | `ghcr.io/mapleprivacylabs/maple-proxy:0.4.5` | Maple's inference proxy: encrypts each request to Maple's enclave. The gateway's `maple` provider | None (stadeum-ui never calls it) |
 | `strut-browser` | `ghcr.io/stakwork/strut-browser:stable` | The Playwright server strut's browser steps drive | None (stadeum-ui never calls it) |
 | `strut` | `ghcr.io/stakwork/strut:stable` | The product: workflows, apps, the assistant | `GET {STRUT_URL}/health` with the key |
@@ -282,6 +282,10 @@ strut calls and what calls it:
 - `BIFROST_PLUGIN_ENFORCE_MACAROONS` and `BIFROST_PLUGIN_ENFORCE_BUDGETS` are
   fixed `true`: a call without a valid macaroon is a 401, one over a cap a
   402. `docs/mothership-spec.md` has the contract.
+- `BIFROST_PLUGIN_TOKENS=${MOTHERSHIP_TOKENS:-v2}`: the token formats it
+  takes, `v2`, `both` or `baklava`. It goes with stadeum-ui's
+  `MOTHERSHIP_MINT`, in an order (`docs/mothership-spec.md`, g). A gateway
+  from before Baklava ignores it.
 - `HIVE_ORIGIN=https://${HOST}` (`http://` in `stack/dev.yml`): the one
   page besides its own that may frame the dashboard (its
   `frame-ancestors`), the box's own, in place of the image's default, Hive.
@@ -701,6 +705,7 @@ strut calls and what calls it:
 - One strut client, `ui/src/lib/strut/client.ts`, with
   `Authorization: Bearer <STRUT_API_KEY>`: `GET /health` (Status),
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
+  `GET /llm/mothership` (the formats it takes),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
   connect seam's), `POST /auth/ticket` (the frame, and
   a call's artifact), `POST /peers/tokens`, `GET /peers`,
@@ -714,6 +719,8 @@ strut calls and what calls it:
   the admin as `x-strut-actor`, `POST /packages/subscriptions/:id/sync`,
   `DELETE /packages/subscriptions/:id?uninstall=1`,
   `GET /secrets` (names) and `PUT /secrets/:name`.
+- `MOTHERSHIP_MINT=${MOTHERSHIP_MINT:-v2}`: the format of the delegations
+  it mints, `v2` or `baklava` (`docs/mothership-spec.md`, g).
 - **Removing a person ends their model access** (`removeMember`,
   `ui/src/lib/mothership/revoke.ts`). The gateway checks a delegation by
   itself, so it is told as well as strut: a cutoff for their actor

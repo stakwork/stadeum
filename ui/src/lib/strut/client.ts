@@ -111,8 +111,20 @@ export interface DelegationSummary {
   /** RFC 3339; the earliest expiry in the chain. */
   exp: string;
   delegationId: string;
-  /** The macaroon's version. A strut from before macaroon v2 reports none: read that as 1. */
+  /** The token's version: 3 is a Baklava one. A strut from before macaroon v2 reports none: read that as 1. */
   v?: number;
+  /** Two `DelegationLayer`s, for a v2 or v3 one. Strut's word, not checked here. An older strut reports none. */
+  layers?: unknown;
+}
+
+/** What one layer of a delegation (a macaroon v2's block) says of itself. */
+export interface DelegationLayer {
+  runId: string;
+  /** 32 hex. */
+  nonce: string;
+  /** Both ISO 8601. */
+  iat: string;
+  exp: string;
 }
 
 const isSummary = (d: unknown): d is DelegationSummary =>
@@ -131,7 +143,15 @@ export async function listDelegations(): Promise<DelegationSummary[]> {
   return data.filter(isSummary);
 }
 
-/** `PUT /llm/delegations/:actor`. Strut 400s a macaroon of the wrong shape. */
+/** `GET /llm/mothership`: the delegation formats strut takes. One from before Baklava names none, and takes v1 and v2. */
+export async function delegationFormats(): Promise<string[]> {
+  const res = await strutFetch("GET", "/llm/mothership");
+  if (!res.ok) await fail("GET", "/llm/mothership", res);
+  const { delegations } = (await res.json()) as { delegations?: unknown };
+  return Array.isArray(delegations) ? delegations : ["v1", "v2"];
+}
+
+/** `PUT /llm/delegations/:actor`: `macaroon` is the token, of either format. Strut 400s one of the wrong shape. */
 export async function putDelegation(
   actor: string,
   body: { macaroon: string; apiKey: string; baseUrl: string },

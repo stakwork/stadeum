@@ -206,6 +206,10 @@ services:
       # so a stale .env cannot turn it off.
       BIFROST_PLUGIN_ENFORCE_MACAROONS: "true"
       BIFROST_PLUGIN_ENFORCE_BUDGETS: "true"
+      # The token formats it takes: v2, both or baklava. MOTHERSHIP_MINT
+      # below is what stadeum-ui mints; the order to change them is in
+      # docs/mothership-spec.md, "Baklava". An older gateway ignores it.
+      BIFROST_PLUGIN_TOKENS: ${MOTHERSHIP_TOKENS:-v2}
       # The gateway is its own OIDC issuer, so Anthropic can trust it with
       # no API key (docs/models.md, "Anthropic without a key"). It keeps
       # its signing key in its volume (so in the backup) and serves the
@@ -635,6 +639,9 @@ services:
       # Org identity written by `bootstrap` (docs/mothership-spec.md).
       STADEUM_ORG_SLUG: ${STADEUM_ORG_SLUG:-org}
       STADEUM_ENCRYPTION_KEY: ${STADEUM_ENCRYPTION_KEY}
+      # The format of the delegations it mints: v2 or baklava
+      # (docs/mothership-spec.md, "Baklava").
+      MOTHERSHIP_MINT: ${MOTHERSHIP_MINT:-v2}
       # A backup destination the box's host gives, and its password: written
       # into the backup settings, encrypted (docs/stack-spec.md).
       STADEUM_BACKUP_DESTINATION: ${STADEUM_BACKUP_DESTINATION:-}

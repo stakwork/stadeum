@@ -77,6 +77,8 @@ export const env = {
   neo4jHttpUrl: () => stripSlash(trimmed("NEO4J_HTTP_URL") ?? "http://neo4j:7474"),
   /** stadeum-ui's own public origin: the Strut embed origin and the trust issuer URL. */
   publicUrl: () => stripSlash(trimmed("AUTH_URL") ?? "http://localhost:3000"),
+  /** The format of the delegations stadeum mints, as set: `v2`, `baklava` or none (lib/mothership/delegation.ts reads it). */
+  mothershipMint: () => trimmed("MOTHERSHIP_MINT"),
   /** The gateway's public route, for machines outside the box: `mothership.` on stadeum-ui's host (stack/caddy/Caddyfile). */
   mothershipUrl: () => {
     const own = new URL(env.publicUrl());

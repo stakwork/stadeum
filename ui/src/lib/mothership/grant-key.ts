@@ -27,6 +27,8 @@ import { allVirtualKeys, desiredGrants, dropVirtualKey, ensureVirtualKey } from 
  * append blocks but never drop strut's to reach the person's whole
  * delegation (v1 could be unwrapped that way: found by strut's side,
  * 2026-11-20; mothership `plans/phases/phase-13-signed-block-chain.md`).
+ * A Baklava token is the same here, and rides in the same field: strut
+ * narrows whichever it holds.
  *
  * The gateway is the record: nothing is kept here. A grant's key is named
  * `grant:<name>:<random>`, which no person's own key can be (an actor has
@@ -44,7 +46,7 @@ const VIRTUAL_KEY = /^sk-bf-[A-Za-z0-9_-]+$/;
 /** What strut sends. */
 export const grantKeyRequest = z.object({
   name: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "name: 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'"),
-  // gatekey's encoding: base64url without padding, so never a `.`.
+  // gatekey's encoding, and Baklava's after its `bklv1_`: base64url without padding, so never a `.`.
   macaroon: z
     .string()
     .max(16_384, "macaroon: too long")

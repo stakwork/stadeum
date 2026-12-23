@@ -206,6 +206,8 @@ export interface TrustStatusResponse {
   seed_source: "env" | "api" | "" | null;
   last_modified: string;
   realm_id?: string;
+  /** The token formats it takes (`BIFROST_PLUGIN_TOKENS`): `v2`, `baklava` or both. A gateway from before Baklava says none, and takes v2. */
+  tokens?: string[];
 }
 
 export interface TrustOrgUpsert {

@@ -5,6 +5,9 @@
 #
 #   scripts/mothership-e2e.sh            # COMPOSE_PROJECT_NAME defaults to stadeum
 #
+# Delegations are minted in the box's format, MOTHERSHIP_MINT from .env
+# (docs/mothership-spec.md, "Baklava"): the gateway must take it.
+#
 # Section 6 calls Caddy as a machine outside the box would, at
 # mothership.$HOST (HOST from .env).
 #
@@ -26,12 +29,14 @@ exec docker run --rm \
   --network-alias fake-llm \
   -v "${PROJECT}_org:/org:ro" \
   -v "$ROOT/scripts/e2e:/e2e" \
+  -v "$ROOT/ui/third_party:/ui/third_party:ro" \
   -w /e2e \
   -e STRUT_API_KEY="$(key STRUT_API_KEY)" \
   -e BIFROST_PROVISIONING_TOKEN="$(key BIFROST_PROVISIONING_TOKEN)" \
   -e BIFROST_ADMIN_PASS="$(val BIFROST_ADMIN_PASS)" \
   -e STADEUM_ENCRYPTION_KEY="$(val STADEUM_ENCRYPTION_KEY)" \
   -e HOST="$(val HOST)" \
+  -e MOTHERSHIP_MINT="$(val MOTHERSHIP_MINT)" \
   -e E2E_MODEL="${E2E_MODEL:-}" \
   node:22.20.0-alpine \
   sh -c 'npm ci --no-audit --no-fund --loglevel=error >/dev/null && node mothership-e2e.mjs'

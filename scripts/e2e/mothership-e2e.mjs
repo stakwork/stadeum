@@ -35,6 +35,10 @@
 // (`ua_…:<run id>`, stakwork/mothership#3), so that is the id a run has
 // in its counters, its logs and `/_plugin/runs/:id` (gatewayRunId).
 //
+// With MOTHERSHIP_MINT=baklava the same is proved with Baklava tokens: two
+// layers for the two blocks, and a dropped one is `baklava_bad_signature` or
+// `baklava_wrong_proof`.
+//
 // Provider: real when bifrost holds an Anthropic key (set on stadeum's
 // Models page); otherwise a fake Anthropic upstream served from this
 // container, wired into bifrost's anthropic provider for the run and removed
@@ -44,6 +48,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { Grant, newNonce, PREFIX, SecretKey, Signer, Token } from "@stakwork/baklava";
 import { attenuate, bytesToHex, decodeToken, ed25519PublicKey, encodeToken, hexToBytes, signRoot, verify } from "gatekey";
 
 const BIFROST = "http://bifrost:8181";
@@ -52,6 +57,7 @@ const STRUT = "http://strut:3000";
 const PLUGIN_T = must("BIFROST_PROVISIONING_TOKEN");
 const STRUT_T = must("STRUT_API_KEY");
 const ADMIN_PASS = must("BIFROST_ADMIN_PASS");
+const BAKLAVA = process.env.MOTHERSHIP_MINT?.trim().toLowerCase() === "baklava";
 // Set in main: whether bifrost holds an Anthropic key.
 let REAL = false;
 const MODEL = process.env.E2E_MODEL || "claude-haiku-4-5";
@@ -302,7 +308,24 @@ function viaCaddy(method, path, headers = {}, body) {
 // block 1 (the person hands strut the run, with the ceiling), proof = a
 // fresh key of strut's.
 const nonce = () => bytesToHex(new Uint8Array(randomBytes(16)));
+/** A Baklava layer from now, for this long, held by `key`. */
+const layer = (key, seconds, proof, pass, terms) => {
+  const from = Math.floor(Date.now() / 1000);
+  return { nonce: newNonce(), from, until: from + seconds, holder: Signer.single(key.publicKey), proof, pass, terms };
+};
+const micros = (usd) => Math.floor(usd * 1e6);
+/** The same as a Baklava token, as stadeum-ui's baklava.ts does. */
+function mintBaklava(org, actor, ceilingUsd) {
+  const [person, strut] = [SecretKey.generate("ed25519"), SecretKey.generate("ed25519")];
+  const [grantRunId, delegationId, day] = [`ua_${randomUUID()}`, randomUUID(), 24 * 3600];
+  const first = Grant.first(org.orgId, "mothership", layer(person, day, "sign", 15, { run_id: grantRunId, user_id: actor, agents: ["strut-agent"] }));
+  first.add(new SecretKey("secp256k1", org.privkey).sign(first.message));
+  const second = first.passOn(layer(strut, day, "carry", 14, { run_id: delegationId, agent: "strut-agent", max_usd_micros: micros(ceilingUsd) }));
+  second.add(person.sign(second.message));
+  return { token: Token.make(second, strut).toText(), delegationId, grantRunId };
+}
 function mintDelegation(org, actor, ceilingUsd) {
+  if (BAKLAVA) return mintBaklava(org, actor, ceilingUsd);
   const userPriv = new Uint8Array(randomBytes(32));
   const now = new Date();
   const iat = now.toISOString();
@@ -332,17 +355,31 @@ const gatewayRunId = (delegation, runId) => `${delegation.grantRunId}:${runId}`;
  * The gateway's `invalid_proof` refusal. Its provider-shaped error body
  * carries the message, not the code (the code is in its log: `verify FAIL
  * … code=invalid_proof`); mothership `auth/go/verify.go`, ErrInvalidProof.
+ * A Baklava token's are `baklava_bad_signature` and, cut back to the
+ * person's layer, `baklava_wrong_proof`.
  */
-const INVALID_PROOF = /proof is not the private key of the last block's next_key|invalid_proof/;
+const INVALID_PROOF = BAKLAVA
+  ? /the secret is not the last holder's key|this grant's holder signs each action/
+  : /proof is not the private key of the last block's next_key|invalid_proof/;
 
 /** A token with its last block dropped and the proof kept: what a holder would try to reach the block above. */
 function dropLastBlock(token) {
+  if (BAKLAVA) {
+    const t = JSON.parse(Buffer.from(token.slice(PREFIX.length), "base64url").toString("utf8"));
+    t.grant.layers.pop();
+    return PREFIX + Buffer.from(JSON.stringify(t)).toString("base64url");
+  }
   const t = decodeToken(token);
   return encodeToken({ ...t, blocks: t.blocks.slice(0, -1) });
 }
 
 /** A grant as strut makes one (strut src/mothership.ts, `grant`): one more block off the delegation, with a key of its own. */
 function grantMacaroon(delegationToken, { name = "e2e.grant", capUsd = 50, seconds = 3600 } = {}) {
+  if (BAKLAVA) {
+    const key = SecretKey.generate("ed25519");
+    const terms = { run_id: `grant-${nonce()}`, agent: name, max_usd_micros: micros(capUsd) };
+    return Token.parse(delegationToken).passOn(layer(key, seconds, "carry", 0, terms), key).toText();
+  }
   const now = new Date();
   return encodeToken(
     attenuate(decodeToken(delegationToken), {
@@ -423,6 +460,10 @@ try {
   const org = loadOrgKey();
   const trust = await plugin("GET", `/_plugin/trust/${encodeURIComponent(org.orgId)}`);
   check("org key in /org/org-key.json is the one bifrost trusts", trust.pubkey === org.pubkey, `${org.orgId} ${org.pubkey}`);
+
+  const takes = (await plugin("GET", "/_plugin/trust/status")).tokens ?? ["v2"];
+  const format = BAKLAVA ? "baklava" : "v2";
+  check(`the gateway takes ${format} tokens, the format minted here`, takes.includes(format), takes.join(", "));
 
   if (!REAL) {
     server = await startFakeUpstream();
@@ -545,7 +586,7 @@ try {
     body: msg,
   });
   show("bifrost, alice's VK with her macaroon's last block dropped", `${shortened.status} ${shortened.text.slice(0, 200)}`);
-  check("bifrost refuses a macaroon with its last block dropped (invalid_proof)", shortened.status === 401 && INVALID_PROOF.test(shortened.text));
+  check("bifrost refuses a macaroon with its last block dropped", shortened.status === 401 && INVALID_PROOF.test(shortened.text));
   if (!REAL) check("neither refused gateway call reached the provider", upstreamSeen.length === before);
 
   section("3. over the cap");
@@ -662,7 +703,7 @@ try {
 
   const stripped = await anthropicCall(`${gk.value}.${dropLastBlock(granted)}`);
   show("the grant's key with the grant's block stripped from its macaroon", `${stripped.status} ${stripped.text.slice(0, 160)}`);
-  check("a grant stripped back to strut's delegation is refused (invalid_proof)", stripped.status === 401 && INVALID_PROOF.test(stripped.text));
+  check("a grant stripped back to strut's delegation is refused", stripped.status === 401 && INVALID_PROOF.test(stripped.text));
 
   const alone = await anthropicCall(gk.value);
   show("the grant's key without the macaroon", `${alone.status} ${alone.text.slice(0, 120)}`);

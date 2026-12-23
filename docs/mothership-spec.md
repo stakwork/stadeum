@@ -17,7 +17,7 @@ How a signed-in person gets to run LLM steps on Strut. Extracted from Hive
 
 ### b. Org key + trust registry
 1. Org keypair: **secp256k1**, 32-byte private, 33-byte compressed public, hex (`macaroon-org-keys.ts:63-153`; gatekey `ecdsaPublicKey`). `org_id` stable string (Hive uses `gh_<login>`; stadeum: e.g. `stadeum_<orgslug>`).
-2. `GET {gw}/_plugin/trust/status` → `{claimed, org_count, orgs[], seed_source, last_modified, realm_id?}`.
+2. `GET {gw}/_plugin/trust/status` → `{claimed, org_count, orgs[], seed_source, last_modified, realm_id?, tokens?}` (`tokens`: the formats it takes, "Baklava" below).
 3. If `realm_id` differs: `PUT {gw}/_plugin/trust/realm_id` `{realm_id}`.
 4. If `org_id` in `orgs`: `GET {gw}/_plugin/trust/{org_id}` → `{org_id, pubkey, ...}`; matching pubkey = done.
 5. Else `POST {gw}/_plugin/trust` `{org_id, pubkey, issuer_url, revocation_poll_seconds: 60}`.
@@ -43,13 +43,51 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 
 ### e. Push to Strut (`strut-delegation.ts:194-245,301-361`)
 - `PUT {strut}/llm/delegations/{encodeURIComponent(actor)}`, headers `Content-Type: application/json`, `Authorization: Bearer` (strut's key; in Hive the shared token), body `{macaroon, apiKey: vk.value, baseUrl: gatewayRoot}` (`baseUrl` = gateway ROOT, `^https?://`) → `{actor, exp, delegationId}`.
-- `GET {strut}/llm/delegations` lists `[{actor, exp, delegationId, v}]` (404 = mothership not mounted; a strut from before v2 sends no `v`, read as 1); `DELETE` removes; `GET /llm/mothership` → `{enabled:true}`.
-- Renewal: re-push if missing, past half-life (`isPastHalfLife`, `:501`) or not `v: 2`; re-mint within 15 days of exp. Upkeep runs it for everyone a minute after stadeum-ui starts, so a release that moves to v2 replaces every old copy on its first pass.
+- `GET {strut}/llm/delegations` lists `[{actor, exp, delegationId, v, layers?}]` (404 = mothership not mounted; a strut from before v2 sends no `v`, read as 1; `v: 3` and `layers`: "Baklava" below); `DELETE` removes; `GET /llm/mothership` → `{enabled:true, delegations?}`.
+- Renewal: re-push if missing, past half-life (`isPastHalfLife`, `:501`) or not in the format `MOTHERSHIP_MINT` asks for (`v: 2`); re-mint within 15 days of exp. Upkeep runs it for everyone a minute after stadeum-ui starts and every six hours, so a change of format reaches people who are away too.
 
 ### f. End a removed person's access (`ui/src/lib/mothership/revoke.ts`)
 - `PUT {gw}/_plugin/revoke/user/{actor}` `{before}` (RFC 3339) → `{user_id, before}`: the gateway refuses every macaroon whose block 0 names that `user_id` and was issued before `before`. It keeps whole seconds and compares strictly, so stadeum sends the next whole second.
 - Delete every virtual key of the customers named exactly `actor`: `GET {gw}/api/governance/virtual-keys?customer_id=<id>&limit=100&offset=<n>`, then `DELETE {gw}/api/governance/virtual-keys/{id}` (a 404 is done). The customer stays, with its spend.
 - What fails is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their model access").
+
+### g. Baklava, the format meant to replace v2 (off)
+
+[Baklava](https://github.com/stakwork/baklava) is a draft nobody outside has
+reviewed, so every box stays on v2 until its owner decides otherwise. What it
+says for the gateway, why, and the whole order are in mothership
+`plans/phases/phase-14-baklava.md`; the package is a copy,
+`ui/third_party/baklava`. Stadeum can mint the same delegation in it
+(`ui/src/lib/mothership/baklava.ts`):
+
+- Layer 1, signed by the org, held by the person's key: `proof: "sign"`, `pass: 15`, terms `{run_id: "ua_<uuid>", user_id: actor, agents: ["strut-agent"]}`.
+- Layer 2, signed by the person's key, held by a fresh key inside the token: `proof: "carry"`, `pass: 14`, terms `{run_id: <delegation id>, agent: "strut-agent", max_usd_micros: <the ceiling>}` (millionths of a dollar, rounded down; a ceiling that comes to 0 is an error).
+- Both last 60 days, in whole seconds. The token is text that starts `bklv1_` (v2's starts `eyJ`), sent in the same fields and headers, and checked before it leaves with the gateway's own rules.
+
+**The settings** (`.env`), each `v2` when blank or, with a line in the log, unreadable:
+
+| Setting | For | Values |
+| --- | --- | --- |
+| `MOTHERSHIP_TOKENS` | the gateway (`BIFROST_PLUGIN_TOKENS`): what it takes | `v2`, `both`, `baklava` |
+| `MOTHERSHIP_MINT` | stadeum-ui: what it mints | `v2`, `baklava` |
+
+**Which is minted** (`delegation.ts`). Baklava only when it is set, the gateway's `tokens` and strut's `delegations` (`GET /llm/mothership`) both name it, Baklava takes the org's name (`[a-z0-9][a-z0-9._-]{0,63}`), and the gateway the person's actor. Otherwise v2, with the reason in the log, and only if both take v2. The gateway wants every `run_id`, `user_id` and agent in 1 to 256 printable ASCII characters, with no space and no `/`: what `buildActor` makes always is. A gateway without `tokens` takes v2; a strut without `delegations` takes v1 and v2. Stadeum asks both before it mints, and on every visit and upkeep pass while Baklava is set or held:
+
+| They say | Then |
+| --- | --- |
+| Baklava is set, and one does not take it | v2. A live Baklava delegation is minted again as v2, the same one |
+| One does not take v2, where v2 is what would be minted | Nothing is minted, what strut holds stays, and the person's page says why. A live Baklava one goes on |
+| One doesn't answer, and the other has no objection | What strut holds stays, and the next visit or pass asks again. Where v2 is due anyway (it is set, or the org's name or the actor rules Baklava out), whoever holds no Baklava one still gets it |
+
+**A change of format keeps the delegation.** Strut lists each one's `layers`, `[{runId, nonce, iat, exp}]`, the org's then the person's. One with over half its life left is minted again with those ids, nonces and times (rounded down to the second) and stadeum's own ceiling. So what was spent stays spent, and a revoked nonce, a cutoff and a kill still hold. Layers that stadeum could not have minted itself (`sameLayers`) make a new delegation instead.
+
+**To change a box**, once its gateway, strut and stadeum images all know Baklava. Set each in `.env`, then `docker compose … up -d`:
+
+1. **On:** `MOTHERSHIP_TOKENS=both`, then `MOTHERSHIP_MINT=baklava`. When strut lists no `v: 2`, and a day after that, `MOTHERSHIP_TOKENS=baklava`.
+2. **Back:** `MOTHERSHIP_TOKENS=both`, then `MOTHERSHIP_MINT=v2`. When strut lists no `v: 3`, and a day after that, `MOTHERSHIP_TOKENS=v2`. The gateway last: the other way round refuses every token in use. No older strut or stadeum image before then.
+3. **If Baklava itself is broken:** both to `v2` at once. Calls fail until upkeep has run, about a minute after stadeum-ui starts. Runs in progress then go on with their delegation's new format; a key an outside machine already has (`docs/models.md`, "A grant's key") fails until it asks for another. With `MOTHERSHIP_TOKENS` alone set to `v2`, the next visit or upkeep pass, at most six hours on, does the same.
+
+**Refusals.** The gateway answers 401 with `baklava_<code>` (Baklava's own codes: `baklava_expired`, `baklava_bad_signature`, …) or `token_format_not_accepted`. Revoked, killed and spent keep v2's codes.
 
 ## Strut side
 

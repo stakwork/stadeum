@@ -78,6 +78,12 @@ describe("POST /api/mothership/keys", () => {
     expect(body.key.split(".")[0]).toBe(vk.value);
   });
 
+  it("joins a Baklava token the same way", async () => {
+    const macaroon = `bklv1_${"aZ09-_".repeat(1000)}`;
+    const body = await (await post(grant({ macaroon }))).json();
+    expect(body.key.split(".")).toEqual([expect.stringMatching(/^sk-bf-/), macaroon]);
+  });
+
   it("gives every grant a key of its own, even under the same name", async () => {
     const a = await (await post(grant({ name: "same" }))).json();
     const b = await (await post(grant({ name: "same" }))).json();
