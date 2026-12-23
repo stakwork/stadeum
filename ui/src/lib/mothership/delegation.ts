@@ -96,6 +96,7 @@ export async function pushDelegation(user: DelegationUser, as: Pick<MintInput, "
  * does not take the format wanted. Everything else is a new delegation with
  * new ids, a macaroon v1 (which the mothership gateway refuses) among them:
  * in the format wanted, or as v2 where that is Baklava and can't be used.
+ * While the gateway or strut doesn't say whether it can, nothing is minted.
  */
 export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force?: boolean } = {}): Promise<DelegationResult> {
   return withLock(`delegation:${user.id}`, async () => {
@@ -107,7 +108,14 @@ export function ensureDelegation(user: DelegationUser, opts: { now?: Date; force
       const held = live && FORMATS[live.v ?? 1];
       const wanted = wantedFormat();
       // Only Baklava, or going back from it, needs to ask: a box on v2 makes no call it did not make before.
-      const why = held !== wanted && (held || wanted !== "v2") ? await whyNot(wanted, user.actor) : undefined;
+      let why: string | undefined;
+      if (held !== wanted && (held || wanted !== "v2")) {
+        why = await whyNot(wanted, user.actor).catch((err: unknown) => {
+          // No answer is no reason for v2, which the gateway may refuse: what strut holds stays, and the next pass asks again.
+          if (!held) throw err;
+          return err instanceof Error ? err.message : String(err);
+        });
+      }
       if (live && held && (held === wanted || why)) {
         if (why) warnOnce(`delegations stay ${held}, not ${wanted}: ${why}`);
         result = { status: "fresh", actor: user.actor, exp: live.exp, delegationId: live.delegationId };
@@ -163,19 +171,15 @@ function wantedFormat(): DelegationFormat {
   return "v2";
 }
 
-/** Why this person's delegation can't be minted in `format` now, or nothing when the gateway and strut both say they take it. */
+/** Why this person's delegation can't be minted in `format` now, or nothing when the gateway and strut both say they take it. Throws when either doesn't answer. */
 async function whyNot(format: DelegationFormat, actor: string): Promise<string | undefined> {
-  try {
-    const { orgId } = await ensureOrgKeys();
-    if (format === "baklava" && !isName(orgId)) return `Baklava does not take the org's name, ${orgId}`;
-    if (format === "baklava" && !isLabel(actor)) return `the gateway takes no Baklava token for the actor ${JSON.stringify(actor)}`;
-    const [gateway, strut] = await Promise.all([pluginClient().getTrustStatus(), delegationFormats()]);
-    const tokens = Array.isArray(gateway.tokens) ? gateway.tokens : ["v2"];
-    if (!tokens.includes(format)) return `the gateway takes only ${tokens.join(" and ")}`;
-    if (!strut.includes(format)) return `strut takes only ${strut.join(" and ")}`;
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
+  const { orgId } = await ensureOrgKeys();
+  if (format === "baklava" && !isName(orgId)) return `Baklava does not take the org's name, ${orgId}`;
+  if (format === "baklava" && !isLabel(actor)) return `the gateway takes no Baklava token for the actor ${JSON.stringify(actor)}`;
+  const [gateway, strut] = await Promise.all([pluginClient().getTrustStatus(), delegationFormats()]);
+  const tokens = Array.isArray(gateway.tokens) ? gateway.tokens : ["v2"];
+  if (!tokens.includes(format)) return `the gateway takes only ${tokens.join(" and ")}`;
+  if (!strut.includes(format)) return `strut takes only ${strut.join(" and ")}`;
 }
 
 const said = new Set<string>();

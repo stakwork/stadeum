@@ -187,6 +187,8 @@ describe("ensureDelegation, the format", () => {
   const held = (u: User = user) => fake.state.delegations.get(u.actor)!;
   const both = () => (fake.state.tokens = ["v2", "baklava"]);
   const mint = (format: string) => (process.env.MOTHERSHIP_MINT = format);
+  /** When one minted now is past half its life. */
+  const halfway = () => new Date(Date.now() + 31 * DAY);
   let warn: ReturnType<typeof vi.spyOn>;
   const warned = () => warn.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
 
@@ -261,24 +263,60 @@ describe("ensureDelegation, the format", () => {
   const cannot: Array<[string, () => void, RegExp]> = [
     ["a gateway from before Baklava", () => (fake.state.tokens = null), /the gateway takes only v2/],
     ["a gateway set to v2", () => (fake.state.tokens = ["v2"]), /the gateway takes only v2/],
-    ["a gateway that doesn't answer", () => silent("/_plugin/trust/status"), /trust\/status network error/],
     ["a strut from before Baklava", () => (fake.state.strutTakes = null), /strut takes only v1 and v2/],
-    ["a strut that doesn't answer", () => silent("/llm/mothership"), /llm\/mothership failed/],
-    ["a strut that fails", () => refuse((_, p) => p.endsWith("/llm/mothership"), 500), /llm\/mothership returned 500/],
     ["an org name Baklava does not take", () => (process.env.STADEUM_ORG_SLUG = "Acme"), /stadeum_Acme/],
   ];
-  it.each(cannot)("%s: a new one is v2, and says why; a live v2 one is left alone", async (_, arrange, why) => {
+  it.each(cannot)("%s: a new one and a renewed one are v2, and say why; a live v2 one is left alone", async (_, arrange, why) => {
     both();
     mint("baklava");
+    await ensureDelegation(user);
+    expect(held().v).toBe(3);
     arrange();
-    expect((await ensureDelegation(user)).status).toBe("pushed");
-    expect(held().v).toBe(2);
-    expect(warned()).toContain(`delegation for ${user.actor} minted as v2, not baklava`);
+    const joiner = await newPerson();
+    for (const [who, now] of [[joiner, new Date()], [user, halfway()]] as const) {
+      expect((await ensureDelegation(who, { now })).status).toBe("pushed");
+      expect(held(who).v).toBe(2);
+      expect(warned()).toContain(`delegation for ${who.actor} minted as v2, not baklava`);
+    }
     expect(warned()).toMatch(why);
 
     const before = held();
     expect(await ensureDelegation(user)).toMatchObject({ status: "fresh", delegationId: before.delegationId });
     expect(held()).toBe(before);
+  });
+
+  const noAnswer: Array<[string, () => void, string]> = [
+    ["a gateway that doesn't answer", () => silent("/_plugin/trust/status"), "failed"],
+    ["a gateway that fails", () => refuse((_, p) => p.endsWith("/_plugin/trust/status"), 500), "failed"],
+    ["a strut that lists but doesn't say what it takes", () => silent("/llm/mothership"), "unreachable"],
+    ["a strut that lists but fails to say what it takes", () => refuse((_, p) => p.endsWith("/llm/mothership"), 500), "unreachable"],
+  ];
+  it.each(noAnswer)("%s: nothing is minted, what strut holds stays, and the next pass renews it", async (_, arrange, status) => {
+    await ensureDelegation(user);
+    const live = held();
+    both();
+    mint("baklava");
+    const [away, joiner] = [await newPerson(), await newPerson()];
+    await ensureDelegation(away);
+    const before = held(away);
+    expect(before.v).toBe(3);
+
+    arrange();
+    const made = await calls(async () => {
+      expect((await ensureDelegation(away, { now: halfway() })).status).toBe(status);
+      expect((await ensureDelegation(away, { force: true })).status).toBe(status);
+      expect((await ensureDelegation(joiner)).status).toBe(status);
+      // A live one in the other format is no failure: it works.
+      expect((await ensureDelegation(user)).status).toBe("fresh");
+    });
+    expect(made.filter((c) => !c.startsWith("GET "))).toEqual([]);
+    expect([held(away), held(joiner), held()]).toEqual([before, undefined, live]);
+    expect(warned()).not.toContain("minted as v2");
+
+    vi.mocked(globalThis.fetch).mockRestore();
+    expect((await ensureDelegation(away, { now: halfway() })).status).toBe("pushed");
+    expect(held(away).v).toBe(3);
+    expect(held(away).delegationId).not.toBe(before.delegationId);
   });
 
   it("is v2 for a person whose actor the gateway takes in no Baklava token, and Baklava for the rest", async () => {
