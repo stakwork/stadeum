@@ -13,7 +13,7 @@
 # is the box's too.
 #
 # Only caddy publishes host ports. The services reach each other by their
-# service name on the project's network (`stadeum_default`).
+# service name on the networks they share (`networks:` below).
 #
 # ops reads three labels (docs/stack-spec.md, "ops"):
 #   stadeum.ops.update: <group>  ops moves the service on its channel, with
@@ -40,7 +40,16 @@ x-common: &common
       max-file: "${LOG_MAX_FILE:-5}"
       labels: com.docker.compose.service,com.docker.compose.project
 
+# strut's agents run shell commands in its container, so what shares a
+# network with strut is what they can reach. A service with no `networks:`
+# is on `default`, strut's: only what strut calls, or what calls strut,
+# belongs there. Anything else goes on `private` (docs/stack-spec.md,
+# "Networks"; scripts/install-test.sh checks who strut can reach).
 networks:
+  # What strut has no business with. bifrost and stadeum-ui are on both.
+  private:
+  # redis and bifrost, nobody else.
+  redis:
   # strut-browser's own network, which strut joins: a page the browser loads
   # can reach strut but nothing else in the stack.
   browser:
@@ -127,14 +136,23 @@ services:
 
   redis:
     <<: *common
-    image: redis:7.4.2-alpine
+    # bifrost's alone: spending counters, revocations and its dashboard's
+    # sessions. PINNED: the newest 7.4 (it opens what any 7.4 wrote).
+    image: redis:7.4.12-alpine
     labels:
       stadeum.ops.backup: stop
-    command: ["redis-server", "--appendonly", "yes"]
+    networks: [redis]
+    # A box from before the password has none until init-env.sh runs again:
+    # blank is no password, and only bifrost shares the network.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-}"]
+    environment:
+      # The healthcheck's redis-cli reads it.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     volumes:
       - redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # -e: an error answer (a refused password) is a failure.
+      test: ["CMD", "redis-cli", "-e", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -165,11 +183,12 @@ services:
     # grant's key, and its dashboard, for an admin stadeum-ui signs in.
     # Do NOT set APP_PORT/APP_HOST: the wrapper (PID 1) listens on 8181 and
     # runs bifrost-http on 127.0.0.1:8080.
+    networks: [default, private, redis]
     environment:
       BIFROST_ADMIN_USER: admin
       BIFROST_ADMIN_PASS: ${BIFROST_ADMIN_PASS:?run scripts/init-env.sh}
       BIFROST_PROVISIONING_TOKEN: ${SHARED_API_TOKEN:?run scripts/init-env.sh}
-      BIFROST_PLUGIN_REDIS_URL: redis://redis:6379/0
+      BIFROST_PLUGIN_REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
       # Its agent catalog and evals, over Neo4j's HTTP Cypher endpoint.
       NEO4J_HTTP_URL: http://neo4j:7474
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
@@ -202,8 +221,8 @@ services:
     # that attests Maple's enclave and encrypts every request to it. The
     # gateway holds it as the custom provider `maple` once an admin sets
     # Maple's key on the Models page (docs/models.md); until then nothing
-    # calls it. It reads each prompt in plaintext, so it stays on this
-    # network: no port, no route in the Caddyfile. It holds no key: the
+    # calls it. It reads each prompt in plaintext, so it stays on the
+    # private network: no port, no route in the Caddyfile. It holds no key: the
     # gateway sends Maple's on each request. No state, so no backup label;
     # PINNED (Maple's version tags are immutable, amd64 + arm64): it moves
     # with a stadeum release that changes this pin.
@@ -212,6 +231,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
+    networks: [private]
     environment:
       # It binds loopback unless told otherwise.
       MAPLE_HOST: 0.0.0.0
@@ -529,6 +549,7 @@ services:
     logging: *logging
     depends_on:
       bifrost: { condition: service_healthy }
+    networks: [private]
     environment:
       BIFROST_URL: http://bifrost:8181
       SHARED_API_TOKEN: ${SHARED_API_TOKEN}
@@ -555,6 +576,9 @@ services:
       strut: { condition: service_healthy }
       bifrost: { condition: service_healthy }
       bootstrap: { condition: service_completed_successfully }
+    # strut asks it for a grant's key and a refreshed token on `default`;
+    # ops reaches it on `private`.
+    networks: [default, private]
     environment:
       PORT: "3000"
       DATABASE_URL: file:/data/stadeum.db
@@ -618,9 +642,10 @@ services:
   # The box's upkeep: updates and backups (docs/stack-spec.md, "ops").
   # The Docker socket is mounted here and nowhere else, and ops has no port:
   # it reads its settings from stadeum-ui, restarts strut, and posts back
-  # what it did. Its image is stadeum's release: with stadeum-ui's, and the
-  # stack files it carries, it moves on stadeum's channel, applied by the
-  # new ops itself.
+  # what it did. It shares no network with strut: it asks strut's /health
+  # from inside strut's container. Its image is stadeum's release: with
+  # stadeum-ui's, and the stack files it carries, it moves on stadeum's
+  # channel, applied by the new ops itself.
   ops:
     <<: *common
     image: ghcr.io/stakwork/stadeum-ops:${STADEUM_IMAGE_TAG:-stable}
@@ -632,9 +657,9 @@ services:
     # so a stop before its handler is set ends it rather than going unheard.
     stop_grace_period: 10m
     init: true
+    networks: [private]
     environment:
       SHARED_API_TOKEN: ${SHARED_API_TOKEN}
-      STRUT_URL: http://strut:3000
       STADEUM_UI_URL: http://stadeum-ui:3000
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -673,6 +698,7 @@ services:
     <<: *common
     profiles: [cloudwatch]
     image: fluent/fluent-bit:3.2.10
+    networks: [private]
     environment:
       # Not required here (`:?`): compose reads every service's settings,
       # whatever its profile, so a required one keeps a box that has not
