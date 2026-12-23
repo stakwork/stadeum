@@ -46,6 +46,11 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 - `GET {strut}/llm/delegations` lists `[{actor, exp, delegationId, v}]` (404 = mothership not mounted; a strut from before v2 sends no `v`, read as 1); `DELETE` removes; `GET /llm/mothership` → `{enabled:true}`.
 - Renewal: re-push if missing, past half-life (`isPastHalfLife`, `:501`) or not `v: 2`; re-mint within 15 days of exp. Upkeep runs it for everyone a minute after stadeum-ui starts, so a release that moves to v2 replaces every old copy on its first pass.
 
+### f. End a removed person's access (`ui/src/lib/mothership/revoke.ts`)
+- `PUT {gw}/_plugin/revoke/user/{actor}` `{before}` (RFC 3339) → `{user_id, before}`: the gateway refuses every macaroon whose block 0 names that `user_id` and was issued before `before`. It keeps whole seconds and compares strictly, so stadeum sends the next whole second.
+- Delete every virtual key of the customers named exactly `actor`: `GET {gw}/api/governance/virtual-keys?customer_id=<id>&limit=100&offset=<n>`, then `DELETE {gw}/api/governance/virtual-keys/{id}` (a 404 is done). The customer stays, with its spend.
+- What fails is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their model access").
+
 ## Strut side
 
 - Mothership routes mount only when `STRUT_MOTHERSHIP=1`; stored in `{STRUT_WORKSPACE}/mothership.json`, encrypted with `STRUT_SECRET_KEY` (`strut/src/server.ts:24-56`). `stack/stadeum.yml` sets both flags and a `STRUT_SECRET_KEY` of its own.

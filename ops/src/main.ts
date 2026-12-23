@@ -14,6 +14,7 @@ import { applyRelease } from "./release.js";
 import { destinationFromEnv, Restic } from "./restic.js";
 import { Stadeum } from "./stadeum.js";
 import { Strut } from "./strut.js";
+import { STRUT } from "./update.js";
 import { currentWindow } from "./window.js";
 
 /**
@@ -64,17 +65,14 @@ const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 async function main(argv: string[]): Promise<number> {
   const [cmd = "run", arg] = argv;
   const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
-  // One key per door (docs/stack-spec.md, "The box's keys"); SHARED_API_TOKEN
-  // is the one key a box had for both before them.
-  const key = (name: string) => {
-    const v = process.env[name]?.trim() || process.env.SHARED_API_TOKEN?.trim();
-    if (!v) throw new Error(`${name} is not set`);
-    return v;
-  };
+  // ops's own key (docs/stack-spec.md, "The box's keys"); a box from before
+  // the keys were split has SHARED_API_TOKEN alone.
+  const token = process.env.STADEUM_OPS_TOKEN?.trim() || process.env.SHARED_API_TOKEN?.trim();
+  if (!token) throw new Error("STADEUM_OPS_TOKEN is not set");
   const project = await discover(run);
   const stack = new ComposeStack(project, run);
-  const strut = new Strut(process.env.STRUT_URL ?? "http://strut:3000", key("STRUT_API_KEY"));
-  const stadeum = new Stadeum(process.env.STADEUM_UI_URL ?? "http://stadeum-ui:3000", key("STADEUM_OPS_TOKEN"));
+  const strut = new Strut((script) => stack.inside(STRUT, script));
+  const stadeum = new Stadeum(process.env.STADEUM_UI_URL ?? "http://stadeum-ui:3000", token);
   const version = process.env.STADEUM_VERSION ?? "dev";
   const ops = new Ops({
     stack,

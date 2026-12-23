@@ -4,6 +4,7 @@ import { applyGivenProviders, recheckGivenFederation } from "@/lib/models/provid
 import { ensureGatewayLogRetention } from "@/lib/mothership/gateway-settings";
 import { sweepGrantKeys } from "@/lib/mothership/grant-key";
 import { renewAllDelegations } from "@/lib/mothership/renew";
+import { settleRevocations } from "@/lib/mothership/revoke";
 import { applyGivenBackup } from "@/lib/ops/store";
 import { namePublisher } from "@/lib/publisher-name";
 import { applyLimits } from "@/lib/spend/limits";
@@ -35,6 +36,8 @@ import { renewLinks } from "@/lib/stadeums";
  *   still be starting.
  * And every hour, the tokens this box holds on other Stadeums, which last
  * a day, renewed with half their life left (lib/stadeums.ts).
+ * And every minute, each removed person's model access the gateway has yet
+ * to end, because it was down then (lib/mothership/revoke.ts).
  * `STADEUM_RENEWAL=0` turns it off.
  */
 const EVERY_MS = 6 * 60 * 60 * 1000;
@@ -64,6 +67,9 @@ if (process.env.STADEUM_RENEWAL !== "0") {
       if (!settled && left > 1) recheck(what, check, left - 1);
     }, RECHECK_MS).unref?.();
   };
+  const revocations = () => {
+    setTimeout(() => void settleRevocations().catch(warn("ending removed people's model access")).then(revocations), RECHECK_MS).unref?.();
+  };
   const links = () => renewLinks().catch(warn("links to other Stadeums"));
   const first = () => {
     recheck("given federation", recheckGivenFederation);
@@ -71,6 +77,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     recheck("initial Peel admin", bootstrapAdminPeel);
   };
   void bootstrapAdminPeel().catch(warn("initial Peel admin"));
+  revocations();
   setTimeout(() => tick().then(links).then(first), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
   setInterval(links, HOUR_MS).unref?.();

@@ -1,7 +1,9 @@
 /**
- * ops's strut client: the health check (strut `specs/API.md` §8), with
- * strut's admin key (STRUT_API_KEY) as Bearer. ops never drains strut: a restart cuts the runs
- * it has going, and strut resumes them when it starts.
+ * ops's strut client: the health check (strut `specs/API.md` §8), asked
+ * from inside strut's container with the key it has there. ops shares no
+ * network with strut (docs/stack-spec.md, "Networks") and holds none of its
+ * keys. ops never drains strut: a restart cuts the runs it has going, and
+ * strut resumes them when it starts.
  */
 
 export interface StrutHealth {
@@ -14,34 +16,14 @@ export interface StrutApi {
   health(): Promise<StrutHealth>;
 }
 
-export class StrutHttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "StrutHttpError";
-  }
-}
-
-const TIMEOUT_MS = 10_000;
+/** Run in strut's own shell: the key is the container's. */
+const HEALTH = 'wget -qO- -T 10 -t 1 --header="Authorization: Bearer $STRUT_API_KEY" http://127.0.0.1:3000/health';
 
 export class Strut implements StrutApi {
-  constructor(
-    private readonly baseUrl: string,
-    private readonly token: string,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+  /** `inside`: run a shell line in strut's container, and answer what it prints. */
+  constructor(private readonly inside: (script: string) => Promise<string>) {}
 
   async health(): Promise<StrutHealth> {
-    const res = await this.fetchImpl(`${this.baseUrl}/health`, {
-      headers: { Authorization: `Bearer ${this.token}` },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      const text = (await res.text().catch(() => "")).slice(0, 200);
-      throw new StrutHttpError(res.status, `GET /health returned ${res.status}${text ? `: ${text}` : ""}`);
-    }
-    return (await res.json()) as StrutHealth;
+    return JSON.parse(await this.inside(HEALTH)) as StrutHealth;
   }
 }

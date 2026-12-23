@@ -318,10 +318,11 @@ const bad = [];
 const check = (ok, what) => ok || bad.push(what);
 for (const svc of Object.keys(fresh)) check(!("SHARED_API_TOKEN" in e(fresh, svc)), `${svc} gets SHARED_API_TOKEN`);
 for (const svc of ["strut", "voice"]) for (const k of ["BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN"]) check(!(k in e(fresh, svc)), `${svc} gets ${k}`);
+check(!("STRUT_API_KEY" in e(fresh, "ops")), "ops gets STRUT_API_KEY");
 const ui = e(fresh, "stadeum-ui");
 const keys = ["STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN"];
 check(new Set(keys.map((k) => ui[k])).size === 4 && keys.every((k) => ui[k]), "stadeum-ui's four keys are not four");
-const same = [["strut", "STRUT_API_KEY"], ["voice", "STRUT_API_KEY"], ["ops", "STRUT_API_KEY"], ["strut", "STRUT_MOTHERSHIP_GRANTS_TOKEN"], ["bifrost", "BIFROST_PROVISIONING_TOKEN"], ["bootstrap", "BIFROST_PROVISIONING_TOKEN"], ["ops", "STADEUM_OPS_TOKEN"]];
+const same = [["strut", "STRUT_API_KEY"], ["voice", "STRUT_API_KEY"], ["strut", "STRUT_MOTHERSHIP_GRANTS_TOKEN"], ["bifrost", "BIFROST_PROVISIONING_TOKEN"], ["bootstrap", "BIFROST_PROVISIONING_TOKEN"], ["ops", "STADEUM_OPS_TOKEN"]];
 for (const [svc, k] of same) check(e(fresh, svc)[k] === ui[k], `${svc}'s ${k} is not stadeum-ui's`);
 for (const [svc, k] of same) check(e(shared, svc)[k] === "one-key-for-all", `with SHARED_API_TOKEN alone, ${svc}'s ${k} is not it`);
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
@@ -331,6 +332,41 @@ elif [ -n "${CI:-}" ]; then
   fail "docker compose is not here to read the stack file with"
 else
   echo "skipped - no docker compose to read the stack file with"
+fi
+
+# 12b. Who can reach whom (docs/stack-spec.md, "Networks"). strut shares a
+# network with what it calls and what calls it, and nothing else: a service
+# added to the stack that strut shares one with fails here until it is meant
+# to. Redis shares one with bifrost alone, and the two hold one password; a
+# box from before the password reads with none.
+if docker compose version >/dev/null 2>&1; then
+  grep -v '^REDIS_PASSWORD=' "$WORK/new.env" >"$WORK/no-redis.env"
+  for env in new no-redis; do
+    docker compose --env-file "$WORK/$env.env" --profile '*' -f "$ROOT/stack/stadeum.yml" config --format json >"$WORK/net-$env.json" 2>"$WORK/compose.err" ||
+      fail "the stack file doesn't read with a box's $env .env: $(cat "$WORK/compose.err")"
+  done
+  python3 - "$WORK/net-new.json" "$WORK/net-no-redis.json" "$(grep '^REDIS_PASSWORD=' "$WORK/new.env" | cut -d= -f2-)" <<'PY' >"$WORK/out" 2>&1 || fail "who can reach whom"
+import json, re, sys
+new, old = (json.load(open(f))["services"] for f in sys.argv[1:3])
+password = sys.argv[3]
+bad = []
+def check(is_, wanted, what):
+    if is_ != wanted: bad.append(f"{what}: {is_}, not {wanted}")
+def peers(name):
+    mine = set(new[name]["networks"])
+    return sorted(s for s in new if s != name and mine & set(new[s]["networks"]))
+check(peers("strut"), ["bifrost", "caddy", "neo4j", "stadeum-ui", "strut-browser", "treasury", "voice"], "strut can reach")
+check(peers("redis"), ["bifrost"], "redis can be reached by")
+check(bool(re.fullmatch("[0-9a-f]{64}", password)), True, "init-env.sh makes REDIS_PASSWORD")
+for stack, pw in (new, password), (old, ""):
+    redis, bifrost = stack["redis"], stack["bifrost"]
+    check(redis["command"][-2:], ["--requirepass", pw], "redis's password")
+    check(redis["environment"]["REDISCLI_AUTH"], pw, "its healthcheck's")
+    check(bifrost["environment"]["BIFROST_PLUGIN_REDIS_URL"], f"redis://:{pw}@redis:6379/0", "bifrost's address for redis")
+print("\n".join(bad).replace(password, "<REDIS_PASSWORD>"))
+sys.exit(bool(bad))
+PY
+  echo "ok - strut reaches what it calls alone, and bifrost alone reaches Redis, with its password"
 fi
 
 # 13. A move, as a host that moves boxes sends it: the new name, the old one
