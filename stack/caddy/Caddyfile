@@ -124,7 +124,7 @@
 # public keys only, and nothing else under /.well-known/.
 #
 # And its dashboard, for an admin: the plugin's routes (/_plugin/*), which
-# answer only a dashboard session or the shared token. stadeum-ui's
+# answer only a dashboard session or bifrost's own key. stadeum-ui's
 # Mothership link (ui/src/app/(app)/mothership/route.ts) asks the gateway on
 # the box's network for a one-use ticket and sends the admin here with it;
 # the dashboard trades it for its session. The three ways to a session stay

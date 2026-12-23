@@ -44,7 +44,24 @@ const settings = async () => (await (await getSettings(call("GET"))).json()) as 
 const status = (patch: Partial<OpsStatus> = {}): OpsStatus => ({ phase: "idle", version: "abc1234", services: [], ...patch });
 
 describe("the ops routes", () => {
-  it("answer only the deployment key", async () => {
+  it("answer ops's key alone: strut's, bifrost's and the grants key are refused", async () => {
+    const others = { STRUT_API_KEY: "strut-k", BIFROST_PROVISIONING_TOKEN: "bifrost-k", STRUT_MOTHERSHIP_GRANTS_TOKEN: "grants-k" };
+    Object.assign(process.env, { ...others, STADEUM_OPS_TOKEN: "ops-k" });
+    try {
+      for (const token of [...Object.values(others), TOKEN]) {
+        expect((await getSettings(call("GET", undefined, token))).status, token).toBe(401);
+        expect((await putStatus(call("PUT", status(), token))).status, token).toBe(401);
+        expect((await postHistory(call("POST", {}, token))).status, token).toBe(401);
+        expect((await postUpdate(call("POST", undefined, token))).status, token).toBe(401);
+        expect((await getUpdate(call("GET", undefined, token))).status, token).toBe(401);
+      }
+      expect((await getSettings(call("GET", undefined, "ops-k"))).status).toBe(200);
+    } finally {
+      for (const k of [...Object.keys(others), "STADEUM_OPS_TOKEN"]) delete process.env[k];
+    }
+  });
+
+  it("answer only ops's key", async () => {
     for (const token of [null, "wrong", `${TOKEN}x`]) {
       expect((await getSettings(call("GET", undefined, token))).status).toBe(401);
       expect((await putStatus(call("PUT", status(), token))).status).toBe(401);
@@ -241,7 +258,7 @@ describe("Update now from the command line", () => {
     expect(await asked(failed)).toMatchObject({ state: "ended", outcome: "failed", label: "Update failed" });
   });
 
-  it("knows no other request, and answers only the deployment key", async () => {
+  it("knows no other request, and answers only ops's key", async () => {
     expect(await asked("nope")).toBe(404);
     await request("check");
     const [check] = (await settings()).requests;
