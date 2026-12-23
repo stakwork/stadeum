@@ -124,6 +124,12 @@
 #                             box beside each box's own (.env.example)
 #   STADEUM_EXA_API_KEY       optional, never asked: an Exa key a host gives,
 #                             for strut's web search (.env.example)
+#   STADEUM_COMPOSE_PROFILES, STADEUM_CLOUDWATCH_REGION,
+#   STADEUM_CLOUDWATCH_LOG_GROUP, STADEUM_CLOUDWATCH_STREAM_PREFIX,
+#   STADEUM_CLOUDWATCH_RETENTION_DAYS, STADEUM_CLOUDWATCH_AWS_PROFILE
+#                             (optional, never asked: opt-in CloudWatch Logs
+#                             shipping via fluent-bit; docs/stack-spec.md,
+#                             "Logging")
 #   STADEUM_REPLACE           the answers above, space-separated, whose values
 #                             replace what .env has on a re-run, each by its
 #                             .env name or its STADEUM_ name (e.g.
@@ -552,6 +558,32 @@ check_backup_password() {
   return 1
 }
 
+check_compose_profiles() {
+  [[ $ANSWER =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*(,[a-zA-Z0-9][a-zA-Z0-9._-]*)*$ ]] && return 0
+  note "comma-separated compose profile names, e.g. cloudwatch"
+  return 1
+}
+
+check_aws_region() {
+  [[ $ANSWER =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] && return 0
+  note "an AWS region, e.g. us-east-1"
+  return 1
+}
+
+check_cloudwatch_log_group() {
+  [[ $ANSWER =~ ^[A-Za-z0-9_./#-]+$ ]] && [ ${#ANSWER} -le 512 ] && return 0
+  note "a CloudWatch log group name, e.g. /stadeum/box1"
+  return 1
+}
+
+check_cloudwatch_retention_days() {
+  case "$ANSWER" in
+    1 | 3 | 5 | 7 | 14 | 30 | 60 | 90 | 120 | 150 | 180 | 365 | 400 | 545 | 731 | 1827 | 3653) return 0 ;;
+  esac
+  note "a CloudWatch retention period in days, e.g. 7, 14, 30, 90, 365"
+  return 1
+}
+
 check_issuer() {
   if [[ $ANSWER == https://* ]]; then
     return 0
@@ -673,6 +705,14 @@ configure() {
   # its client ID.
   [ -z "${STADEUM_CONNECT_GOOGLE_CLIENT_ID:-}" ] || setting CONNECT_GOOGLE_CLIENT_ID "Google connect client ID" check_google_id
   [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || setting CONNECT_GOOGLE_CLIENT_SECRET "Google connect client secret" given secret
+  # CloudWatch Logs (docs/stack-spec.md, "Logging"): opt-in sidecar, taken
+  # only when given.
+  [ -z "${STADEUM_COMPOSE_PROFILES:-}" ] || setting COMPOSE_PROFILES "Compose profiles" check_compose_profiles
+  [ -z "${STADEUM_CLOUDWATCH_REGION:-}" ] || setting CLOUDWATCH_REGION "CloudWatch region" check_aws_region
+  [ -z "${STADEUM_CLOUDWATCH_LOG_GROUP:-}" ] || setting CLOUDWATCH_LOG_GROUP "CloudWatch log group" check_cloudwatch_log_group
+  [ -z "${STADEUM_CLOUDWATCH_STREAM_PREFIX:-}" ] || setting CLOUDWATCH_STREAM_PREFIX "CloudWatch stream prefix" any
+  [ -z "${STADEUM_CLOUDWATCH_RETENTION_DAYS:-}" ] || setting CLOUDWATCH_RETENTION_DAYS "CloudWatch retention days" check_cloudwatch_retention_days
+  [ -z "${STADEUM_CLOUDWATCH_AWS_PROFILE:-}" ] || setting CLOUDWATCH_AWS_PROFILE "CloudWatch AWS profile" any
   check_replaced
 }
 

@@ -705,12 +705,18 @@ services:
       # turned this on from reading the stack at all, and so from taking a
       # release (2026-11-27). Blank, fluent-bit's output fails and says so.
       CLOUDWATCH_REGION: ${CLOUDWATCH_REGION:-}
-      CLOUDWATCH_LOG_GROUP: ${CLOUDWATCH_LOG_GROUP:-stadeum}
+      CLOUDWATCH_LOG_GROUP: ${CLOUDWATCH_LOG_GROUP:-/stadeum/${HOST:-stadeum}}
       CLOUDWATCH_STREAM_PREFIX: ${CLOUDWATCH_STREAM_PREFIX:-${HOST}-}
       CLOUDWATCH_RETENTION_DAYS: ${CLOUDWATCH_RETENTION_DAYS:-7}
       # Added to every record as `host` (fluent-bit.conf).
       LOG_HOST: ${HOST:-unknown}
-      # Blank: the instance role, through the metadata service.
+      # With no key pair: the profile in fluent-bit's ~/.aws/credentials (or
+      # ~/.aws/config) to take credentials from, when a host mounts refreshed
+      # credentials read-only at /root/.aws via stack/local.yml (matching how
+      # strut uses STRUT_ARCHIVE_S3_PROFILE and keeping IMDSv2 hop limit at 1).
+      # Blank: the default profile, then the EC2 instance role through IMDS.
+      AWS_PROFILE: ${CLOUDWATCH_AWS_PROFILE:-}
+      # Blank: AWS_PROFILE / ~/.aws, or the instance role through IMDS.
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
