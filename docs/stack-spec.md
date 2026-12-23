@@ -15,7 +15,7 @@ their own beside them (ops, "Added images").
 | --- | --- | --- | --- |
 | `caddy` | `caddy:2.11.8-alpine` | TLS and routing, the only published ports: `$HOST` → stadeum-ui, `strut.$HOST` → strut, an app's own domain → strut | None (stadeum-ui never calls it) |
 | `neo4j` | `neo4j:5.26.32` | The graph: strut's workflows, steps and knowledge graph; bifrost's agent catalog | `GET {NEO4J_HTTP_URL}/` |
-| `redis` | `redis:7.4.2-alpine` | bifrost's plugin state | None (stadeum-ui never calls it) |
+| `redis` | `redis:7.4.12-alpine` | bifrost's plugin state | None (stadeum-ui never calls it) |
 | `bifrost` | `ghcr.io/stakwork/mothership:stable` | Model gateway: provider keys, a virtual key and a cap per person, the price table; accepts only macaroon v2; its own OIDC issuer for Anthropic | `/_plugin/trust/status` |
 | `maple` | `ghcr.io/mapleprivacylabs/maple-proxy:0.4.5` | Maple's inference proxy: encrypts each request to Maple's enclave. The gateway's `maple` provider | None (stadeum-ui never calls it) |
 | `strut-browser` | `ghcr.io/stakwork/strut-browser:stable` | The Playwright server strut's browser steps drive | None (stadeum-ui never calls it) |
@@ -32,9 +32,9 @@ checked".
 
 ## Conventions
 
-- Services reach each other by their compose service name on the project's
-  network (`stadeum_default`): `http://strut:3000`, `http://bifrost:8181`,
-  `bolt://neo4j:7687`. strut and strut-browser also share `stadeum_browser`.
+- Services reach each other by their compose service name on the networks
+  they share ("Networks", below): `http://strut:3000`,
+  `http://bifrost:8181`, `bolt://neo4j:7687`.
 - Only caddy publishes host ports (`HTTP_PORT`, `HTTPS_PORT`).
 - `restart: unless-stopped` on every long-running service.
 - Logs rotate locally; shipping them to CloudWatch is opt-in ("Logging").
@@ -64,6 +64,30 @@ checked".
   and that no release writes. `.env` is the box's too. The images an admin
   adds on the Updates page are in `stack/images.yml`, which ops writes from
   their settings and adds before `local.yml` (ops, "Added images").
+
+## Networks
+
+strut's agents run shell commands in its container, so whatever shares a
+network with strut is what they can reach. Four networks keep that to what
+strut calls and what calls it:
+
+| Network | On it | For |
+| --- | --- | --- |
+| `default` | caddy, neo4j, bifrost, strut, voice, treasury, stadeum-ui | What strut calls (Neo4j, the gateway, stadeum-ui's grant and refresh routes, voice, the treasury) and what calls strut |
+| `private` | bifrost, maple, bootstrap, stadeum-ui, ops, fluent-bit | What strut has no business with; bifrost and stadeum-ui are what those call |
+| `redis` | bifrost, redis | Redis is bifrost's alone |
+| `browser` | strut, strut-browser, the images an admin adds | A page or an added image reaches strut and nothing else |
+
+- **A new service** goes on `private`, unless strut calls it or it calls
+  strut: one with no `networks:` lands on `default`, in strut's reach.
+  `scripts/install-test.sh` lists who strut can reach, and fails until a
+  change to that list is meant.
+- **A release that moves ops to another network** leaves stadeum-ui on the
+  old one too. The one-off ops that applies a release is made from the
+  files it replaces (ops, "A release"), so it is on ops's old networks,
+  and it says there what it did.
+- ops asks strut's `/health` from inside strut's container (`docker compose
+  exec`), with the key that is there, so the two share no network.
 
 ## Services
 
@@ -202,8 +226,21 @@ checked".
 - Private: no published port, no route.
 
 ### redis
-- `redis:7.4.2-alpine`, `redis-server --appendonly yes`, volume `/data`,
-  private. Only bifrost uses it (`BIFROST_PLUGIN_REDIS_URL`).
+- `redis:7.4.12-alpine`, `redis-server --appendonly yes`, volume `/data`.
+  Only bifrost uses it (`BIFROST_PLUGIN_REDIS_URL`): what each run and
+  agent spent, revocations, and its dashboard's sessions. The two share a
+  network with nobody else.
+- **A password**, `REDIS_PASSWORD`, which `scripts/init-env.sh` makes and
+  redis and bifrost alone are given. It is an argument, never kept in the
+  volume, so a new one needs only a restart of the two. A box from before
+  it takes the release with none (the stack reads a blank as no password),
+  and gets it when the installer runs again.
+- **PINNED** to the newest 7.4: 7.4.3 to 7.4.12 are fixes, most of them
+  security ones (Redis's `00-RELEASENOTES`), and change neither the RDB nor
+  the AOF format: 7.4.12 opens what 7.4.2 wrote and 7.4.2 opens it again,
+  so an update can be rolled back.
+- The healthcheck is `redis-cli -e ping`: without `-e` it exits 0 on an
+  error answer, a refused password among them.
 
 ### bifrost (mothership / LLM gateway)
 - `ghcr.io/stakwork/mothership:${MOTHERSHIP_TAG:-stable}`, amd64 + arm64,
@@ -258,7 +295,7 @@ checked".
 
 ### maple
 - `ghcr.io/mapleprivacylabs/maple-proxy:${MAPLE_PROXY_TAG:-0.4.5}`, port 8080
-  on the network only: no published port, no route in Caddy. It reads each
+  on the private network only: no published port, no route in Caddy. It reads each
   prompt in plaintext and encrypts it to Maple's attested enclave.
 - The gateway holds it as the OpenAI-compatible custom provider `maple`
   (`http://maple:8080`, `allow_private_network`), which stadeum-ui adds
@@ -1252,9 +1289,9 @@ checked".
   `dev.yml`), `.env.example` and `scripts/init-env.sh`
   (`ops/Dockerfile.dockerignore`).
 - **No port.** It starts every connection itself: stadeum-ui
-  (`STADEUM_UI_URL`) for its settings and to post back, strut (`STRUT_URL`)
-  for the health check, both with `SHARED_API_TOKEN` as
-  Bearer. Healthcheck: a heartbeat file its loop writes every 15 s.
+  (`STADEUM_UI_URL`) for its settings and to post back, with
+  `SHARED_API_TOKEN` as Bearer. It asks strut's `/health` inside strut's
+  container ("Networks"). Healthcheck: a heartbeat file its loop writes every 15 s.
 - **The Docker socket**, mounted here and nowhere else. ops drives the
   containers with `docker compose`, run against the files and env file the
   stack was started with: compose's own labels on ops's container
@@ -1375,7 +1412,7 @@ that one.
    A release's images are pulled the same way.
 2. If any differ: `compose up -d --no-deps --wait`: recreate what changed
    and wait for the containers' healthchecks; then strut's `GET /health`
-   with the key. Strut is not drained first: waiting for its runs to end
+   with the key, asked in its container. Strut is not drained first: waiting for its runs to end
    could take as long as the longest agent at work. The restart cuts the
    runs it has going, and strut resumes them when it starts, an agent's
    turn from its last finished step (strut `docs/agent-step.md`, "A turn a

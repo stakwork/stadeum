@@ -369,6 +369,11 @@ export class ComposeStack implements Stack {
     ], `${opts.start ? "starting" : "recreating"} ${services.join(", ")}`);
   }
 
+  /** Run a shell line in a service's container; what it prints. */
+  async inside(service: string, script: string): Promise<string> {
+    return this.compose(["exec", "-T", service, "sh", "-c", script], `asking ${service}`);
+  }
+
   async stop(services: string[]): Promise<void> {
     if (services.length) await this.compose(["stop", "--timeout", String(STOP_TIMEOUT_S), ...services], `stopping ${services.join(", ")}`);
   }

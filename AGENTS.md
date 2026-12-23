@@ -79,6 +79,11 @@ work on it. Read the rules before adding anything.
      stadeum-ui's database, its secret encrypted under
      `STADEUM_ENCRYPTION_KEY`, where no host's answers reach it. Strut asks the seam for a refreshed token
      with `CONNECT_TOKEN`, which the two share, on the box's network alone.
+   - strut's container shares a network with what it calls and what calls
+     it, and nothing else: not Redis, ops, Maple's proxy or `bootstrap`
+     (`docs/stack-spec.md`, "Networks"). A new service goes on `private`
+     unless strut calls it. Redis, where the gateway keeps its dashboard's
+     sessions, is on a network with the gateway alone, with a password.
    - The Docker socket is mounted in `ops` alone, which has no open port.
      With it ops is the box: it reads every volume it backs up and `.env`,
      and gets the backup credentials from stadeum-ui with the deployment
