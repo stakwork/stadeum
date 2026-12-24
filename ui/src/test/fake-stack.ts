@@ -1654,11 +1654,13 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     if (path === "/people/accounts/challenge" && m === "POST") {
       const role = body?.role;
       if (role !== undefined && role !== "admin" && role !== "member") return send(res, 400, { error: 'role must be "admin" or "member"' });
-      const challenge = `strut-link.${randomBytes(24).toString("base64url")}`;
       const exp = Date.now() + 10 * 60_000;
-      state.linkChallenges.set(challenge, { actor, ...(role ? { role } : {}), exp, used: false });
       // Bound to the request's address, as strut does without STRUT_PUBLIC_URL.
       const base = `http://${req.headers.host ?? "127.0.0.1"}/strut`;
+      // Strut's own shape, which a real Peel reads; the HMAC is made up.
+      const claims = { host: new URL(base).hostname, actor, ...(role ? { role } : {}), nonce: randomBytes(16).toString("hex"), exp };
+      const challenge = `strut-link.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${randomBytes(32).toString("base64url")}`;
+      state.linkChallenges.set(challenge, { actor, ...(role ? { role } : {}), exp, used: false });
       const link = `peel://strut/link?url=${encodeURIComponent(base)}&challenge=${encodeURIComponent(challenge)}`;
       return send(res, 200, { challenge, exp, link, qr: fakeQr(link) });
     }

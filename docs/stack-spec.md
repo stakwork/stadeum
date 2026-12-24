@@ -1142,12 +1142,20 @@ strut calls and what calls it:
     admitted by (`User.peelPubkey`), or one they signed for from their own
     session (`PeelKey`). One linked in strut alone signs in a member, never
     an admin (`403 sign_in_off`), and that session ends if its person
-    becomes one. To keep a key, an admin takes a second challenge on the
-    Account page: it follows Link Peel, and Turn on Peel sign-in asks for
-    it for a link made before. It is the sign-in's, with `keepFor`, the
-    person's id, among its signed claims, so any Peel that signs in can
-    sign it, and it signs nobody in. Someone with no email always has one
-    key kept: Remove leaves the last.
+    becomes one. To keep a key, an admin's Link Peel shows this server's
+    challenge in place of strut's, and Turn on Peel sign-in asks for it for
+    a link made before. It is the sign-in's, with `keepFor`, the person's
+    id, and `name`, for Peel's question, among its signed claims, so any
+    Peel that signs in can sign it, and it signs nobody in. Someone with no
+    email always has one key kept: Remove leaves the last.
+  - **One scan for both.** Strut takes a signature of its own, for the
+    token Peel opens the apps with. A Peel that posts `follows: true` gets
+    strut's link in the answer, `{ ok, next: "peel://strut/link?…" }`, and
+    does it next, asking again only when its address is neither the one the
+    person said yes to nor under it (peel `docs/box-link.md`). Strut never
+    sees this server's challenge. A Peel from before it posts no `follows`,
+    and the page shows strut's QR as a second scan. A member's Link Peel is
+    strut's challenge alone.
   - **The role.** `role` on the challenge is the person's role here, as
     the frame's ticket sends it (`admin` or `member`). Strut keeps it on
     the link, so an admin's Peel accepts what only an admin does
