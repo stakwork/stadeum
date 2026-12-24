@@ -13,10 +13,12 @@ import {
   health,
   listAccounts,
   listApps,
+  lookupAccount,
   putBrand,
   setAppLive,
   StrutHttpError,
   unlinkAccount,
+  validHttpsUrl,
 } from "./client";
 
 let fake: FakeStack;
@@ -430,5 +432,47 @@ describe("a person's linked accounts", () => {
     } finally {
       fake.state.down.strut = false;
     }
+  });
+
+  it("reads HTTPS photoUrl from listAccounts and lookupAccount, and strips non-HTTPS URLs", async () => {
+    const PEEL_PHOTO = "https://memes.example/public/ada-avatar.jpg";
+    const offer = await accountChallenge(ada.actor, "member");
+    expect(await fake.peelLink(offer.challenge, KEY_A, "Ada’s phone", PEEL_PHOTO)).toBe(200);
+
+    const links = await listAccounts(ada.actor);
+    expect(links).toEqual([
+      {
+        account: `sphinx:${KEY_A}`,
+        kind: "sphinx",
+        key: KEY_A,
+        name: "Ada’s phone",
+        photoUrl: PEEL_PHOTO,
+        at: expect.any(Number),
+      },
+    ]);
+    expect(await lookupAccount(`sphinx:${KEY_A}`)).toEqual({
+      linked: true,
+      actor: ada.actor,
+      name: "Ada’s phone",
+      photoUrl: PEEL_PHOTO,
+      at: expect.any(Number),
+    });
+
+    // Non-HTTPS URLs returned by Strut are stripped rather than passed through.
+    for (const bad of ["http://insecure.example/a.jpg", "javascript:alert(1)", "data:image/png;base64,abc", "not-a-url", `https://memes.example/${"a".repeat(2040)}`]) {
+      const entry = fake.state.accounts.get(`sphinx:${KEY_A}`)!;
+      entry.link = { ...entry.link, photoUrl: bad };
+
+      const listed = await listAccounts(ada.actor);
+      expect(Array.isArray(listed) && listed[0]?.photoUrl).toBeUndefined();
+
+      const looked = await lookupAccount(`sphinx:${KEY_A}`);
+      expect(looked !== "unsupported" && looked.linked && looked.photoUrl).toBeUndefined();
+    }
+
+    expect(validHttpsUrl(PEEL_PHOTO)).toBe(PEEL_PHOTO);
+    expect(validHttpsUrl("http://insecure.example/a.jpg")).toBeUndefined();
+    expect(validHttpsUrl("javascript:alert(1)")).toBeUndefined();
+    expect(validHttpsUrl(null)).toBeUndefined();
   });
 });

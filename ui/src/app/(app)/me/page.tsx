@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { revalidatePath } from "next/cache";
 
+import { Avatar } from "@/components/avatar";
 import { buttonClass } from "@/components/button";
 import { describeDelegation } from "@/components/delegation";
 import { PageHeader, SectionLabel } from "@/components/page-header";
@@ -11,7 +12,7 @@ import { absoluteTime, longDate, relativeTime } from "@/lib/format";
 import { ensureDelegation } from "@/lib/mothership/delegation";
 import { personLabel, personSecondary, shortPubkey } from "@/lib/peel-key";
 import { isAdmin, roleLabel, isRole } from "@/lib/roles";
-import { requireUser } from "@/lib/session";
+import { requireSession, requireUser } from "@/lib/session";
 import { grantsOf, hostOf } from "@/lib/stadeums";
 import { listAccounts } from "@/lib/strut/client";
 import { signOutAction } from "../actions";
@@ -29,7 +30,7 @@ async function checkAgain() {
 }
 
 export default async function MePage() {
-  const user = await requireUser();
+  const { user, image } = await requireSession();
   const [m, links, grants, accounts] = await Promise.all([
     db.mothershipUser.findUnique({ where: { userId: user.id } }),
     // The box's links, everyone's, then this person's own.
@@ -57,9 +58,14 @@ export default async function MePage() {
         <SectionLabel id="profile">Profile</SectionLabel>
         <div className="rounded-[14px] border border-rule bg-surface p-5 shadow-soft md:p-7">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="truncate text-[15px] font-medium text-ink">{profileName}</span>
-              {profileSecondary && <span className="truncate text-[14px] text-ink-3">{profileSecondary}</span>}
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-raised text-[15px] font-semibold text-ink-2 ring-1 ring-rule">
+                <Avatar name={profileName} image={image} size={48} className="size-12" />
+              </span>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="truncate text-[15px] font-medium text-ink">{profileName}</span>
+                {profileSecondary && <span className="truncate text-[14px] text-ink-3">{profileSecondary}</span>}
+              </div>
             </div>
             <form action={signOutAction}>
               <button type="submit" className={buttonClass.secondary}>

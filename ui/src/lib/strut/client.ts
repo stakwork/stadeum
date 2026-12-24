@@ -2029,6 +2029,8 @@ export interface AccountLink {
   address?: string;
   name?: string;
   host?: string;
+  /** Synced profile picture URL (HTTPS-only), when set. */
+  photoUrl?: string;
   at: number;
 }
 
@@ -2040,13 +2042,43 @@ export interface AccountChallenge {
   qr: string;
 }
 
-const isAccountLink = (l: unknown): l is AccountLink =>
-  !!l &&
-  typeof l === "object" &&
-  typeof (l as AccountLink).account === "string" &&
-  typeof (l as AccountLink).kind === "string" &&
-  typeof (l as AccountLink).key === "string" &&
-  typeof (l as AccountLink).at === "number";
+const MAX_PHOTO_URL = 2048;
+
+/** Returns a trimmed `https://` URL (≤ 2048 chars), or `undefined` when missing or non-HTTPS. */
+export function validHttpsUrl(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const trimmed = v.trim();
+  if (!trimmed || trimmed.length > MAX_PHOTO_URL) return undefined;
+  try {
+    return new URL(trimmed).protocol === "https:" ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseAccountLink(l: unknown): AccountLink | null {
+  if (!l || typeof l !== "object") return null;
+  const raw = l as Record<string, unknown>;
+  if (
+    typeof raw.account !== "string" ||
+    typeof raw.kind !== "string" ||
+    typeof raw.key !== "string" ||
+    typeof raw.at !== "number"
+  ) {
+    return null;
+  }
+  const photoUrl = validHttpsUrl(raw.photoUrl);
+  return {
+    account: raw.account,
+    kind: raw.kind,
+    key: raw.key,
+    ...(typeof raw.address === "string" ? { address: raw.address } : {}),
+    ...(typeof raw.name === "string" ? { name: raw.name } : {}),
+    ...(typeof raw.host === "string" ? { host: raw.host } : {}),
+    ...(photoUrl ? { photoUrl } : {}),
+    at: raw.at,
+  };
+}
 
 /**
  * `GET /people/accounts` as `actor`: the accounts linked to them, newest
@@ -2058,7 +2090,7 @@ export async function listAccounts(actor: string): Promise<AccountLink[] | "unsu
   if (!res.ok) await fail("GET", "/people/accounts", res);
   const { links } = (await res.json()) as { links?: unknown };
   if (!Array.isArray(links)) throw new Error("GET /people/accounts returned no links");
-  return links.filter(isAccountLink);
+  return links.map(parseAccountLink).filter((l): l is AccountLink => l !== null);
 }
 
 /**
@@ -2091,7 +2123,7 @@ export async function unlinkAccount(actor: string, account: string): Promise<boo
 
 /** Result of `GET /people/accounts/lookup?account=<kind>:<key>`. */
 export type AccountLookup =
-  | { linked: true; actor: string; role?: string; name?: string; address?: string; at: number }
+  | { linked: true; actor: string; role?: string; name?: string; address?: string; photoUrl?: string; at: number }
   | { linked: false }
   | "unsupported";
 
@@ -2111,16 +2143,19 @@ export async function lookupAccount(account: string): Promise<AccountLookup> {
     role: unknown;
     name: unknown;
     address: unknown;
+    photoUrl: unknown;
     at: unknown;
   }>;
   if (data.linked === false) return { linked: false };
   if (data.linked === true && typeof data.actor === "string" && typeof data.at === "number") {
+    const photoUrl = validHttpsUrl(data.photoUrl);
     return {
       linked: true,
       actor: data.actor,
       ...(typeof data.role === "string" ? { role: data.role } : {}),
       ...(typeof data.name === "string" ? { name: data.name } : {}),
       ...(typeof data.address === "string" ? { address: data.address } : {}),
+      ...(photoUrl ? { photoUrl } : {}),
       at: data.at,
     };
   }
@@ -2148,8 +2183,9 @@ export async function linkAccount(
   if (res.status === 404) return "unsupported";
   if (!res.ok) await fail("POST", "/people/accounts", res);
   const { link } = (await res.json()) as { link?: unknown };
-  if (!isAccountLink(link)) throw new Error("POST /people/accounts returned no link");
-  return link;
+  const parsed = parseAccountLink(link);
+  if (!parsed) throw new Error("POST /people/accounts returned no link");
+  return parsed;
 }
 
 // ── peers: other Stadeums (lib/stadeums.ts) ─────────────────────────────

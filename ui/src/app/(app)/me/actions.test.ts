@@ -8,8 +8,13 @@ import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 // Who is signed in: the session's person is the only one the page and its actions act as.
 const who = vi.hoisted(() => ({
   user: null as null | { id: string; name: string | null; email: string | null; peelPubkey?: string | null; role: string; actor: string },
+  image: null as string | null,
 }));
-vi.mock("@/lib/session", () => ({ requireUser: async () => who.user, currentUser: async () => who.user }));
+vi.mock("@/lib/session", () => ({
+  requireSession: async () => ({ user: who.user, image: who.image }),
+  requireUser: async () => who.user,
+  currentUser: async () => who.user,
+}));
 vi.mock("@/auth", () => ({ auth: async () => null, signOut: async () => undefined }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Link Peel asks for the app router, which a static render has none of.
@@ -39,6 +44,7 @@ beforeEach(() => {
   fake.state.accountsMissing = false;
   fake.state.down.strut = false;
   who.user = ADA;
+  who.image = null;
 });
 afterEach(() => {
   process.env = { ...saved };
@@ -159,5 +165,16 @@ describe("the Peel section", () => {
     expect(html).toContain('id="peel"');
     expect(html).toContain("Strut isn’t answering, so your links can’t be shown.");
     expect(html).not.toContain(">Link Peel<");
+  });
+
+  it("shows the resolved profile avatar in Account › Profile, or initials when none is set", async () => {
+    const noImg = await page();
+    expect(noImg).toContain(">A<");
+    expect(noImg).not.toContain("<img");
+
+    who.image = "https://memes.example/public/ada.jpg";
+    const withImg = await page();
+    expect(withImg).toContain('src="https://memes.example/public/ada.jpg"');
+    expect(withImg).toContain('referrerPolicy="no-referrer"');
   });
 });
