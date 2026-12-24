@@ -3,17 +3,23 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import type { User } from "@prisma/client";
 import qrcode from "qrcode-generator";
 
-import { admitPeel } from "@/lib/access";
+import { admitPeel, keepPeelKey, personByPeel } from "@/lib/access";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ensureDelegation } from "@/lib/mothership/delegation";
 import { parsePeelPubkey, sphinxAccount, validSphinxAddress } from "@/lib/peel-key";
+import { isAdmin } from "@/lib/roles";
 import { linkAccount, lookupAccount, StrutHttpError } from "@/lib/strut/client";
 
 /**
  * Peel sign-in: single-use host-bound HMAC challenges (`strut-visitor.<claims>.<hmac>`),
  * `ln-message` secp256k1 signature verification, automatic Strut `people.db` resolution
  * and linking, and single-use sign-in tickets for NextAuth's `peel` Credentials provider.
+ *
+ * Who a key signs in: the person it is kept for here (`personByPeel`), else a
+ * member it is linked to in Strut. An admin's key is always one kept here. A
+ * person has theirs kept from their own session: a challenge naming them
+ * (`mintPeelKeyChallenge`), which Peel signs and posts as it does a sign-in's.
  */
 
 export const PEEL_CHALLENGE_TTL_MS = 10 * 60_000;
@@ -23,6 +29,11 @@ const LN_MESSAGE_PREFIX = "Lightning Signed Message:";
 
 export const NOT_INVITED_PEEL_MESSAGE =
   "This Peel account isn't linked or invited here. If you already have an account, sign in with Google and link Peel in Your Settings — otherwise ask an admin to add your Peel pubkey.";
+
+export const PEEL_OFF_MESSAGE =
+  "Peel can’t sign you in yet. Sign in another way, then turn on Peel sign-in on the Account page.";
+const LINKED_ELSEWHERE_MESSAGE = "This Peel account is already linked to another person here.";
+const LINK_FAILED_MESSAGE = "Could not finish linking Peel right now. Please try again in a moment.";
 
 export interface PeelChallengeOffer {
   challenge: string;
@@ -35,6 +46,7 @@ export interface PeelChallengeOffer {
 export type PeelPollStatus =
   | { status: "pending" }
   | { status: "verified"; ticket: string }
+  | { status: "kept" }
   | { status: "refused"; error: string; message: string }
   | { status: "error"; error: string; message: string }
   | { status: "expired" };
@@ -42,7 +54,7 @@ export type PeelPollStatus =
 /** How a signed challenge ended, for the browser polling it. */
 type PollResult = {
   exp: number;
-  status: "verified" | "refused" | "error";
+  status: "verified" | "kept" | "refused" | "error";
   ticket?: string;
   error?: string;
   message?: string;
@@ -57,7 +69,7 @@ type PeelState = {
   /** By challenge nonce. */
   results: Map<string, PollResult>;
   spentNonces: Map<string, number>;
-  tickets: Map<string, { userId: string; exp: number }>;
+  tickets: Map<string, { userId: string; byLink: boolean; exp: number }>;
 };
 
 const globalForPeel = globalThis as unknown as { __stadeumPeelState?: PeelState };
@@ -112,7 +124,7 @@ function readPollToken(token: string): { nonce: string; exp: number } | null {
 }
 
 /** Derive the public origin for Peel sign-in challenges and verification. */
-export function signInOrigin(req: Request): string {
+export function signInOrigin(req: { headers: Headers; url?: string }): string {
   const configured = process.env.AUTH_URL?.trim();
   if (configured) {
     try {
@@ -121,7 +133,7 @@ export function signInOrigin(req: Request): string {
       // fall through
     }
   }
-  const url = new URL(req.url);
+  const url = new URL(req.url ?? "http://localhost");
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(/:$/, "");
   const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || url.host;
   return `${proto}://${host}`;
@@ -151,6 +163,18 @@ export function qrDataUrl(text: string): string {
  * deep-link/QR handler accept the same challenge format.
  */
 export function mintPeelChallenge(origin: string, now = Date.now()): PeelChallengeOffer | null {
+  return mint(origin, {}, now);
+}
+
+/**
+ * The same challenge, naming the person whose session asked: the key that
+ * signs it is kept as theirs, and nobody is signed in by it.
+ */
+export function mintPeelKeyChallenge(origin: string, userId: string, now = Date.now()): PeelChallengeOffer | null {
+  return mint(origin, { keepFor: userId }, now);
+}
+
+function mint(origin: string, naming: Pick<ChallengeClaims, "keepFor">, now: number): PeelChallengeOffer | null {
   const key = hmacKey();
   if (!key) return null;
   prune(now);
@@ -161,7 +185,7 @@ export function mintPeelChallenge(origin: string, now = Date.now()): PeelChallen
   const nonce = randomBytes(16).toString("hex");
   const exp = now + PEEL_CHALLENGE_TTL_MS;
 
-  const claimsB64 = Buffer.from(JSON.stringify({ host, visitorKey: "root", nonce, exp })).toString("base64url");
+  const claimsB64 = Buffer.from(JSON.stringify({ host, visitorKey: "root", nonce, exp, ...naming })).toString("base64url");
   const sigB64 = createHmac("sha256", key).update(claimsB64).digest("base64url");
   const challenge = `${CHALLENGE_PREFIX}${claimsB64}.${sigB64}`;
   const link = `peel://stadeum/signin?url=${encodeURIComponent(cleanOrigin)}&challenge=${encodeURIComponent(challenge)}`;
@@ -176,6 +200,8 @@ interface ChallengeClaims {
   visitorKey: "root";
   nonce: string;
   exp: number;
+  /** The person the signing key is kept for (their `User.id`). None: it signs its person in. */
+  keepFor?: string;
 }
 
 function parseChallenge(challenge: unknown): ChallengeClaims | null {
@@ -204,11 +230,13 @@ function parseChallenge(challenge: unknown): ChallengeClaims | null {
       parsed.visitorKey !== "root" ||
       typeof parsed.nonce !== "string" ||
       !parsed.nonce ||
-      typeof parsed.exp !== "number"
+      typeof parsed.exp !== "number" ||
+      (parsed.keepFor !== undefined && (typeof parsed.keepFor !== "string" || !parsed.keepFor))
     ) {
       return null;
     }
-    return { host: parsed.host, visitorKey: "root", nonce: parsed.nonce, exp: parsed.exp };
+    const { host, nonce, exp, keepFor } = parsed;
+    return { host, visitorKey: "root", nonce, exp, ...(keepFor ? { keepFor } : {}) };
   } catch {
     return null;
   }
@@ -243,8 +271,9 @@ export function verifyLnMessageSignature(message: string, keyHex: string, sigHex
   }
 }
 
+/** `ticket` signs the person in; none when the challenge only had their key kept. */
 export type VerifyPeelResult =
-  | { ok: true; ticket: string; userId: string }
+  | { ok: true; ticket?: string; userId: string }
   | { ok: false; status: number; error: string; message: string };
 
 /** Keeps how a signed challenge ended, until the challenge expires. */
@@ -252,9 +281,43 @@ function settle(claims: ChallengeClaims, result: Omit<PollResult, "exp">) {
   state().results.set(claims.nonce, { exp: claims.exp, ...result });
 }
 
+/** Ends a signed challenge with why nothing came of it, for Peel and the browser alike. */
+function refuse(claims: ChallengeClaims, status: number, error: string, message: string): VerifyPeelResult {
+  settle(claims, { status: status >= 500 ? "error" : "refused", error, message });
+  return { ok: false, status, error, message };
+}
+
+/** The person Strut says an account is linked to (Link Peel on the Account page), or null when it names nobody here. */
+async function linkedInStrut(account: string): Promise<User | null> {
+  const lookup = await lookupAccount(account).catch((err) => {
+    console.warn(`[peel-signin] Strut lookup failed for ${account}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  });
+  return lookup && lookup !== "unsupported" && lookup.linked ? db.user.findUnique({ where: { actor: lookup.actor } }) : null;
+}
+
+/** Keeps the key that signed `claims` for the person they name, linked in Strut too. */
+async function keepSigned(claims: ChallengeClaims, userId: string, pubkey: string, named: { name?: string; address?: string }): Promise<VerifyPeelResult> {
+  const user = await db.user.findUnique({ where: { id: userId } });
+  if (!user) return refuse(claims, 403, "no_person", "This account is no longer here.");
+  const held = await personByPeel(pubkey);
+  if (held && held.id !== user.id) return refuse(claims, 409, "linked_elsewhere", LINKED_ELSEWHERE_MESSAGE);
+  try {
+    await linkAccount(user.actor, sphinxAccount(pubkey), { role: user.role, ...named });
+  } catch (err) {
+    if (err instanceof StrutHttpError && err.status === 409) return refuse(claims, 409, "linked_elsewhere", LINKED_ELSEWHERE_MESSAGE);
+    console.warn(`[peel-signin] Strut link failed for ${user.actor}: ${err instanceof Error ? err.message : String(err)}`);
+    return refuse(claims, 503, "strut_unavailable", LINK_FAILED_MESSAGE);
+  }
+  if (!(await keepPeelKey(user.id, pubkey))) return refuse(claims, 409, "linked_elsewhere", LINKED_ELSEWHERE_MESSAGE);
+  settle(claims, { status: "kept" });
+  return { ok: true, userId: user.id };
+}
+
 /**
  * Verify a signed Peel challenge, resolve or admit the Stadeum user, ensure their
  * Strut `sphinx:<pubkey> -> actor` link is registered, and issue a single-use sign-in ticket.
+ * One that names a person has the key kept for them instead (`keepSigned`).
  */
 export async function verifyPeelChallenge(
   input: {
@@ -300,34 +363,29 @@ export async function verifyPeelChallenge(
   const cleanName = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 120) : undefined;
   const cleanAddress = validSphinxAddress(input.address, pubkey);
   const account = sphinxAccount(pubkey);
+  const named = { ...(cleanName ? { name: cleanName } : {}), ...(cleanAddress ? { address: cleanAddress } : {}) };
 
-  // 1. Resolve existing user via Strut's people.db (covers email users who linked Peel in /me).
+  if (claims.keepFor) return keepSigned(claims, claims.keepFor, pubkey, named);
+
   let user: User | null = null;
   let created = false;
   let inviteId: string | undefined;
 
-  const lookup = await lookupAccount(account).catch((err) => {
-    console.warn(`[peel-signin] Strut lookup failed for ${account}: ${err instanceof Error ? err.message : String(err)}`);
-    return null;
-  });
-
-  if (lookup && lookup !== "unsupported" && lookup.linked) {
-    const existing = await db.user.findUnique({ where: { actor: lookup.actor } });
-    if (existing) {
-      user = await db.user.update({
-        where: { id: existing.id },
-        data: { lastSeenAt: new Date(), ...(cleanName && !existing.name ? { name: cleanName } : {}) },
-      });
-    }
+  // 1. A key not kept here may be linked in Strut (a person who linked Peel in /me).
+  // That signs in a member; an admin has the key kept here first (`mintPeelKeyChallenge`).
+  const linked = (await personByPeel(pubkey)) ? null : await linkedInStrut(account);
+  if (linked && isAdmin(linked.role)) return refuse(claims, 403, "sign_in_off", PEEL_OFF_MESSAGE);
+  if (linked) {
+    user = await db.user.update({
+      where: { id: linked.id },
+      data: { lastSeenAt: new Date(), ...(cleanName && !linked.name ? { name: cleanName } : {}) },
+    });
   }
 
-  // 2. Otherwise resolve existing User.peelPubkey or admit matching Peel invite / STADEUM_ADMIN_PEEL_PUBKEY.
+  // 2. Otherwise the person the key is kept for, or a matching Peel invite / STADEUM_ADMIN_PEEL_PUBKEY.
   if (!user) {
     const admitted = await admitPeel(pubkey, cleanName);
-    if (!admitted.user) {
-      settle(claims, { status: "refused", error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE });
-      return { ok: false, status: 403, error: "not_invited", message: NOT_INVITED_PEEL_MESSAGE };
-    }
+    if (!admitted.user) return refuse(claims, 403, "not_invited", NOT_INVITED_PEEL_MESSAGE);
     user = admitted.user;
     created = admitted.created;
     inviteId = admitted.inviteId;
@@ -344,17 +402,11 @@ export async function verifyPeelChallenge(
 
   // 3. Ensure Strut's people.db has `sphinx:<pubkey> -> user.actor` (+ role, name, address).
   try {
-    await linkAccount(user.actor, account, {
-      role: user.role,
-      ...(cleanName ? { name: cleanName } : {}),
-      ...(cleanAddress ? { address: cleanAddress } : {}),
-    });
+    await linkAccount(user.actor, account, { role: user.role, ...named });
   } catch (err) {
     if (err instanceof StrutHttpError && err.status === 409) {
       await rollbackCreated();
-      const message = "This Peel account is already linked to another person here.";
-      settle(claims, { status: "refused", error: "linked_elsewhere", message });
-      return { ok: false, status: 409, error: "linked_elsewhere", message };
+      return refuse(claims, 409, "linked_elsewhere", LINKED_ELSEWHERE_MESSAGE);
     }
     console.warn(`[peel-signin] Strut auto-link failed for ${user.actor}: ${err instanceof Error ? err.message : String(err)}`);
     // Only someone this sign-in just created is turned away (and rolled back). A person
@@ -362,9 +414,7 @@ export async function verifyPeelChallenge(
     // (a Peel-only admin among them) and the link is mended on a later sign-in.
     if (created) {
       await rollbackCreated();
-      const message = "Could not finish linking Peel right now. Please try again in a moment.";
-      settle(claims, { status: "error", error: "strut_unavailable", message });
-      return { ok: false, status: 503, error: "strut_unavailable", message };
+      return refuse(claims, 503, "strut_unavailable", LINK_FAILED_MESSAGE);
     }
   }
 
@@ -375,7 +425,7 @@ export async function verifyPeelChallenge(
 
   // 5. Issue single-use ticket for NextAuth Credentials("peel").
   const ticket = randomBytes(24).toString("base64url");
-  s.tickets.set(ticket, { userId: user.id, exp: now + PEEL_TICKET_TTL_MS });
+  s.tickets.set(ticket, { userId: user.id, byLink: !!linked, exp: now + PEEL_TICKET_TTL_MS });
   settle(claims, { status: "verified", ticket });
 
   return { ok: true, ticket, userId: user.id };
@@ -389,6 +439,7 @@ export function pollPeelChallenge(pollToken: string, now = Date.now()): PeelPoll
   const entry = state().results.get(polled.nonce);
   if (!entry) return { status: "pending" };
   if (entry.status === "verified" && entry.ticket) return { status: "verified", ticket: entry.ticket };
+  if (entry.status === "kept") return { status: "kept" };
   if (entry.status === "refused") {
     return { status: "refused", error: entry.error ?? "refused", message: entry.message ?? NOT_INVITED_PEEL_MESSAGE };
   }
@@ -398,8 +449,8 @@ export function pollPeelChallenge(pollToken: string, now = Date.now()): PeelPoll
   return { status: "pending" };
 }
 
-/** Redeem a single-use Peel sign-in ticket into the DB `User`. */
-export async function redeemPeelTicket(ticket: unknown, now = Date.now()): Promise<User | null> {
+/** Redeem a single-use Peel sign-in ticket into the DB `User`, with `byLink` when only Strut's link said who they are. */
+export async function redeemPeelTicket(ticket: unknown, now = Date.now()): Promise<(User & { byLink: boolean }) | null> {
   if (typeof ticket !== "string" || !ticket) return null;
   prune(now);
   const s = state();
@@ -407,5 +458,6 @@ export async function redeemPeelTicket(ticket: unknown, now = Date.now()): Promi
   if (!entry) return null;
   s.tickets.delete(ticket);
   if (entry.exp <= now) return null;
-  return db.user.findUnique({ where: { id: entry.userId } });
+  const user = await db.user.findUnique({ where: { id: entry.userId } });
+  return user && { ...user, byLink: entry.byLink };
 }

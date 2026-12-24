@@ -171,6 +171,7 @@ work on it. Read the rules before adding anything.
    maintained tool beats code of ours. Stadeum's own code is the glue
    nobody else can write. Its database holds people, invites, roles, the
    hash of a password a person chose and of a link to choose one, the
+   Peel keys that sign people in, the
    org's settings (the upkeep window, the backup destination, the
    images an admin added, the org's own Google app and the spending limits among them), each person's gateway records, the status
    checks, what ops did, who changed a spending limit, and the links to and
@@ -277,6 +278,7 @@ order of the work, each step its own PR:
 | `ui/` | stadeum-ui: Next.js 15, Auth.js v5, Prisma on SQLite (`/data/stadeum.db`) |
 | `ui/src/lib/google-app.ts`, `ui/src/app/(app)/google/` | The box's own Google app, on the Google page under Members: an admin's client for sign-in, Gmail or both in place of the host's, sent back to the box or to a redirect address on the org's domain that forwards here, never the bounce; sign-in uses it once an admin has signed in with it |
 | `ui/src/lib/password.ts`, `ui/src/app/password/` | Sign-in with an email and a password, for a person with neither provider: the link an admin makes on the Members page (for an invited email, or a member who already has a password), the page it opens, where the person chooses the password, its hash, and the limit on wrong tries |
+| `ui/src/lib/peel.ts`, `ui/src/app/api/signin/peel/` | Sign-in with Peel: the challenge Peel signs, its check, and whose key it is. One kept here signs its person in; one linked in strut alone signs in a member, never an admin. A person has theirs kept with a challenge from their own session (Turn on Peel sign-in, on the Account page) |
 | `ui/src/lib/mothership/` | Each person's virtual key and delegation, minted, pushed to strut, renewed; a grant's key for a machine outside strut (`grant-key.ts`, `ui/src/app/api/mothership/keys/`); the Mothership link, the gateway's dashboard opened for an admin with a one-use ticket (`ui/src/app/(app)/mothership/route.ts`) |
 | `ui/third_party/baklava/` | A copy of Baklava's package (not published on npm), for the token format meant to replace macaroon v2: off, `docs/mothership-spec.md`, g |
 | `ui/src/lib/strut/` | The strut client: delegations, the status check, the apps, the brand, the frame's sign-in ticket, a call's room, a person's linked accounts (Peel, on the Account page's Sphinx section: the link challenge carries their role, and a role change or a removal on the Members page unlinks them) |

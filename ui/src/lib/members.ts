@@ -1,5 +1,6 @@
 import type { User } from "@prisma/client";
 
+import { peelKeysOf } from "@/lib/access";
 import { db } from "@/lib/db";
 import { personLabel } from "@/lib/peel-key";
 import type { Role } from "@/lib/roles";
@@ -45,9 +46,7 @@ export async function removeUser(me: Pick<User, "id">, id: string): Promise<Memb
       await tx.invite.deleteMany({ where: { email: target.email } });
       await tx.passwordLink.deleteMany({ where: { email: target.email } });
     }
-    if (target.peelPubkey) {
-      await tx.invite.deleteMany({ where: { peelPubkey: target.peelPubkey } });
-    }
+    await tx.invite.deleteMany({ where: { peelPubkey: { in: await peelKeysOf(target, tx) } } });
     await tx.user.delete({ where: { id } });
     await tx.revocation.create({ data: { userId: target.id, actor: target.actor } });
     return { ok: true, user: target } as const;

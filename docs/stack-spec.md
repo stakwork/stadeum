@@ -1124,7 +1124,7 @@ strut calls and what calls it:
 - **Sphinx** (the Account page; strut `specs/API.md` §13.6, "From a host's
   settings"). A person links Peel (their Sphinx account) to themselves here,
   so Jamie in a Sphinx tribe knows them and Peel opens the box's apps as
-  them. The link is strut's (`people.db`): stadeum-ui keeps none, and calls
+  them. The link is strut's (`people.db`): stadeum-ui calls
   strut as the person (the key and `x-strut-actor`). The page lists their
   links (`GET /people/accounts`), each with Remove, a server action
   (`DELETE /people/accounts/:account`, which removes nothing that isn't
@@ -1136,6 +1136,18 @@ strut calls and what calls it:
   the routes answers 404, and the section isn't shown. `npm run fake-stack`
   takes its own challenge at `POST /strut/people/link` with any key, so the
   link is made without Peel.
+  - **Sign-in.** Peel signs in with a challenge of stadeum-ui's own
+    (`peel://stadeum/signin`, posted to `/api/signin/peel/verify`). The key
+    signs in the person it is kept for in `stadeum.db`: the one they were
+    admitted by (`User.peelPubkey`), or one they signed for from their own
+    session (`PeelKey`). One linked in strut alone signs in a member, never
+    an admin (`403 sign_in_off`), and that session ends if its person
+    becomes one. To keep a key, an admin takes a second challenge on the
+    Account page: it follows Link Peel, and Turn on Peel sign-in asks for
+    it for a link made before. It is the sign-in's, with `keepFor`, the
+    person's id, among its signed claims, so any Peel that signs in can
+    sign it, and it signs nobody in. Someone with no email always has one
+    key kept: Remove leaves the last.
   - **The role.** `role` on the challenge is the person's role here, as
     the frame's ticket sends it (`admin` or `member`). Strut keeps it on
     the link, so an admin's Peel accepts what only an admin does

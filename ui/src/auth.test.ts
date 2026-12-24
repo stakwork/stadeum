@@ -195,6 +195,20 @@ describe("authConfig callbacks", () => {
   });
 });
 
+describe("a session strut's Peel link opened", () => {
+  const { jwt, session } = authConfig().callbacks as unknown as {
+    jwt: (p: { token: Record<string, unknown>; user?: unknown }) => Promise<Record<string, unknown>> | Record<string, unknown>;
+    session: (p: { session: { user: Record<string, unknown> }; token: Record<string, unknown> }) => Promise<{ user: Record<string, unknown> }> | { user: Record<string, unknown> };
+  };
+
+  it("says so on every request, until the person signs in another way", async () => {
+    const token = await jwt({ token: {}, user: { id: "u-1", byLink: true } });
+    expect((await session({ session: { user: {} }, token: await jwt({ token }) })).user.byLink).toBe(true);
+    const again = await jwt({ token, user: { id: "u-1", email: "ada@acme.test" } });
+    expect((await session({ session: { user: {} }, token: again })).user.byLink).toBe(false);
+  });
+});
+
 describe("signing in with Microsoft", () => {
   const TENANT = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
   const OTHER = "https://login.microsoftonline.com/99999999-8888-7777-6666-555555555555/v2.0";

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { User } from "@prisma/client";
+import type { Prisma, User } from "@prisma/client";
 
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -67,22 +67,59 @@ export async function admit(rawEmail: string, name?: string | null): Promise<Adm
   });
 }
 
+/** The person a Peel key signs in: the one admitted by it, or who signed for it from their own session. */
+export const personByPeel = (pubkey: string, tx: Prisma.TransactionClient = db): Promise<User | null> =>
+  tx.user.findFirst({ where: { OR: [{ peelPubkey: pubkey }, { peelKeys: { some: { pubkey } } }] } });
+
+/** Every Peel key that signs the person in, the one they were admitted by first. */
+export async function peelKeysOf(user: Pick<User, "id" | "peelPubkey">, tx: Prisma.TransactionClient = db): Promise<string[]> {
+  const kept = await tx.peelKey.findMany({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
+  return [...new Set([...(user.peelPubkey ? [user.peelPubkey] : []), ...kept.map((k) => k.pubkey)])];
+}
+
+/** Keeps a Peel key the person signed for. False, keeping nothing, when it signs someone else in. */
+export async function keepPeelKey(userId: string, pubkey: string): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const held = await personByPeel(pubkey, tx);
+    if (held) return held.id === userId;
+    await tx.peelKey.create({ data: { pubkey, userId } });
+    return true;
+  });
+}
+
+/**
+ * Stops a Peel key signing the person in. False, changing nothing, when it
+ * is the only way in for someone with no email.
+ */
+export async function dropPeelKey(userId: string, pubkey: string): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const user = await tx.user.findUnique({ where: { id: userId } });
+    if (!user) return false;
+    const others = (await peelKeysOf(user, tx)).filter((k) => k !== pubkey);
+    if (!user.email && !others.length) return false;
+    await tx.peelKey.deleteMany({ where: { userId, pubkey } });
+    if (user.peelPubkey === pubkey) await tx.user.update({ where: { id: userId }, data: { peelPubkey: others[0] ?? null } });
+    return true;
+  });
+}
+
 export type AdmitPeelResult =
   | { user: User; created: boolean; inviteId?: string }
   | { user: null; reason: "not-invited" | "invalid-pubkey" };
 
 /**
  * Admit a person by their verified Peel pubkey (66-hex compressed secp256k1).
- * Matches an existing `User.peelPubkey`, the named `STADEUM_ADMIN_PEEL_PUBKEY`
- * initial admin (or first-ever user when no admin is named), or a pending Peel
- * invite. Existing email users linked in Strut are resolved before calling this.
+ * Matches a key that signs someone in already (`personByPeel`), the named
+ * `STADEUM_ADMIN_PEEL_PUBKEY` initial admin (or first-ever user when no admin is
+ * named), or a pending Peel invite. Members linked in Strut alone are resolved
+ * before calling this.
  */
 export async function admitPeel(rawPubkey: string, name?: string | null): Promise<AdmitPeelResult> {
   const pubkey = parsePeelPubkey(rawPubkey);
   if (!pubkey) return { user: null, reason: "invalid-pubkey" };
 
   return db.$transaction(async (tx) => {
-    const existing = await tx.user.findUnique({ where: { peelPubkey: pubkey } });
+    const existing = await personByPeel(pubkey, tx);
     if (existing) {
       const user = await tx.user.update({
         where: { id: existing.id },
@@ -135,7 +172,7 @@ export async function bootstrapAdminPeel(): Promise<boolean> {
 
   const namedEmail = env.adminEmail();
   const admin = await db.$transaction(async (tx) => {
-    const byPubkey = await tx.user.findUnique({ where: { peelPubkey: pubkey } });
+    const byPubkey = await personByPeel(pubkey, tx);
     if (byPubkey) return byPubkey;
 
     if (namedEmail) {

@@ -29,6 +29,17 @@ model User {
   invitesSent Invite[] @relation("InvitedBy")
   peerGrants PeerGrant[]
   peerLinks  PeerLink[]
+  peelKeys   PeelKey[]
+}
+
+/// A Peel key its person signed for from their own session (lib/peel.ts), so
+/// it signs them in, as `User.peelPubkey` does: the key they were admitted by.
+model PeelKey {
+  /// Normalized as `User.peelPubkey` is.
+  pubkey    String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
 }
 
 model Invite {
