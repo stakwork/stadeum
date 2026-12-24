@@ -12,6 +12,7 @@ interface Saved {
   returnUrl: string | null;
   signIn: boolean;
   gmail: boolean;
+  appClientIds: string[];
   /** An admin signed in with it: everyone does. */
   inUse: boolean;
 }
@@ -58,6 +59,16 @@ export function GoogleForm({
             type="url"
             defaultValue={saved?.returnUrl ?? ""}
             placeholder="https://oauth.example.com"
+            spellCheck={false}
+            className={fieldClass}
+          />
+        </Labelled>
+        <Labelled id="google-apps" label="Other apps' client IDs" hint="A desktop or mobile app's own, if it has one.">
+          <input
+            id="google-apps"
+            name="appClientIds"
+            defaultValue={saved?.appClientIds.join(" ") ?? ""}
+            placeholder="5678-def.apps.googleusercontent.com"
             spellCheck={false}
             className={fieldClass}
           />
