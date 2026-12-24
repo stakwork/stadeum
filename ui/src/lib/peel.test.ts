@@ -41,9 +41,9 @@ function makePeelSigner(seedHex: string) {
   return { key, sign, address: `${key}_03${"44".repeat(32)}_99` };
 }
 
-/** Peel signs a challenge and posts it. */
-const signed = (peel: ReturnType<typeof makePeelSigner>, { challenge }: { challenge: string }, name?: string) =>
-  verifyPeelChallenge({ challenge, key: peel.key, sig: peel.sign(challenge), name, expectedHost: HOST });
+/** Peel signs a challenge and posts it, `follows` when it can take a link to do next. */
+const signed = (peel: ReturnType<typeof makePeelSigner>, { challenge }: { challenge: string }, name?: string, follows?: boolean) =>
+  verifyPeelChallenge({ challenge, key: peel.key, sig: peel.sign(challenge), name, follows, expectedHost: HOST });
 
 /** The person links Peel in /me, which strut keeps. */
 async function linkInStrut(user: { actor: string; role: string }, key: string) {
@@ -336,10 +336,10 @@ describe("a key kept from the person's own session", () => {
     expect(pollPeelChallenge(early.pollToken)).toEqual({ status: "refused", error: "sign_in_off", message: PEEL_OFF_MESSAGE });
 
     // Their session's own challenge: the key is kept, and nobody is signed in by it.
-    const keep = mintPeelKeyChallenge(ORIGIN, admin.id)!;
+    const keep = mintPeelKeyChallenge(ORIGIN, admin)!;
     expect(keep.link).toBe(`peel://stadeum/signin?url=${encodeURIComponent(ORIGIN)}&challenge=${encodeURIComponent(keep.challenge)}`);
     expect(await signed(peel, keep)).toEqual({ ok: true, userId: admin.id });
-    expect(pollPeelChallenge(keep.pollToken)).toEqual({ status: "kept" });
+    expect(pollPeelChallenge(keep.pollToken)).toEqual({ status: "kept", account: sphinxAccount(peel.key), followed: false });
     expect(await signed(peel, keep)).toMatchObject({ ok: false, error: "used_challenge" });
 
     const res = await signed(peel, mintPeelChallenge(ORIGIN)!);
@@ -354,14 +354,40 @@ describe("a key kept from the person's own session", () => {
   it("links the key in strut as well, with their role and the name Peel gave", async () => {
     const admin = (await admit("admin@acme.test")).user!;
     const peel = makePeelSigner("a2");
-    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!, "Ada’s phone")).toMatchObject({ ok: true });
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin)!, "Ada’s phone")).toMatchObject({ ok: true });
     expect(await lookupAccount(sphinxAccount(peel.key))).toMatchObject({ linked: true, actor: admin.actor, role: "admin", name: "Ada’s phone" });
+  });
+
+  it("hands a Peel that follows strut's link to do next, so one scan links it in both", async () => {
+    const admin = (await admit("admin@acme.test", "Ada")).user!;
+    const peel = makePeelSigner("c1");
+    const keep = mintPeelKeyChallenge(ORIGIN, admin)!;
+    // Peel's question names them.
+    expect(JSON.parse(Buffer.from(keep.challenge.split(".")[1]!, "base64url").toString())).toMatchObject({ name: "Ada" });
+
+    const res = await signed(peel, keep, undefined, true);
+    const next = new URL((res.ok && res.next) || "");
+    expect(`${next.protocol}//${next.host}${next.pathname}`).toBe("peel://strut/link");
+    expect(pollPeelChallenge(keep.pollToken)).toMatchObject({ status: "kept", followed: true });
+    expect(await fake.peelLink(next.searchParams.get("challenge")!, peel.key)).toBe(200);
+    expect(await lookupAccount(sphinxAccount(peel.key))).toMatchObject({ actor: admin.actor, role: "admin" });
+  });
+
+  it("hands no link to a sign-in, nor to one refused", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const ben = (await admit("ben@acme.test")).user!;
+    const peel = makePeelSigner("c2");
+    const minted = fake.state.linkChallenges.size;
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, ben)!)).toMatchObject({ ok: true });
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin)!, undefined, true)).not.toHaveProperty("next");
+    expect(await signed(peel, mintPeelChallenge(ORIGIN)!, undefined, true)).not.toHaveProperty("next");
+    expect(fake.state.linkChallenges.size).toBe(minted);
   });
 
   it("keeps more than one for a person", async () => {
     const admin = (await admit("admin@acme.test")).user!;
     const [phone, mac] = [makePeelSigner("a3"), makePeelSigner("a4")];
-    for (const peel of [phone, mac, phone]) expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!)).toMatchObject({ ok: true });
+    for (const peel of [phone, mac, phone]) expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin)!)).toMatchObject({ ok: true });
     for (const peel of [phone, mac]) expect(await signed(peel, mintPeelChallenge(ORIGIN)!)).toMatchObject({ ok: true, userId: admin.id });
     expect(await peelKeysOf(admin)).toEqual([phone.key, mac.key]);
   });
@@ -370,10 +396,10 @@ describe("a key kept from the person's own session", () => {
     const admin = (await admit("admin@acme.test")).user!;
     const ben = (await admit("ben@acme.test")).user!;
     const [kept, linked] = [makePeelSigner("a5"), makePeelSigner("a6")];
-    expect(await signed(kept, mintPeelKeyChallenge(ORIGIN, ben.id)!)).toMatchObject({ ok: true });
+    expect(await signed(kept, mintPeelKeyChallenge(ORIGIN, ben)!)).toMatchObject({ ok: true });
     await linkInStrut(ben, linked.key);
     for (const peel of [kept, linked]) {
-      expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!)).toMatchObject({ ok: false, status: 409, error: "linked_elsewhere" });
+      expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin)!)).toMatchObject({ ok: false, status: 409, error: "linked_elsewhere" });
     }
     expect(await peelKeysOf(admin)).toEqual([]);
   });
@@ -382,11 +408,11 @@ describe("a key kept from the person's own session", () => {
     const admin = (await admit("admin@acme.test")).user!;
     const peel = makePeelSigner("a7");
     fake.state.down.strut = true;
-    const keep = mintPeelKeyChallenge(ORIGIN, admin.id)!;
+    const keep = mintPeelKeyChallenge(ORIGIN, admin)!;
     expect(await signed(peel, keep)).toMatchObject({ ok: false, status: 503 });
     expect(pollPeelChallenge(keep.pollToken)).toMatchObject({ status: "error", error: "strut_unavailable" });
     fake.state.down.strut = false;
-    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, "nobody")!)).toMatchObject({ ok: false, status: 403, error: "no_person" });
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, { ...admin, id: "nobody" })!)).toMatchObject({ ok: false, status: 403, error: "no_person" });
     expect(await db.peelKey.count()).toBe(0);
   });
 
@@ -394,7 +420,7 @@ describe("a key kept from the person's own session", () => {
     const admin = (await admit("admin@acme.test")).user!;
     const ben = (await admit("ben@acme.test")).user!;
     const peel = makePeelSigner("a8");
-    await signed(peel, mintPeelKeyChallenge(ORIGIN, ben.id)!);
+    await signed(peel, mintPeelKeyChallenge(ORIGIN, ben)!);
     fake.state.accounts.get(sphinxAccount(peel.key))!.actor = admin.actor;
     expect(await signed(peel, mintPeelChallenge(ORIGIN)!)).not.toMatchObject({ userId: admin.id });
   });
@@ -416,7 +442,7 @@ describe("a key kept from the person's own session", () => {
     const id = res.ok ? res.userId : "";
 
     expect(await dropPeelKey(id, invited.key)).toBe(false);
-    await signed(second, mintPeelKeyChallenge(ORIGIN, id)!);
+    await signed(second, mintPeelKeyChallenge(ORIGIN, await db.user.findUniqueOrThrow({ where: { id } }))!);
     expect(await dropPeelKey(id, invited.key)).toBe(true);
     const left = await db.user.findUniqueOrThrow({ where: { id } });
     expect(left.peelPubkey).toBe(second.key);
@@ -424,7 +450,7 @@ describe("a key kept from the person's own session", () => {
     expect(await dropPeelKey(id, second.key)).toBe(false);
 
     // Someone with an email has another way in.
-    await signed(makePeelSigner("b3"), mintPeelKeyChallenge(ORIGIN, admin.id)!);
+    await signed(makePeelSigner("b3"), mintPeelKeyChallenge(ORIGIN, admin)!);
     expect(await dropPeelKey(admin.id, makePeelSigner("b3").key)).toBe(true);
     expect(await peelKeysOf(admin)).toEqual([]);
   });

@@ -52,13 +52,14 @@ export async function linkPeel(): Promise<{ offer?: AccountChallenge; error?: st
 }
 
 /**
- * Turn on Peel sign-in: a challenge naming the person signed in, whose
- * signature this server checks itself and keeps the key by (lib/peel.ts).
+ * A challenge naming the person signed in, whose signature this server
+ * checks itself and keeps the key by (lib/peel.ts): it turns Peel sign-in on,
+ * and links a Peel that follows strut's link in the same scan.
  */
-export async function turnOnPeelSignIn(): Promise<{ offer?: PeelChallengeOffer; error?: string }> {
+export async function keepPeel(): Promise<{ offer?: PeelChallengeOffer; error?: string }> {
   const { user, byLink } = await requireSession();
   if (byLink) return { error: PEEL_OFF_MESSAGE };
-  const offer = mintPeelKeyChallenge(signInOrigin({ headers: await headers() }), user.id);
+  const offer = mintPeelKeyChallenge(signInOrigin({ headers: await headers() }), user);
   return offer ? { offer } : { error: "Sign-in isn’t configured correctly." };
 }
 

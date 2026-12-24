@@ -7,9 +7,9 @@ import { admitPeel, keepPeelKey, personByPeel } from "@/lib/access";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ensureDelegation } from "@/lib/mothership/delegation";
-import { parsePeelPubkey, sphinxAccount, validSphinxAddress } from "@/lib/peel-key";
+import { parsePeelPubkey, personLabel, sphinxAccount, validSphinxAddress } from "@/lib/peel-key";
 import { isAdmin } from "@/lib/roles";
-import { linkAccount, lookupAccount, StrutHttpError } from "@/lib/strut/client";
+import { accountChallenge, linkAccount, lookupAccount, StrutHttpError } from "@/lib/strut/client";
 
 /**
  * Peel sign-in: single-use host-bound HMAC challenges (`strut-visitor.<claims>.<hmac>`),
@@ -20,6 +20,8 @@ import { linkAccount, lookupAccount, StrutHttpError } from "@/lib/strut/client";
  * member it is linked to in Strut. An admin's key is always one kept here. A
  * person has theirs kept from their own session: a challenge naming them
  * (`mintPeelKeyChallenge`), which Peel signs and posts as it does a sign-in's.
+ * A Peel that says it `follows` is answered strut's own link to do `next`, so
+ * one scan links it in both.
  */
 
 export const PEEL_CHALLENGE_TTL_MS = 10 * 60_000;
@@ -46,7 +48,8 @@ export interface PeelChallengeOffer {
 export type PeelPollStatus =
   | { status: "pending" }
   | { status: "verified"; ticket: string }
-  | { status: "kept" }
+  /** `followed`: Peel was handed strut's link too, and needs no second scan for it. */
+  | { status: "kept"; account: string; followed: boolean }
   | { status: "refused"; error: string; message: string }
   | { status: "error"; error: string; message: string }
   | { status: "expired" };
@@ -56,6 +59,8 @@ type PollResult = {
   exp: number;
   status: "verified" | "kept" | "refused" | "error";
   ticket?: string;
+  account?: string;
+  followed?: boolean;
   error?: string;
   message?: string;
 };
@@ -168,13 +173,18 @@ export function mintPeelChallenge(origin: string, now = Date.now()): PeelChallen
 
 /**
  * The same challenge, naming the person whose session asked: the key that
- * signs it is kept as theirs, and nobody is signed in by it.
+ * signs it is kept as theirs, and nobody is signed in by it. `name` is for
+ * Peel, which asks "Link Peel to … as …?" by it.
  */
-export function mintPeelKeyChallenge(origin: string, userId: string, now = Date.now()): PeelChallengeOffer | null {
-  return mint(origin, { keepFor: userId }, now);
+export function mintPeelKeyChallenge(
+  origin: string,
+  person: Pick<User, "id" | "name" | "email" | "peelPubkey" | "actor">,
+  now = Date.now(),
+): PeelChallengeOffer | null {
+  return mint(origin, { keepFor: person.id, name: personLabel(person).slice(0, 80) }, now);
 }
 
-function mint(origin: string, naming: Pick<ChallengeClaims, "keepFor">, now: number): PeelChallengeOffer | null {
+function mint(origin: string, naming: { keepFor?: string; name?: string }, now: number): PeelChallengeOffer | null {
   const key = hmacKey();
   if (!key) return null;
   prune(now);
@@ -271,9 +281,9 @@ export function verifyLnMessageSignature(message: string, keyHex: string, sigHex
   }
 }
 
-/** `ticket` signs the person in; none when the challenge only had their key kept. */
+/** `ticket` signs the person in; none when the challenge only had their key kept, which may hand Peel a link to do `next`. */
 export type VerifyPeelResult =
-  | { ok: true; ticket?: string; userId: string }
+  | { ok: true; ticket?: string; next?: string; userId: string }
   | { ok: false; status: number; error: string; message: string };
 
 /** Keeps how a signed challenge ended, until the challenge expires. */
@@ -296,8 +306,23 @@ async function linkedInStrut(account: string): Promise<User | null> {
   return lookup && lookup !== "unsupported" && lookup.linked ? db.user.findUnique({ where: { actor: lookup.actor } }) : null;
 }
 
-/** Keeps the key that signed `claims` for the person they name, linked in Strut too. */
-async function keepSigned(claims: ChallengeClaims, userId: string, pubkey: string, named: { name?: string; address?: string }): Promise<VerifyPeelResult> {
+/** Strut's own link for the person (`peel://strut/link`), which gets Peel its token there; none while strut has none to give. */
+async function strutLink(user: User): Promise<string | undefined> {
+  try {
+    return (await accountChallenge(user.actor, user.role)).link;
+  } catch (err) {
+    console.warn(`[peel-signin] no Strut link for ${user.actor}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** Keeps the key that signed `claims` for the person they name, linked in Strut too. A Peel that `follows` gets strut's link to do next. */
+async function keepSigned(
+  claims: ChallengeClaims,
+  userId: string,
+  pubkey: string,
+  named: { name?: string; address?: string },
+  follows: boolean,
+): Promise<VerifyPeelResult> {
   const user = await db.user.findUnique({ where: { id: userId } });
   if (!user) return refuse(claims, 403, "no_person", "This account is no longer here.");
   const held = await personByPeel(pubkey);
@@ -310,8 +335,9 @@ async function keepSigned(claims: ChallengeClaims, userId: string, pubkey: strin
     return refuse(claims, 503, "strut_unavailable", LINK_FAILED_MESSAGE);
   }
   if (!(await keepPeelKey(user.id, pubkey))) return refuse(claims, 409, "linked_elsewhere", LINKED_ELSEWHERE_MESSAGE);
-  settle(claims, { status: "kept" });
-  return { ok: true, userId: user.id };
+  const next = follows ? await strutLink(user) : undefined;
+  settle(claims, { status: "kept", account: sphinxAccount(pubkey), followed: !!next });
+  return { ok: true, userId: user.id, ...(next ? { next } : {}) };
 }
 
 /**
@@ -326,6 +352,7 @@ export async function verifyPeelChallenge(
     sig: unknown;
     name?: unknown;
     address?: unknown;
+    follows?: unknown;
     expectedHost: string;
   },
   now = Date.now(),
@@ -365,7 +392,7 @@ export async function verifyPeelChallenge(
   const account = sphinxAccount(pubkey);
   const named = { ...(cleanName ? { name: cleanName } : {}), ...(cleanAddress ? { address: cleanAddress } : {}) };
 
-  if (claims.keepFor) return keepSigned(claims, claims.keepFor, pubkey, named);
+  if (claims.keepFor) return keepSigned(claims, claims.keepFor, pubkey, named, input.follows === true);
 
   let user: User | null = null;
   let created = false;
@@ -439,7 +466,7 @@ export function pollPeelChallenge(pollToken: string, now = Date.now()): PeelPoll
   const entry = state().results.get(polled.nonce);
   if (!entry) return { status: "pending" };
   if (entry.status === "verified" && entry.ticket) return { status: "verified", ticket: entry.ticket };
-  if (entry.status === "kept") return { status: "kept" };
+  if (entry.status === "kept" && entry.account) return { status: "kept", account: entry.account, followed: !!entry.followed };
   if (entry.status === "refused") {
     return { status: "refused", error: entry.error ?? "refused", message: entry.message ?? NOT_INVITED_PEEL_MESSAGE };
   }

@@ -22,7 +22,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Link Peel asks for the app router, which a static render has none of.
 vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ refresh: () => undefined }) }));
 
-const { linkPeel, removeAccount, turnOnPeelSignIn } = await import("./actions");
+const { keepPeel, linkPeel, removeAccount } = await import("./actions");
 const { default: MePage } = await import("./page");
 
 const ADA = { id: "u-ada", name: "Ada", email: "ada@acme.test", role: "member", actor: "ada-0f3c" };
@@ -132,15 +132,15 @@ describe("Remove", () => {
 
 describe("Turn on Peel sign-in", () => {
   it("gets a challenge from this server, naming the person signed in", async () => {
-    const { offer } = await turnOnPeelSignIn();
+    const { offer } = await keepPeel();
     expect(offer!.link).toContain(`peel://stadeum/signin?url=${encodeURIComponent("https://box.acme.test")}&`);
     const claims = JSON.parse(Buffer.from(offer!.challenge.split(".")[1]!, "base64url").toString());
-    expect(claims).toMatchObject({ host: "box.acme.test", visitorKey: "root", keepFor: ADA.id });
+    expect(claims).toMatchObject({ host: "box.acme.test", visitorKey: "root", keepFor: ADA.id, name: "Ada" });
   });
 
   it("gives none to a session strut's link opened", async () => {
     who.byLink = true;
-    expect(await turnOnPeelSignIn()).toEqual({ error: PEEL_OFF_MESSAGE });
+    expect(await keepPeel()).toEqual({ error: PEEL_OFF_MESSAGE });
   });
 
   it("ends with Remove, even while strut is down", async () => {
