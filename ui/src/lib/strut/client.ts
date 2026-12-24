@@ -1603,6 +1603,45 @@ export async function decidePackagePush(digest: string, decision: "merge" | "dec
 
 // ── apps (strut specs/API.md §14) ───────────────────────────────────────
 
+// ── schedules ───────────────────────────────────────────────────────────
+
+/** One entry of `GET /automations`, the fields stadeum reads. */
+export interface StrutSchedule {
+  workflow: string;
+  enabled: boolean;
+  /** On a workflow strut ships (`setBy`, which strut keeps on those alone), not one a package or a person made. */
+  fromStrut: boolean;
+  /** The actor its runs are billed to: the workflow's owner. Absent when it has none. */
+  runsAs?: string;
+}
+
+/** `GET /automations`: what strut runs on a schedule. A strut from before `setBy` marks none as its own. */
+export async function listSchedules(): Promise<StrutSchedule[]> {
+  const res = await strutFetch("GET", "/automations");
+  if (!res.ok) await fail("GET", "/automations", res);
+  const { automations } = (await res.json()) as { automations?: unknown };
+  if (!Array.isArray(automations)) throw new Error("GET /automations returned no automations list");
+  return (automations as Array<Record<string, unknown> | null>).flatMap((a) =>
+    a && typeof a.workflow === "string" && a.workflow
+      ? [
+          {
+            workflow: a.workflow,
+            enabled: a.enabled === true,
+            fromStrut: typeof a.setBy === "string",
+            ...(typeof a.runsAs === "string" && a.runsAs ? { runsAs: a.runsAs } : {}),
+          },
+        ]
+      : [],
+  );
+}
+
+/** `PUT /workflows/:name/owner`: whom a workflow's scheduled runs act as and are billed to. */
+export async function setWorkflowOwner(workflow: string, actor: string): Promise<void> {
+  const path = `/workflows/${encodeURIComponent(workflow)}/owner`;
+  const res = await strutFetch("PUT", path, { owner: actor });
+  if (!res.ok) await fail("PUT", path, res);
+}
+
 /** One entry of `GET /apps`, the fields stadeum reads. */
 export interface StrutApp {
   /** May carry a package prefix: `strut/jamie`, `acme/hvac/invoices`. */
