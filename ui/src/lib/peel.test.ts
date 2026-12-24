@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { admit, bootstrapAdminPeel } from "@/lib/access";
+import { admit, bootstrapAdminPeel, dropPeelKey, peelKeysOf } from "@/lib/access";
 import { db } from "@/lib/db";
 import {
   mintPeelChallenge,
+  mintPeelKeyChallenge,
   NOT_INVITED_PEEL_MESSAGE,
+  PEEL_OFF_MESSAGE,
   pollPeelChallenge,
   redeemPeelTicket,
   resetPeelStateForTests,
@@ -37,6 +39,15 @@ function makePeelSigner(seedHex: string) {
     return Buffer.from(out).toString("hex");
   };
   return { key, sign, address: `${key}_03${"44".repeat(32)}_99` };
+}
+
+/** Peel signs a challenge and posts it. */
+const signed = (peel: ReturnType<typeof makePeelSigner>, { challenge }: { challenge: string }, name?: string) =>
+  verifyPeelChallenge({ challenge, key: peel.key, sig: peel.sign(challenge), name, expectedHost: HOST });
+
+/** The person links Peel in /me, which strut keeps. */
+async function linkInStrut(user: { actor: string; role: string }, key: string) {
+  expect(await fake.peelLink((await accountChallenge(user.actor, user.role)).challenge, key)).toBe(200);
 }
 
 let fake: FakeStack;
@@ -172,26 +183,19 @@ describe("Peel challenge & verification flow", () => {
     expect(pollPeelChallenge(offer.pollToken, offer.exp)).toEqual({ status: "expired" });
   });
 
-  it("signs an email user who linked Peel in /me straight into their same account", async () => {
-    const emailUser = (await admit("ada@acme.test", "Ada")).user!;
+  it("signs a member who linked Peel in /me straight into their same account", async () => {
+    await admit("admin@acme.test");
+    const ada = (await admit("ada@acme.test", "Ada")).user!;
     const peel = makePeelSigner("44");
+    await linkInStrut(ada, peel.key);
 
-    // Email user links Peel in /me (stored in Strut people.db).
-    const linkCh = await accountChallenge(emailUser.actor, emailUser.role);
-    expect(await fake.peelLink(linkCh.challenge, peel.key, "Ada on Peel")).toBe(200);
-
-    // Now signs in with Peel: resolves to the SAME emailUser via GET /people/accounts/lookup.
-    const offer = mintPeelChallenge(ORIGIN)!;
-    const res = await verifyPeelChallenge({
-      challenge: offer.challenge,
-      key: peel.key,
-      sig: peel.sign(offer.challenge),
-      expectedHost: HOST,
-    });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.userId).toBe(emailUser.id);
-    expect(await db.user.count()).toBe(1);
+    // Now signs in with Peel: resolves to the SAME person via GET /people/accounts/lookup.
+    const res = await signed(peel, mintPeelChallenge(ORIGIN)!);
+    expect(res).toMatchObject({ ok: true, userId: ada.id });
+    expect(await db.user.count()).toBe(2);
+    // The ticket says strut's link alone named them; the key isn't kept here.
+    expect(await redeemPeelTicket(res.ok && res.ticket)).toMatchObject({ id: ada.id, byLink: true });
+    expect(await peelKeysOf(ada)).toEqual([]);
   });
 
   it("admits a pending Peel pubkey invite with its role and auto-links in Strut", async () => {
@@ -318,6 +322,111 @@ describe("Peel challenge & verification flow", () => {
     });
     expect(res).toMatchObject({ ok: false, status: 409, error: "linked_elsewhere" });
     expect(await db.user.findUnique({ where: { peelPubkey: bob.key } })).toBeNull();
+  });
+});
+
+describe("a key kept from the person's own session", () => {
+  it("signs an admin in once kept, and not by strut's link alone", async () => {
+    const admin = (await admit("admin@acme.test", "Ada")).user!;
+    const peel = makePeelSigner("a1");
+    await linkInStrut(admin, peel.key);
+
+    const early = mintPeelChallenge(ORIGIN)!;
+    expect(await signed(peel, early)).toEqual({ ok: false, status: 403, error: "sign_in_off", message: PEEL_OFF_MESSAGE });
+    expect(pollPeelChallenge(early.pollToken)).toEqual({ status: "refused", error: "sign_in_off", message: PEEL_OFF_MESSAGE });
+
+    // Their session's own challenge: the key is kept, and nobody is signed in by it.
+    const keep = mintPeelKeyChallenge(ORIGIN, admin.id)!;
+    expect(keep.link).toBe(`peel://stadeum/signin?url=${encodeURIComponent(ORIGIN)}&challenge=${encodeURIComponent(keep.challenge)}`);
+    expect(await signed(peel, keep)).toEqual({ ok: true, userId: admin.id });
+    expect(pollPeelChallenge(keep.pollToken)).toEqual({ status: "kept" });
+    expect(await signed(peel, keep)).toMatchObject({ ok: false, error: "used_challenge" });
+
+    const res = await signed(peel, mintPeelChallenge(ORIGIN)!);
+    expect(res).toMatchObject({ ok: true, userId: admin.id });
+    expect(await redeemPeelTicket(res.ok && res.ticket)).toMatchObject({ id: admin.id, byLink: false });
+
+    // Kept here, it signs them in while strut is down.
+    fake.state.down.strut = true;
+    expect(await signed(peel, mintPeelChallenge(ORIGIN)!)).toMatchObject({ ok: true, userId: admin.id });
+  });
+
+  it("links the key in strut as well, with their role and the name Peel gave", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const peel = makePeelSigner("a2");
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!, "Ada’s phone")).toMatchObject({ ok: true });
+    expect(await lookupAccount(sphinxAccount(peel.key))).toMatchObject({ linked: true, actor: admin.actor, role: "admin", name: "Ada’s phone" });
+  });
+
+  it("keeps more than one for a person", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const [phone, mac] = [makePeelSigner("a3"), makePeelSigner("a4")];
+    for (const peel of [phone, mac, phone]) expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!)).toMatchObject({ ok: true });
+    for (const peel of [phone, mac]) expect(await signed(peel, mintPeelChallenge(ORIGIN)!)).toMatchObject({ ok: true, userId: admin.id });
+    expect(await peelKeysOf(admin)).toEqual([phone.key, mac.key]);
+  });
+
+  it("is refused when the key is someone else's, here or in strut", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const ben = (await admit("ben@acme.test")).user!;
+    const [kept, linked] = [makePeelSigner("a5"), makePeelSigner("a6")];
+    expect(await signed(kept, mintPeelKeyChallenge(ORIGIN, ben.id)!)).toMatchObject({ ok: true });
+    await linkInStrut(ben, linked.key);
+    for (const peel of [kept, linked]) {
+      expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, admin.id)!)).toMatchObject({ ok: false, status: 409, error: "linked_elsewhere" });
+    }
+    expect(await peelKeysOf(admin)).toEqual([]);
+  });
+
+  it("keeps nothing when strut can't link it, or the person is gone", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const peel = makePeelSigner("a7");
+    fake.state.down.strut = true;
+    const keep = mintPeelKeyChallenge(ORIGIN, admin.id)!;
+    expect(await signed(peel, keep)).toMatchObject({ ok: false, status: 503 });
+    expect(pollPeelChallenge(keep.pollToken)).toMatchObject({ status: "error", error: "strut_unavailable" });
+    fake.state.down.strut = false;
+    expect(await signed(peel, mintPeelKeyChallenge(ORIGIN, "nobody")!)).toMatchObject({ ok: false, status: 403, error: "no_person" });
+    expect(await db.peelKey.count()).toBe(0);
+  });
+
+  it("goes by the person the key is kept for, whoever strut names", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const ben = (await admit("ben@acme.test")).user!;
+    const peel = makePeelSigner("a8");
+    await signed(peel, mintPeelKeyChallenge(ORIGIN, ben.id)!);
+    fake.state.accounts.get(sphinxAccount(peel.key))!.actor = admin.actor;
+    expect(await signed(peel, mintPeelChallenge(ORIGIN)!)).not.toMatchObject({ userId: admin.id });
+  });
+
+  it("takes only a naming this server signed", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const peel = makePeelSigner("a9");
+    const [prefix, claims, mac] = mintPeelChallenge(ORIGIN)!.challenge.split(".");
+    const named = { ...JSON.parse(Buffer.from(claims!, "base64url").toString()), keepFor: admin.id };
+    const challenge = [prefix, Buffer.from(JSON.stringify(named)).toString("base64url"), mac].join(".");
+    expect(await signed(peel, { challenge })).toMatchObject({ ok: false, status: 401, error: "invalid_challenge" });
+  });
+
+  it("is dropped with Remove, but never the only way in", async () => {
+    const admin = (await admit("admin@acme.test")).user!;
+    const [invited, second] = [makePeelSigner("b1"), makePeelSigner("b2")];
+    await db.invite.create({ data: { peelPubkey: invited.key, role: "member", invitedById: admin.id } });
+    const res = await signed(invited, mintPeelChallenge(ORIGIN)!);
+    const id = res.ok ? res.userId : "";
+
+    expect(await dropPeelKey(id, invited.key)).toBe(false);
+    await signed(second, mintPeelKeyChallenge(ORIGIN, id)!);
+    expect(await dropPeelKey(id, invited.key)).toBe(true);
+    const left = await db.user.findUniqueOrThrow({ where: { id } });
+    expect(left.peelPubkey).toBe(second.key);
+    expect(await peelKeysOf(left)).toEqual([second.key]);
+    expect(await dropPeelKey(id, second.key)).toBe(false);
+
+    // Someone with an email has another way in.
+    await signed(makePeelSigner("b3"), mintPeelKeyChallenge(ORIGIN, admin.id)!);
+    expect(await dropPeelKey(admin.id, makePeelSigner("b3").key)).toBe(true);
+    expect(await peelKeysOf(admin)).toEqual([]);
   });
 });
 

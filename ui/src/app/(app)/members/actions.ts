@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { normaliseEmail } from "@/lib/access";
+import { normaliseEmail, personByPeel } from "@/lib/access";
 import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
 import { endModelAccess } from "@/lib/mothership/revoke";
@@ -24,7 +24,7 @@ export async function invite(_prev: FormState, form: FormData): Promise<FormStat
   if (method === "peel") {
     const peelPubkey = parsePeelPubkey(String(form.get("peelPubkey") ?? ""));
     if (!peelPubkey) return { error: "Enter a 66-hex Peel pubkey (starting with 02 or 03) or full Sphinx address." };
-    if (await db.user.findUnique({ where: { peelPubkey } })) {
+    if (await personByPeel(peelPubkey)) {
       return { error: `Peel key ${shortPubkey(peelPubkey)} is already a member.` };
     }
     const existingLink = await lookupAccount(sphinxAccount(peelPubkey)).catch(() => null);

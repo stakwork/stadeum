@@ -2,20 +2,27 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "@/lib/db";
+import { PEEL_OFF_MESSAGE } from "@/lib/peel";
 import { accountChallenge, listAccounts } from "@/lib/strut/client";
 import { startFakeStack, type FakeStack } from "@/test/fake-stack";
 
 // Who is signed in: the session's person is the only one the page and its actions act as.
 const who = vi.hoisted(() => ({
   user: null as null | { id: string; name: string | null; email: string | null; peelPubkey?: string | null; role: string; actor: string },
+  byLink: false,
 }));
-vi.mock("@/lib/session", () => ({ requireUser: async () => who.user, currentUser: async () => who.user }));
+vi.mock("@/lib/session", () => ({
+  requireUser: async () => who.user,
+  currentUser: async () => who.user,
+  requireSession: async () => ({ user: who.user, image: null, byLink: who.byLink }),
+}));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "box.acme.test", "x-forwarded-proto": "https" }) }));
 vi.mock("@/auth", () => ({ auth: async () => null, signOut: async () => undefined }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 // Link Peel asks for the app router, which a static render has none of.
 vi.mock("next/navigation", async (real) => ({ ...(await real<typeof import("next/navigation")>()), useRouter: () => ({ refresh: () => undefined }) }));
 
-const { linkPeel, removeAccount } = await import("./actions");
+const { linkPeel, removeAccount, turnOnPeelSignIn } = await import("./actions");
 const { default: MePage } = await import("./page");
 
 const ADA = { id: "u-ada", name: "Ada", email: "ada@acme.test", role: "member", actor: "ada-0f3c" };
@@ -33,8 +40,12 @@ afterAll(async () => {
   await fake.close();
   await db.$disconnect();
 });
-beforeEach(() => {
-  Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl });
+beforeEach(async () => {
+  Object.assign(process.env, { SHARED_API_TOKEN: fake.token, STRUT_URL: fake.strutUrl, AUTH_SECRET: "test-auth-secret-32-bytes-minimum-ok" });
+  delete process.env.AUTH_URL;
+  await db.user.deleteMany();
+  await db.user.createMany({ data: [ADA, BEN] });
+  who.byLink = false;
   fake.state.accounts.clear();
   fake.state.accountsMissing = false;
   fake.state.down.strut = false;
@@ -105,6 +116,7 @@ describe("Remove", () => {
   it("blocks unlinking the last Peel link for a Peel-only user, but allows it when they have a second Peel link", async () => {
     const PEEL_ONLY = { id: "u-peel", name: "Peel User", email: null, peelPubkey: KEY_A, role: "member", actor: "peel-02a1a1a1-u-peel" };
     who.user = PEEL_ONLY;
+    await db.user.create({ data: PEEL_ONLY });
     await linked(PEEL_ONLY.actor, KEY_A);
 
     // Last Peel link with no email: blocked.
@@ -115,6 +127,27 @@ describe("Remove", () => {
     await linked(PEEL_ONLY.actor, KEY_B);
     await removeAccount(form({ account: `sphinx:${KEY_B}` }));
     expect(await listAccounts(PEEL_ONLY.actor)).toHaveLength(1);
+  });
+});
+
+describe("Turn on Peel sign-in", () => {
+  it("gets a challenge from this server, naming the person signed in", async () => {
+    const { offer } = await turnOnPeelSignIn();
+    expect(offer!.link).toContain(`peel://stadeum/signin?url=${encodeURIComponent("https://box.acme.test")}&`);
+    const claims = JSON.parse(Buffer.from(offer!.challenge.split(".")[1]!, "base64url").toString());
+    expect(claims).toMatchObject({ host: "box.acme.test", visitorKey: "root", keepFor: ADA.id });
+  });
+
+  it("gives none to a session strut's link opened", async () => {
+    who.byLink = true;
+    expect(await turnOnPeelSignIn()).toEqual({ error: PEEL_OFF_MESSAGE });
+  });
+
+  it("ends with Remove, even while strut is down", async () => {
+    await db.peelKey.create({ data: { pubkey: KEY_A, userId: ADA.id } });
+    fake.state.down.strut = true;
+    await removeAccount(form({ account: `sphinx:${KEY_A}` }));
+    expect(await db.peelKey.count()).toBe(0);
   });
 });
 
@@ -143,6 +176,34 @@ describe("the Peel section", () => {
     expect(await page()).toContain(">Link Peel<");
     await linked(ADA.actor, KEY_A);
     expect(await page()).toContain("Sphinx account");
+  });
+
+  it("tells an admin which Peel doesn't sign them in yet, with a button for it", async () => {
+    who.user = { ...ADA, role: "admin" };
+    await linked(ADA.actor, KEY_A);
+    const off = await page();
+    expect(off).toContain("Sign-in off");
+    expect(off).toContain(">Turn on Peel sign-in<");
+    expect(off).not.toContain("You can sign into Stadeum with Peel");
+
+    await db.peelKey.create({ data: { pubkey: KEY_A, userId: ADA.id } });
+    const on = await page();
+    expect(on).not.toContain("Sign-in off");
+    expect(on).not.toContain(">Turn on Peel sign-in<");
+    expect(on).toContain("You can sign into Stadeum with Peel");
+  });
+
+  it("says nothing of it to a member, whose link is enough", async () => {
+    await linked(ADA.actor, KEY_A);
+    const html = await page();
+    expect(html).not.toContain("Sign-in off");
+    expect(html).not.toContain("Turn on Peel sign-in");
+    expect(html).toContain("You can sign into Stadeum with Peel");
+  });
+
+  it("lists a key kept here that strut doesn't", async () => {
+    await db.peelKey.create({ data: { pubkey: KEY_B, userId: ADA.id } });
+    expect(await page()).toContain(`value="sphinx:${KEY_B}"`);
   });
 
   it("is hidden on a strut from before the routes (404)", async () => {

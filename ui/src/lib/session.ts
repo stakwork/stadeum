@@ -7,22 +7,24 @@ import { db } from "@/lib/db";
 import { PATH_HEADER, signInHref } from "@/lib/next-path";
 import { isAdmin } from "@/lib/roles";
 
-async function findSessionUser(session: { user?: { id?: string | null; email?: string | null } } | null): Promise<User | null> {
+async function findSessionUser(session: { user?: { id?: string | null; email?: string | null; byLink?: boolean } } | null): Promise<User | null> {
   const id = session?.user?.id;
-  if (id) {
-    const byId = await db.user.findUnique({ where: { id } });
-    if (byId) return byId;
-  }
   const email = session?.user?.email;
-  return email ? db.user.findUnique({ where: { email } }) : null;
+  const user = (id && (await db.user.findUnique({ where: { id } }))) || (email ? await db.user.findUnique({ where: { email } }) : null);
+  // An admin's Peel key is one kept here: a session opened by strut's link alone ends once its person is one.
+  return user && session?.user?.byLink && isAdmin(user.role) ? null : user;
 }
 
-/** The signed-in person, fresh from the DB, with their provider avatar URL if any; redirects to /signin when signed out. */
-export async function requireSession(): Promise<{ user: User; image: string | null }> {
+/**
+ * The signed-in person, fresh from the DB, with their provider avatar URL if
+ * any, and whether strut's link alone signed them in (lib/peel.ts); redirects
+ * to /signin when signed out.
+ */
+export async function requireSession(): Promise<{ user: User; image: string | null; byLink: boolean }> {
   const session = await auth();
   const user = await findSessionUser(session);
   if (!user) redirect(signInHref(await askedFor()));
-  return { user, image: session?.user?.image ?? null };
+  return { user, image: session?.user?.image ?? null, byLink: !!session?.user?.byLink };
 }
 
 /** The signed-in person, fresh from the DB, or a redirect to /signin, which comes back to this page. */

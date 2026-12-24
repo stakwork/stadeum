@@ -1,12 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { db } from "@/lib/db";
-import { requireUser } from "@/lib/session";
+import { dropPeelKey } from "@/lib/access";
+import { mintPeelKeyChallenge, PEEL_OFF_MESSAGE, signInOrigin, type PeelChallengeOffer } from "@/lib/peel";
+import { parsePeelPubkey } from "@/lib/peel-key";
+import { requireSession, requireUser } from "@/lib/session";
 import { removeGrant, removeLink, startConnect } from "@/lib/stadeums";
-import { accountChallenge, listAccounts, StrutHttpError, unlinkAccount, type AccountChallenge } from "@/lib/strut/client";
+import { accountChallenge, StrutHttpError, unlinkAccount, type AccountChallenge } from "@/lib/strut/client";
 
 /** Why Connect stopped, and what it was given, kept in the form. */
 export type FormState = { error?: string; address?: string; everyone?: boolean };
@@ -48,43 +51,28 @@ export async function linkPeel(): Promise<{ offer?: AccountChallenge; error?: st
   }
 }
 
-/** Remove a linked account: only ever the person's own, and never their last Peel link if they have no email sign-in. */
+/**
+ * Turn on Peel sign-in: a challenge naming the person signed in, whose
+ * signature this server checks itself and keeps the key by (lib/peel.ts).
+ */
+export async function turnOnPeelSignIn(): Promise<{ offer?: PeelChallengeOffer; error?: string }> {
+  const { user, byLink } = await requireSession();
+  if (byLink) return { error: PEEL_OFF_MESSAGE };
+  const offer = mintPeelKeyChallenge(signInOrigin({ headers: await headers() }), user.id);
+  return offer ? { offer } : { error: "Sign-in isn’t configured correctly." };
+}
+
+/** Remove a linked account: only ever the person's own, and never the last Peel that signs in someone with no email. */
 export async function removeAccount(form: FormData) {
   const user = await requireUser();
   const account = String(form.get("account") ?? "");
   if (!account) return;
 
-  const isSphinx = account.startsWith("sphinx:");
-  let remainingSphinxKey: string | null = null;
-
-  if (isSphinx) {
-    const links = await listAccounts(user.actor).catch(() => null);
-    if (Array.isArray(links)) {
-      const sphinx = links.filter((l) => l.kind === "sphinx");
-      const others = sphinx.filter((l) => l.account !== account);
-      if (!user.email && others.length === 0) {
-        // Lockout guard: a Peel-only user cannot unlink their last Peel account.
-        revalidatePath("/me");
-        return;
-      }
-      remainingSphinxKey = others[0]?.key ?? null;
-    } else if (!user.email) {
-      // Fail closed if we cannot verify another Peel link exists for a Peel-only user.
-      revalidatePath("/me");
-      return;
-    }
-  }
-
-  const removed = await unlinkAccount(user.actor, account).catch((err) => {
-    console.warn(`[sphinx] the link was not removed: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`);
-    return false;
-  });
-
-  if (removed && isSphinx) {
-    const pubkey = account.slice("sphinx:".length).toLowerCase();
-    if (user.peelPubkey === pubkey) {
-      await db.user.update({ where: { id: user.id }, data: { peelPubkey: remainingSphinxKey } });
-    }
+  const pubkey = account.startsWith("sphinx:") ? parsePeelPubkey(account.slice("sphinx:".length)) : null;
+  if (!pubkey || (await dropPeelKey(user.id, pubkey))) {
+    await unlinkAccount(user.actor, account).catch((err) =>
+      console.warn(`[sphinx] the link was not removed: ${err instanceof Error ? err.message.slice(0, 200) : "error"}`),
+    );
   }
   revalidatePath("/me");
 }

@@ -48,6 +48,17 @@ describe("setRole", () => {
 });
 
 describe("removeUser", () => {
+  it("takes the Peel keys kept for them, and any invite for one", async () => {
+    const ada = await person("ada@acme.test");
+    const ben = await person("ben@acme.test");
+    const pubkey = `02${"c3".repeat(32)}`;
+    await db.peelKey.create({ data: { pubkey, userId: ben.id } });
+    await db.invite.create({ data: { peelPubkey: pubkey, role: "member" } });
+    expect((await removeUser(ada, ben.id)).ok).toBe(true);
+    expect(await db.peelKey.count()).toBe(0);
+    expect(await db.invite.count({ where: { peelPubkey: pubkey } })).toBe(0);
+  });
+
   it("removes someone else and their invite", async () => {
     const ada = await person("ada@acme.test");
     const ben = await person("ben@acme.test");

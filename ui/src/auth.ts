@@ -27,6 +27,13 @@ import { googleThrough } from "@/lib/signin-service";
  * connect service can hold (lib/signin-service.ts).
  */
 
+declare module "next-auth" {
+  interface User {
+    /** Signed in by a Peel key linked in strut alone (lib/peel.ts): a member's session, which ends if they become an admin (lib/session.ts). */
+    byLink?: boolean;
+  }
+}
+
 /** Past the attempt limit. Its code reaches the sign-in page, which says to wait (lib/signin-message.ts). */
 export class TooManyAttempts extends CredentialsSignin {
   code = "too-many";
@@ -53,7 +60,7 @@ export function providers(google?: SignInGoogle): Provider[] {
       authorize: async (creds) => {
         const user = await redeemPeelTicket(creds?.ticket);
         if (!user) return null;
-        return { id: user.id, email: user.email, name: user.name };
+        return { id: user.id, email: user.email, name: user.name, byLink: user.byLink };
       },
     }),
   );
@@ -143,6 +150,8 @@ export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
         if (user.id) token.userId = user.id;
         if (user.email) token.email = user.email.toLowerCase();
         else delete token.email;
+        if (user.byLink) token.byLink = true;
+        else delete token.byLink;
         // The provider's profile picture (Google's `picture`), kept on the token so the avatar can show it.
         // Auth.js pre-populates `token.picture = user.image`, so strip non-https values (e.g. Entra data URIs).
         const picture = user.image ?? (profile as { picture?: unknown } | undefined)?.picture;
@@ -154,6 +163,7 @@ export const authConfig = (google?: SignInGoogle): NextAuthConfig => ({
     session({ session, token }) {
       if (typeof token.userId === "string") session.user.id = token.userId;
       if (typeof token.email === "string") session.user.email = token.email;
+      session.user.byLink = token.byLink === true;
       session.user.image = isHttpsUrl(token.picture) ? token.picture : null;
       return session;
     },
