@@ -2043,6 +2043,7 @@ export interface AccountChallenge {
 }
 
 const MAX_PHOTO_URL = 2048;
+const DEFAULT_PEEL_PHOTO_HOSTS = ["memes.sphinx.chat", "*.stadeum.ai"] as const;
 
 /** Returns a trimmed `https://` URL (≤ 2048 chars), or `undefined` when missing or non-HTTPS. */
 export function validHttpsUrl(v: unknown): string | undefined {
@@ -2051,6 +2052,37 @@ export function validHttpsUrl(v: unknown): string | undefined {
   if (!trimmed || trimmed.length > MAX_PHOTO_URL) return undefined;
   try {
     return new URL(trimmed).protocol === "https:" ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesPhotoHost(hostname: string, pattern: string): boolean {
+  const p = pattern.trim().toLowerCase();
+  if (!p) return false;
+  if (p.startsWith("*.")) {
+    const base = p.slice(2);
+    if (!base || base.includes("*") || base.startsWith(".")) return false;
+    return hostname.endsWith(`.${base}`) && hostname.length > base.length + 1;
+  }
+  if (p.includes("*")) return false;
+  return hostname === p;
+}
+
+/**
+ * Returns a trimmed `https://` URL (≤ 2048 chars) whose hostname matches the
+ * synced Peel photo host allowlist (`memes.sphinx.chat`, `*.stadeum.ai`, plus
+ * any comma-separated hosts or `*.domain` patterns in `STADEUM_PHOTO_HOSTS`).
+ */
+export function validPeelPhotoUrl(v: unknown): string | undefined {
+  const url = validHttpsUrl(v);
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password) return undefined;
+    const host = parsed.hostname.toLowerCase();
+    const allowed = [...DEFAULT_PEEL_PHOTO_HOSTS, ...env.photoHosts()];
+    return allowed.some((pattern) => matchesPhotoHost(host, pattern)) ? url : undefined;
   } catch {
     return undefined;
   }
@@ -2067,7 +2099,7 @@ function parseAccountLink(l: unknown): AccountLink | null {
   ) {
     return null;
   }
-  const photoUrl = validHttpsUrl(raw.photoUrl);
+  const photoUrl = validPeelPhotoUrl(raw.photoUrl);
   return {
     account: raw.account,
     kind: raw.kind,
@@ -2148,7 +2180,7 @@ export async function lookupAccount(account: string): Promise<AccountLookup> {
   }>;
   if (data.linked === false) return { linked: false };
   if (data.linked === true && typeof data.actor === "string" && typeof data.at === "number") {
-    const photoUrl = validHttpsUrl(data.photoUrl);
+    const photoUrl = validPeelPhotoUrl(data.photoUrl);
     return {
       linked: true,
       actor: data.actor,

@@ -33,6 +33,12 @@ export const env = {
       .split(",")
       .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
       .filter(Boolean),
+  /** Additional allowed hosts (or `*.domain` patterns) for synced Peel profile pictures, comma-separated. */
+  photoHosts: (): string[] =>
+    (trimmed("STADEUM_PHOTO_HOSTS") ?? "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
   /** The first admin, named at install: lower-cased, as `admit` compares. */
   adminEmail: () => trimmed("STADEUM_ADMIN_EMAIL")?.toLowerCase(),
   /** The first admin's Peel pubkey (or full Sphinx address), normalized to 66-hex. */

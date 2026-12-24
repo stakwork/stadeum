@@ -19,6 +19,7 @@ import {
   StrutHttpError,
   unlinkAccount,
   validHttpsUrl,
+  validPeelPhotoUrl,
 } from "./client";
 
 let fake: FakeStack;
@@ -434,8 +435,10 @@ describe("a person's linked accounts", () => {
     }
   });
 
-  it("reads HTTPS photoUrl from listAccounts and lookupAccount, and strips non-HTTPS URLs", async () => {
-    const PEEL_PHOTO = "https://memes.example/public/ada-avatar.jpg";
+  it("reads allowlisted HTTPS photoUrl from listAccounts and lookupAccount, strips disallowed/non-HTTPS URLs, and honors STADEUM_PHOTO_HOSTS", async () => {
+    const PEEL_PHOTO = "https://memes.sphinx.chat/public/ada-avatar.jpg";
+    const STADEUM_PHOTO = "https://memes.stadeum.ai/public/ada-avatar.jpg";
+    const NESTED_STADEUM_PHOTO = "https://cdn.box.stadeum.ai/public/ada-avatar.jpg";
     const offer = await accountChallenge(ada.actor, "member");
     expect(await fake.peelLink(offer.challenge, KEY_A, "Ada’s phone", PEEL_PHOTO)).toBe(200);
 
@@ -458,8 +461,34 @@ describe("a person's linked accounts", () => {
       at: expect.any(Number),
     });
 
-    // Non-HTTPS URLs returned by Strut are stripped rather than passed through.
-    for (const bad of ["http://insecure.example/a.jpg", "javascript:alert(1)", "data:image/png;base64,abc", "not-a-url", `https://memes.example/${"a".repeat(2040)}`]) {
+    // Subdomains of *.stadeum.ai are allowed.
+    for (const ok of [STADEUM_PHOTO, NESTED_STADEUM_PHOTO]) {
+      const entry = fake.state.accounts.get(`sphinx:${KEY_A}`)!;
+      entry.link = { ...entry.link, photoUrl: ok };
+
+      const listed = await listAccounts(ada.actor);
+      expect(Array.isArray(listed) && listed[0]?.photoUrl).toBe(ok);
+
+      const looked = await lookupAccount(`sphinx:${KEY_A}`);
+      expect(looked !== "unsupported" && looked.linked && looked.photoUrl).toBe(ok);
+    }
+
+    // Non-HTTPS, arbitrary external HTTPS hosts, bare apex, and suffix-spoofing hosts are stripped.
+    for (const bad of [
+      "http://memes.sphinx.chat/a.jpg",
+      "javascript:alert(1)",
+      "data:image/png;base64,abc",
+      "not-a-url",
+      `https://memes.sphinx.chat/${"a".repeat(2040)}`,
+      "https://evil.example/a.jpg",
+      "https://lh3.googleusercontent.com/a/ada",
+      "https://stadeum.ai/a.jpg",
+      "https://evilstadeum.ai/a.jpg",
+      "https://stadeum.ai.evil.example/a.jpg",
+      "https://evilmemes.sphinx.chat/a.jpg",
+      "https://sub.memes.sphinx.chat/a.jpg",
+      "https://user:pass@memes.sphinx.chat/a.jpg",
+    ]) {
       const entry = fake.state.accounts.get(`sphinx:${KEY_A}`)!;
       entry.link = { ...entry.link, photoUrl: bad };
 
@@ -470,7 +499,16 @@ describe("a person's linked accounts", () => {
       expect(looked !== "unsupported" && looked.linked && looked.photoUrl).toBeUndefined();
     }
 
-    expect(validHttpsUrl(PEEL_PHOTO)).toBe(PEEL_PHOTO);
+    // STADEUM_PHOTO_HOSTS extends the allowlist with exact hosts and *.domain patterns.
+    process.env.STADEUM_PHOTO_HOSTS = "cdn.acme.example, *.assets.acme.example";
+    expect(validPeelPhotoUrl("https://cdn.acme.example/u/1.jpg")).toBe("https://cdn.acme.example/u/1.jpg");
+    expect(validPeelPhotoUrl("https://img.assets.acme.example/u/1.jpg")).toBe("https://img.assets.acme.example/u/1.jpg");
+    expect(validPeelPhotoUrl("https://evilassets.acme.example/u/1.jpg")).toBeUndefined();
+    expect(validPeelPhotoUrl("https://assets.acme.example/u/1.jpg")).toBeUndefined();
+    expect(validPeelPhotoUrl("https://other.example/u/1.jpg")).toBeUndefined();
+
+    // General validHttpsUrl remains host-agnostic (used for OAuth provider fallback photos).
+    expect(validHttpsUrl("https://lh3.googleusercontent.com/a/ada")).toBe("https://lh3.googleusercontent.com/a/ada");
     expect(validHttpsUrl("http://insecure.example/a.jpg")).toBeUndefined();
     expect(validHttpsUrl("javascript:alert(1)")).toBeUndefined();
     expect(validHttpsUrl(null)).toBeUndefined();

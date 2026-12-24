@@ -6,7 +6,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { PATH_HEADER, signInHref } from "@/lib/next-path";
 import { isAdmin } from "@/lib/roles";
-import { listAccounts, validHttpsUrl } from "@/lib/strut/client";
+import { listAccounts, validHttpsUrl, validPeelPhotoUrl } from "@/lib/strut/client";
 
 async function findSessionUser(session: { user?: { id?: string | null; email?: string | null } } | null): Promise<User | null> {
   const id = session?.user?.id;
@@ -27,17 +27,18 @@ async function authenticate(): Promise<{ user: User; providerImage: string | nul
 
 /**
  * Resolves the member's profile picture URL: a synced Peel `photoUrl` from
- * Strut takes precedence over the OAuth provider's `session.user.image`,
- * falling back to `providerImage` (or `null` for initials) when no synced
- * Peel photo is set or if Strut is unavailable. Non-HTTPS URLs are ignored.
+ * Strut (HTTPS on an allowed host) takes precedence over the OAuth provider's
+ * `session.user.image` (general HTTPS), falling back to `providerImage` (or
+ * `null` for initials) when no allowed Peel photo is set or if Strut is
+ * unavailable. Non-HTTPS URLs are ignored.
  */
 export async function resolveMemberAvatar(actor: string, providerImage?: string | null): Promise<string | null> {
   const fallback = validHttpsUrl(providerImage) ?? null;
   try {
     const accounts = await listAccounts(actor);
     if (Array.isArray(accounts)) {
-      const peelPhoto = accounts.find((a) => a.kind === "sphinx" && validHttpsUrl(a.photoUrl))?.photoUrl;
-      const valid = validHttpsUrl(peelPhoto);
+      const peelPhoto = accounts.find((a) => a.kind === "sphinx" && validPeelPhotoUrl(a.photoUrl))?.photoUrl;
+      const valid = validPeelPhotoUrl(peelPhoto);
       if (valid) return valid;
     }
   } catch {
