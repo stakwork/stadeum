@@ -1611,6 +1611,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         ...(entry.role === "admin" ? { role: "admin" } : {}),
         ...(entry.link.name ? { name: entry.link.name } : {}),
         ...(entry.link.address ? { address: entry.link.address } : {}),
+        ...(entry.link.photoUrl ? { photoUrl: entry.link.photoUrl } : {}),
         at: entry.link.at,
       });
     }
@@ -1646,6 +1647,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         key: mSphinx[1]!,
         ...(body.name !== undefined ? (typeof body.name === "string" && body.name ? { name: body.name } : {}) : held?.link.name ? { name: held.link.name } : {}),
         ...(body.address !== undefined ? (typeof body.address === "string" && body.address ? { address: body.address } : {}) : held?.link.address ? { address: held.link.address } : {}),
+        ...(held?.link.photoUrl ? { photoUrl: held.link.photoUrl } : {}),
         at: Date.now(),
       };
       state.accounts.set(rawAccount, { actor, ...(role === "admin" ? { role: "admin" } : {}), link });
@@ -1700,6 +1702,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
         key,
         ...(typeof body.name === "string" && body.name ? { name: body.name.slice(0, 80) } : {}),
         ...(typeof body.address === "string" && body.address ? { address: body.address } : {}),
+        ...(typeof body.photoUrl === "string" && body.photoUrl ? { photoUrl: body.photoUrl } : {}),
         at: Date.now(),
       },
     });
@@ -3002,12 +3005,18 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     adminPass,
     publish,
     /** What Peel does once the person said yes: post a challenge strut minted, with its key (no signature is checked). Answers the status. */
-    peelLink: async (challenge: string, key: string, name?: string) =>
+    peelLink: async (challenge: string, key: string, name?: string, photoUrl?: string) =>
       (
         await fetch(`${base}/strut/people/link`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ challenge, key, sig: "00".repeat(65), ...(name ? { name } : {}) }),
+          body: JSON.stringify({
+            challenge,
+            key,
+            sig: "00".repeat(65),
+            ...(name ? { name } : {}),
+            ...(photoUrl ? { photoUrl } : {}),
+          }),
         })
       ).status,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { PATH_HEADER, signInHref } from "@/lib/next-path";
 import { isAdmin } from "@/lib/roles";
+import { listAccounts, validHttpsUrl } from "@/lib/strut/client";
 
 async function findSessionUser(session: { user?: { id?: string | null; email?: string | null } } | null): Promise<User | null> {
   const id = session?.user?.id;
@@ -17,17 +18,44 @@ async function findSessionUser(session: { user?: { id?: string | null; email?: s
   return email ? db.user.findUnique({ where: { email } }) : null;
 }
 
-/** The signed-in person, fresh from the DB, with their provider avatar URL if any; redirects to /signin when signed out. */
-export async function requireSession(): Promise<{ user: User; image: string | null }> {
+async function authenticate(): Promise<{ user: User; providerImage: string | null }> {
   const session = await auth();
   const user = await findSessionUser(session);
   if (!user) redirect(signInHref(await askedFor()));
-  return { user, image: session?.user?.image ?? null };
+  return { user, providerImage: session?.user?.image ?? null };
+}
+
+/**
+ * Resolves the member's profile picture URL: a synced Peel `photoUrl` from
+ * Strut takes precedence over the OAuth provider's `session.user.image`,
+ * falling back to `providerImage` (or `null` for initials) when no synced
+ * Peel photo is set or if Strut is unavailable. Non-HTTPS URLs are ignored.
+ */
+export async function resolveMemberAvatar(actor: string, providerImage?: string | null): Promise<string | null> {
+  const fallback = validHttpsUrl(providerImage) ?? null;
+  try {
+    const accounts = await listAccounts(actor);
+    if (Array.isArray(accounts)) {
+      const peelPhoto = accounts.find((a) => a.kind === "sphinx" && validHttpsUrl(a.photoUrl))?.photoUrl;
+      const valid = validHttpsUrl(peelPhoto);
+      if (valid) return valid;
+    }
+  } catch {
+    // Strut unavailable: fall back to the provider photo or initials.
+  }
+  return fallback;
+}
+
+/** The signed-in person, fresh from the DB, with their resolved avatar URL (synced Peel photo first, then provider photo); redirects to /signin when signed out. */
+export async function requireSession(): Promise<{ user: User; image: string | null }> {
+  const { user, providerImage } = await authenticate();
+  const image = await resolveMemberAvatar(user.actor, providerImage);
+  return { user, image };
 }
 
 /** The signed-in person, fresh from the DB, or a redirect to /signin, which comes back to this page. */
 export async function requireUser(): Promise<User> {
-  return (await requireSession()).user;
+  return (await authenticate()).user;
 }
 
 /** The page this request is for, as the middleware saw it; null outside a page's request (a test, an action). */
