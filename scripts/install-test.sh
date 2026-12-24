@@ -291,6 +291,36 @@ cmp -s <(without CONNECT_SERVICE_SECRET "$WORK/before.env") <(without CONNECT_SE
 cp "$WORK/no-service.env" "$WORK/before.env"
 echo "ok - a host's connect service is added, kept, and the box's secret there rotated"
 
+# 10c. With a connect service, Google's sign-in client needs no secret here:
+# none is asked for, and .env keeps it blank. One .env has stays, and one
+# given is taken. With no service, or none of the box's own there, an ID
+# without its secret stops the install.
+cp "$WORK/no-service.env" "$WORK/kept-before.env"
+sed 's/^AUTH_GOOGLE_SECRET=.*/AUTH_GOOGLE_SECRET=/' "$WORK/no-service.env" >"$WORK/before.env"
+if rerun signin-nosecret.env; then fail "a Google sign-in client with neither a secret nor a connect service"; fi
+grep -q 'AUTH_GOOGLE_SECRET is not set' "$WORK/out" || fail "a Google sign-in client without its secret says so"
+if rerun signin-half.env "${SERVICE[@]:0:2}"; then fail "a Google sign-in through a connect service without the box's secret there"; fi
+rerun signin.env "${SERVICE[@]}" || fail "a Google sign-in through the connect service"
+grep -qx 'Google sign-in goes through https://connect.example.com' "$WORK/out" || fail "a Google sign-in through the connect service says so"
+grep -qx 'AUTH_GOOGLE_SECRET=' "$WORK/signin.env" || fail "a Google sign-in through the connect service left no blank secret"
+cmp -s "$WORK/before.env" <(without CONNECT_SERVICE_URL CONNECT_SERVICE_ID CONNECT_SERVICE_SECRET "$WORK/signin.env") ||
+  fail "a Google sign-in through the connect service changed another value"
+cp "$WORK/signin.env" "$WORK/before.env"
+rerun signin-again.env STADEUM_AUTH_GOOGLE_ID=222-new.apps.googleusercontent.com STADEUM_REPLACE=AUTH_GOOGLE_ID || fail "a re-run of a Google sign-in through the connect service"
+grep -qx 'AUTH_GOOGLE_SECRET=' "$WORK/signin-again.env" || fail "a re-run gave a Google sign-in through the connect service a secret"
+rerun signin-back.env STADEUM_AUTH_GOOGLE_SECRET=GOCSPX-back STADEUM_REPLACE=AUTH_GOOGLE_SECRET || fail "a Google sign-in given its secret back"
+grep -qx 'AUTH_GOOGLE_SECRET=GOCSPX-back' "$WORK/signin-back.env" || fail "a Google sign-in's secret, given back, was not written"
+if grep -q 'GOCSPX-back\|goes through' "$WORK/out"; then fail "a secret given back was printed, or not used"; fi
+grep -vE '^AUTH_(GOOGLE|MICROSOFT)' "$WORK/kept-before.env" >"$WORK/before.env"
+rerun signin-new.env STADEUM_AUTH_GOOGLE_ID=222-new.apps.googleusercontent.com "${SERVICE[@]}" || fail "a first Google sign-in through the connect service"
+grep -qxF AUTH_GOOGLE_ID=222-new.apps.googleusercontent.com "$WORK/signin-new.env" || fail "a first Google sign-in through the connect service has no client"
+if grep -q '^AUTH_GOOGLE_SECRET=.' "$WORK/signin-new.env"; then fail "a first Google sign-in through the connect service has a secret"; fi
+if rerun signin-ms.env STADEUM_AUTH_MICROSOFT_ENTRA_ID_ID=00000000-0000-0000-0000-000000000002 "${SERVICE[@]}"; then fail "Microsoft's client without its secret, beside a connect service"; fi
+cp "$WORK/kept-before.env" "$WORK/before.env"
+rerun signin-kept.env "${SERVICE[@]}" || fail "a connect service beside a Google sign-in secret"
+grep -qx 'AUTH_GOOGLE_SECRET=GOCSPX-old' "$WORK/signin-kept.env" || fail "a connect service took a Google sign-in secret away"
+echo "ok - Google sign-in needs no secret here with a connect service, and one with none"
+
 # 11. init-env.sh makes CONNECT_TOKEN, the secret strut and stadeum-ui
 # share, and keeps one already set.
 printf 'CONNECT_TOKEN=\n' >"$WORK/init.env"

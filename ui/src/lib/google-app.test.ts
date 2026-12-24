@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "@/lib/db";
 import {
   gmailClient,
+  googleAnswers,
   googleApp,
   parseReturnUrl,
   readInput,
@@ -133,6 +134,58 @@ describe("which Google app signs people in", () => {
     await db.googleApp.update({ where: { id: "org" }, data: { triedAt: new Date() } });
     await removeGoogleApp();
     expect((await signInGoogle())?.clientId).toBe("host.apps.googleusercontent.com");
+  });
+});
+
+describe("sign-in through a host's connect service", () => {
+  const service = { url: "https://connect.example.com", id: "cabal", secret: "its-secret" };
+  beforeEach(() => {
+    Object.assign(process.env, { CONNECT_SERVICE_URL: `${service.url}/`, CONNECT_SERVICE_ID: service.id, CONNECT_SERVICE_SECRET: service.secret, AUTH_GOOGLE_SECRET: "" });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is how the host's app is used when this box has no secret for it, and never through the bounce", async () => {
+    expect(await signInGoogle()).toEqual({ clientId: "host.apps.googleusercontent.com", service });
+  });
+
+  it("is not used while the box has the secret, nor without all of the service's settings, nor without a client", async () => {
+    process.env.AUTH_GOOGLE_SECRET = "GOCSPX-host";
+    expect(await signInGoogle()).toEqual({ clientId: "host.apps.googleusercontent.com", clientSecret: "GOCSPX-host", redirectProxyUrl: "https://auth.example.com/api/auth" });
+    process.env.AUTH_GOOGLE_SECRET = "";
+    process.env.CONNECT_SERVICE_SECRET = "";
+    expect((await signInGoogle())?.service).toBeUndefined();
+    process.env.CONNECT_SERVICE_SECRET = service.secret;
+    delete process.env.AUTH_GOOGLE_ID;
+    expect(await signInGoogle()).toBeUndefined();
+  });
+
+  it("gives way to the box's own app, in use or being tried", async () => {
+    await saveGoogleApp(app);
+    expect((await signInGoogle())?.service).toEqual(service);
+    const own = { clientId: app.clientId, clientSecret: "GOCSPX-cabal", redirectProxyUrl: "https://oauth.cabal.test/api/auth" };
+    expect(await signInGoogle(true)).toEqual({ ...own, trying: true });
+    await db.googleApp.update({ where: { id: "org" }, data: { triedAt: new Date() } });
+    expect(await signInGoogle()).toEqual(own);
+  });
+
+  it("can start only while the service answers; any other sign-in with Google always can", async () => {
+    const asked: string[] = [];
+    let answer = () => new Response("{}");
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(url), answer()));
+    expect(await googleAnswers()).toBe(true);
+    expect(asked).toEqual(["https://connect.example.com/health"]);
+    answer = () => new Response("{}", { status: 503 });
+    expect(await googleAnswers()).toBe(false);
+    answer = () => { throw new TypeError("fetch failed"); };
+    expect(await googleAnswers()).toBe(false);
+    asked.length = 0;
+    process.env.AUTH_GOOGLE_SECRET = "GOCSPX-host";
+    expect(await googleAnswers()).toBe(true);
+    await saveGoogleApp(app);
+    await db.googleApp.update({ where: { id: "org" }, data: { triedAt: new Date() } });
+    process.env.AUTH_GOOGLE_SECRET = "";
+    expect(await googleAnswers()).toBe(true);
+    expect(asked).toEqual([]);
   });
 });
 

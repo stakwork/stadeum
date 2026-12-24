@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // next-auth's entry imports next/server, which vitest's node env cannot resolve; only the provider list is under test.
 vi.mock("next-auth", () => ({
   default: () => ({ handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }),
+  AuthError: class extends Error {},
   CredentialsSignin: class extends Error {
     code = "credentials";
   },
+  customFetch: Symbol("custom-fetch"),
 }));
 
 const checkPassword = vi.fn();
@@ -37,6 +39,13 @@ describe("providers", () => {
     expect(own?.options).toMatchObject({ clientId: "own.apps.googleusercontent.com", redirectProxyUrl: "https://oauth.acme.test/api/auth" });
     expect(googleIn(providers({ clientId: "direct", clientSecret: "s" }))?.options?.redirectProxyUrl).toBeUndefined();
     expect(googleIn(providers())).toBeUndefined();
+  });
+
+  it("has one Google, a host's service in the client's place, and every other way in as before", () => {
+    const ids = (list: ReturnType<typeof providers>) => list.map((p) => { const { id, options } = p as { id?: string; options?: { id?: string } }; return options?.id ?? id; });
+    const through = providers({ clientId: "id", service: { url: "https://connect.example.com", id: "b1", secret: "s" } });
+    expect(ids(through)).toEqual(ids(providers({ clientId: "id", clientSecret: "secret" })));
+    expect(googleIn(through)).toMatchObject({ clientId: "b1", clientSecret: "s", token: "https://connect.example.com/signin/token" });
   });
 });
 

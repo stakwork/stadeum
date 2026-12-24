@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { isAdmin } from "@/lib/roles";
 import { bounceOptions } from "@/lib/signin-bounce";
+import type { Service } from "@/lib/signin-service";
 
 /**
  * The box's own Google app (docs/stack-spec.md, "The box's own Google app"):
@@ -74,6 +75,8 @@ export const redirectUris = (app: Pick<GoogleApp, "returnUrl">) => ({
 export interface SignInGoogle {
   clientId: string;
   clientSecret?: string;
+  /** A host's connect service, which holds the client's secret in this box's place (lib/signin-service.ts). */
+  service?: Service;
   /** Auth.js's: the redirect URI's base, when it isn't this box (lib/signin-bounce.ts). */
   redirectProxyUrl?: string;
   /** The box's own app, not yet signed in with by an admin: this browser is trying it. */
@@ -83,8 +86,8 @@ export interface SignInGoogle {
 /**
  * The Google app people sign in with here: the box's own once an admin has
  * signed in with it, or for a browser trying it; else the host's
- * (`AUTH_GOOGLE_*`, through the bounce when the box has one). None: no Google
- * sign-in.
+ * (`AUTH_GOOGLE_*`): through a connect service when `.env` has no secret for
+ * it, else through the bounce when the box has one. None: no Google sign-in.
  */
 export async function signInGoogle(trying = false): Promise<SignInGoogle | undefined> {
   const own = await googleApp();
@@ -97,7 +100,20 @@ export async function signInGoogle(trying = false): Promise<SignInGoogle | undef
     };
   }
   const host = env.google();
-  return host ? { ...host, ...bounceOptions() } : undefined;
+  if (!host) return undefined;
+  const service = host.clientSecret ? undefined : env.connectService();
+  return service ? { clientId: host.clientId, service } : { ...host, ...bounceOptions() };
+}
+
+/** Whether a sign-in with Google can start: not while the service it goes through isn't answering, which would leave the person on a page that never comes. */
+export async function googleAnswers(): Promise<boolean> {
+  const service = (await signInGoogle(await tryingHere()))?.service;
+  if (!service) return true;
+  try {
+    return (await fetch(`${service.url}/health`, { signal: AbortSignal.timeout(5_000) })).ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether this request's browser is trying the box's own app. Outside a request, no. */
