@@ -718,7 +718,9 @@ strut calls and what calls it:
   `GET /packages/subscriptions`, `PUT /packages/subscriptions/:id` with
   the admin as `x-strut-actor`, `POST /packages/subscriptions/:id/sync`,
   `DELETE /packages/subscriptions/:id?uninstall=1`,
-  `GET /secrets` (names) and `PUT /secrets/:name`.
+  `GET /secrets` (names) and `PUT /secrets/:name`; and `GET /automations`
+  with `PUT /workflows/:name/owner` (who pays for strut's own schedules,
+  below).
 - `MOTHERSHIP_MINT=${MOTHERSHIP_MINT:-v2}`: the format of the delegations
   it mints, `v2` or `baklava` (`docs/mothership-spec.md`, g).
 - **Removing a person ends their model access** (`removeMember`,
@@ -730,6 +732,20 @@ strut calls and what calls it:
   and the row goes once the gateway has done both; until then stadeum-ui
   tries again each minute. Invited again, the person has a new actor, which
   the cutoff doesn't name.
+- **The box's owner pays for what strut runs on its own schedule**
+  (`ui/src/lib/strut-schedules.ts`). Strut runs some work with nobody
+  asking: the dream, which each hour tends the organization's memory from
+  what people said and what happened, and calls no model when nothing is
+  new. Strut runs a schedule as its workflow's owner, on their delegation,
+  and its own workflows have none, so with
+  `STRUT_MOTHERSHIP_REQUIRED=1` they would launch nothing. Each hour, and a
+  minute after start, stadeum-ui gives each one that is on and has nobody
+  to pay the admin who has been here longest, the first admin on most
+  boxes. One whose owner was removed here goes to them too. An owner who is
+  still a person here is kept, so another admin can be given it with
+  `PUT /workflows/:name/owner`. Stadeum names no workflow: strut marks its
+  own schedules (`setBy`), and a strut from before that mark has none to
+  pay for. A package's schedule, and one a person made, are not touched.
 - **Sign-in comes back.** A signed-out visitor is sent to
   `/signin?next=<the page, query and all>` and lands there after signing
   in. The middleware (`ui/src/middleware.ts`) hands each page its own

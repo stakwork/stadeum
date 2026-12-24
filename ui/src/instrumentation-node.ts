@@ -9,6 +9,7 @@ import { applyGivenBackup } from "@/lib/ops/store";
 import { namePublisher } from "@/lib/publisher-name";
 import { applyLimits } from "@/lib/spend/limits";
 import { renewLinks } from "@/lib/stadeums";
+import { payForStrutSchedules } from "@/lib/strut-schedules";
 
 /**
  * Background upkeep, a minute after start and every six hours:
@@ -35,7 +36,10 @@ import { renewLinks } from "@/lib/stadeums";
  *   quarter of an hour, while strut doesn't answer: a new box's strut may
  *   still be starting.
  * And every hour, the tokens this box holds on other Stadeums, which last
- * a day, renewed with half their life left (lib/stadeums.ts).
+ * a day, renewed with half their life left (lib/stadeums.ts), and what
+ * strut runs on its own schedule put on the box's owner's budget, when it
+ * has nobody to pay for it (lib/strut-schedules.ts): hourly, as an update
+ * of strut can bring one at any time and a new box has no admin yet.
  * And every minute, each removed person's model access the gateway has yet
  * to end, because it was down then (lib/mothership/revoke.ts).
  * `STADEUM_RENEWAL=0` turns it off.
@@ -71,6 +75,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     setTimeout(() => void settleRevocations().catch(warn("ending removed people's model access")).then(revocations), RECHECK_MS).unref?.();
   };
   const links = () => renewLinks().catch(warn("links to other Stadeums"));
+  const schedules = () => payForStrutSchedules().catch(warn("who pays for strut's schedules"));
   const first = () => {
     recheck("given federation", recheckGivenFederation);
     recheck("publisher name", namePublisher);
@@ -78,7 +83,8 @@ if (process.env.STADEUM_RENEWAL !== "0") {
   };
   void bootstrapAdminPeel().catch(warn("initial Peel admin"));
   revocations();
-  setTimeout(() => tick().then(links).then(first), 60_000).unref?.();
+  setTimeout(() => tick().then(links).then(schedules).then(first), 60_000).unref?.();
   setInterval(tick, EVERY_MS).unref?.();
   setInterval(links, HOUR_MS).unref?.();
+  setInterval(schedules, HOUR_MS).unref?.();
 }

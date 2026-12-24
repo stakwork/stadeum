@@ -32,6 +32,8 @@
  *               token; a box's token or none, and people's own under
  *               /peers/:id/people/:actor) and /peers/tokens (a person
  *               token, kept to check),
+ *               /automations and /workflows/:name/owner (what strut runs
+ *               on a schedule, and whom it bills),
  *               /people/accounts (a person's linked accounts, a link
  *               challenge, removing one) and /people/link, which takes
  *               its own challenge with any key: the signature Peel would
@@ -505,6 +507,10 @@ export interface FakeState {
   pullConflict: string[] | null;
   /** Each push a Commit made: the package, the branch, the message, who, and the pull request's number. */
   pushes: Array<{ package: string; branch: string; message: string; actor?: string; pr?: number }>;
+  /** `GET /automations`: what strut runs on a schedule. `setBy` is on the workflows strut ships alone. */
+  schedules: Array<{ workflow: string; enabled: boolean; setBy?: "strut" | "person"; package?: string }>;
+  /** Each workflow's owner, whom its schedules run as and bill (`PUT /workflows/:name/owner`). */
+  workflowOwners: Map<string, string>;
   /** `GET /publisher`: the box as a publisher; null before strut has a key (404). */
   publisher: FakePublisher | null;
   /** The box's own catalog, what its channels hold, and the pushes people's desktops sent it (`strut-pushes.ts`). */
@@ -767,6 +773,8 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     opened: [],
     pullConflict: null,
     pushes: [],
+    schedules: [],
+    workflowOwners: new Map(),
     publisher: null,
     team: freshTeam(),
     listingRecords: {},
@@ -1234,6 +1242,23 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     }
     if (path === "/packages" || path.startsWith("/packages/")) return packagesRoute(req, res, path, url, body);
     if (path === "/publisher" || path.startsWith("/publisher/")) return publisherRoute(req, res, path, body);
+    // Schedules: one with nobody to bill says so in the place of whom it runs as.
+    if (path === "/automations" && m === "GET") {
+      const automations = state.schedules.map((s) => {
+        const runsAs = state.workflowOwners.get(s.workflow);
+        return { id: `a-${s.workflow}`, name: s.workflow, ...s, ...(runsAs ? { runsAs } : { nobodyToRunAs: `nobody to run as: "${s.workflow}" has no owner` }) };
+      });
+      return send(res, 200, { automations });
+    }
+    const owned = path.match(/^\/workflows\/([^/]+)\/owner$/);
+    if (owned && m === "PUT") {
+      const workflow = decodeURIComponent(owned[1]!);
+      if (!state.schedules.some((s) => s.workflow === workflow)) return send(res, 404, { error: `unknown workflow: ${workflow}` });
+      const owner = typeof body?.owner === "string" ? body.owner.trim() : "";
+      if (owner) state.workflowOwners.set(workflow, owner);
+      else state.workflowOwners.delete(workflow);
+      return send(res, 200, { ok: true, workflow, owner: owner || null });
+    }
     const setting = path.match(/^\/secrets\/([A-Za-z_][A-Za-z0-9_]*)$/);
     if (setting && m === "PUT") {
       if (typeof body?.value !== "string" || !body.value) return send(res, 400, { error: "value (non-empty string) is required" });
