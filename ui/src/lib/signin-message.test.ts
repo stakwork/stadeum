@@ -35,6 +35,7 @@ describe("signInMessage", () => {
   });
   it("explains a failed check and other errors", () => {
     expect(signInMessage("SignInFailed").title).toBe("Something went wrong checking your access. Try again in a moment.");
+    expect(signInMessage("GoogleAway").title).toBe("Google sign-in isn't answering. Try again in a minute.");
     expect(signInMessage("NoEmail").notInvited).toBe(false);
     expect(signInMessage("Other").title).toBe("Sign-in didn't complete.");
   });

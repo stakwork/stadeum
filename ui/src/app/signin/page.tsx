@@ -7,6 +7,7 @@ import { AuthError, CredentialsSignin } from "next-auth";
 
 import { signIn, signInOptions } from "@/auth";
 import { env } from "@/lib/env";
+import { googleAnswers } from "@/lib/google-app";
 import { safeNext, signInHref } from "@/lib/next-path";
 import { passwordsInUse } from "@/lib/password";
 import { labelState } from "@/lib/signin-bounce";
@@ -22,6 +23,14 @@ export const metadata: Metadata = { title: "Sign in" };
 /** Where a sign-in lands: the page that sent the person here (each form's `next`), else home. */
 const landing = (form: FormData) => safeNext(form.get("next")) ?? "/";
 
+/** This page again, saying why, and still going to the page the person was going to. */
+function refused(error: string, form: FormData): never {
+  const query = new URLSearchParams({ error });
+  const next = safeNext(form.get("next"));
+  if (next && next !== "/") query.set("next", next);
+  redirect(`/signin?${query}`);
+}
+
 /**
  * The page offers only the providers set up here. One that is no longer set
  * up (the page was open, or the form was sent by hand) does nothing; the
@@ -34,16 +43,22 @@ async function microsoft(form: FormData) {
   redirect(labelState(await signIn("microsoft-entra-id", { redirectTo: landing(form), redirect: false })));
 }
 
+/** Google's sign-in, when it can start: else the page again, with why. */
+async function canAskGoogle(form: FormData) {
+  if (!(await signInOptions()).google) redirect(signInHref(form.get("next")));
+  if (!(await googleAnswers())) refused("GoogleAway", form);
+}
+
 async function google(form: FormData) {
   "use server";
-  if (!(await signInOptions()).google) redirect(signInHref(form.get("next")));
+  await canAskGoogle(form);
   redirect(labelState(await signIn("google", { redirectTo: landing(form), redirect: false })));
 }
 
 /** Clears what could keep a refused person stuck, then asks Google again, with its account picker. */
 async function otherAccount(form: FormData) {
   "use server";
-  if (!(await signInOptions()).google) redirect(signInHref(form.get("next")));
+  await canAskGoogle(form);
   const jar = await cookies();
   for (const { name } of jar.getAll()) {
     if (name === REJECTED_COOKIE || /^(__Secure-|__Host-)?authjs\./.test(name)) jar.delete(name);
@@ -64,11 +79,7 @@ async function password(form: FormData) {
     });
   } catch (err) {
     if (!(err instanceof AuthError)) throw err;
-    const refused = err instanceof CredentialsSignin;
-    const query = new URLSearchParams({ error: !refused ? "SignInFailed" : err.code === "too-many" ? "TooManyAttempts" : "WrongPassword" });
-    const next = safeNext(form.get("next"));
-    if (next && next !== "/") query.set("next", next);
-    redirect(`/signin?${query}`);
+    refused(!(err instanceof CredentialsSignin) ? "SignInFailed" : err.code === "too-many" ? "TooManyAttempts" : "WrongPassword", form);
   }
 }
 
@@ -81,10 +92,7 @@ async function peel(form: FormData) {
     });
   } catch (err) {
     if (!(err instanceof AuthError)) throw err;
-    const query = new URLSearchParams({ error: "SignInFailed" });
-    const next = safeNext(form.get("next"));
-    if (next && next !== "/") query.set("next", next);
-    redirect(`/signin?${query}`);
+    refused("SignInFailed", form);
   }
 }
 

@@ -19,6 +19,7 @@ export const REJECTED_COOKIE = "stadeum.signin.rejected";
 const generic: Record<string, string> = {
   NoEmail: "No verified email came back from the sign-in provider.",
   Configuration: "Sign-in isn't configured correctly.",
+  GoogleAway: "Google sign-in isn't answering. Try again in a minute.",
   SignInFailed: "Something went wrong checking your access. Try again in a moment.",
   WrongPassword: "That email or password isn't right.",
   TooManyAttempts: "Too many tries. Wait 15 minutes, then try again.",

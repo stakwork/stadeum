@@ -76,9 +76,11 @@ work on it. Read the rules before adding anything.
      GitHub's and Google's) are in `.env` and stadeum-ui's container alone,
      never strut's or a browser's: with one, a code becomes a token, and a
      refresh token a new one. A host's connect service can hold them in the
-     box's place: then the box has only an id and a secret of its own there
-     (`CONNECT_SERVICE_*`), in the same two places. The box's own Google
-     app, an admin's, is in stadeum-ui's database, its secret encrypted under
+     box's place, and the Google sign-in client's (`AUTH_GOOGLE_SECRET`):
+     then the box has only an id and a secret of its own there
+     (`CONNECT_SERVICE_*`), in the same two places, and checks Google's
+     word for who signed in itself (`ui/src/lib/signin-service.ts`). The box's
+     own Google app, an admin's, is in stadeum-ui's database, its secret encrypted under
      `STADEUM_ENCRYPTION_KEY`, where no host's answers reach it. Strut asks the seam for a refreshed token
      with `CONNECT_TOKEN`, which the two share, on the box's network alone.
    - strut's container shares a network with what it calls and what calls

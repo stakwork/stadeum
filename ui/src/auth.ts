@@ -11,6 +11,7 @@ import { redeemPeelTicket } from "@/lib/peel";
 import { bounceOptions } from "@/lib/signin-bounce";
 import { checkSignIn } from "@/lib/signin-check";
 import { maskEmail } from "@/lib/signin-message";
+import { googleThrough } from "@/lib/signin-service";
 
 /**
  * Sign-in: Microsoft Entra ID and Google when configured, an email and the
@@ -22,7 +23,8 @@ import { maskEmail } from "@/lib/signin-message";
  *
  * The config is made for each request: Google's app is the box's own when an
  * admin set one and signed in with it, which the database says
- * (lib/google-app.ts), else the host's from `.env`.
+ * (lib/google-app.ts), else the host's from `.env`, whose secret a host's
+ * connect service can hold (lib/signin-service.ts).
  */
 
 /** Past the attempt limit. Its code reaches the sign-in page, which says to wait (lib/signin-message.ts). */
@@ -38,7 +40,8 @@ export function providers(google?: SignInGoogle): Provider[] {
   const list: Provider[] = [];
   const entra = env.entra();
   if (entra) list.push(MicrosoftEntraID({ ...entra, ...bounceOptions() }));
-  if (google) {
+  if (google?.service) list.push(googleThrough(google.service, google.clientId));
+  else if (google) {
     const { clientId, clientSecret, redirectProxyUrl } = google;
     list.push(Google({ clientId, clientSecret, ...(redirectProxyUrl ? { redirectProxyUrl } : {}), authorization: { params: { prompt: "select_account" } } }));
   }

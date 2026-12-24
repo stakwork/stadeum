@@ -850,6 +850,36 @@ strut calls and what calls it:
   - Not Auth.js's own redirect proxy (`AUTH_REDIRECT_PROXY_URL`): its
     proxy decrypts the state, so every box would share one `AUTH_SECRET`,
     and any box could forge another's sessions.
+- **Google sign-in through a host's service** (`ui/src/lib/signin-service.ts`).
+  A host's connect service ("Through a host's service", below) can hold the
+  Google sign-in client's secret in the box's place. There is no setting of
+  its own: sign-in goes through the service when `.env` has `AUTH_GOOGLE_ID`,
+  a blank `AUTH_GOOGLE_SECRET` and all three `CONNECT_SERVICE_*`. With a
+  secret, the box asks Google itself, as before. `install.sh` takes an ID
+  with no secret only when there is a service.
+  - It is OAuth 2 again, with the box's id and secret at the service as the
+    client, PKCE (S256) and a state. The box sends the person to
+    `<url>/signin/o/oauth2/v2/auth`. The service sends them on to Google
+    with its own callback, `<url>/api/signin/google/callback`, the one
+    redirect URI the client lists for every box, and then back to
+    `https://<box>/api/auth/callback/google`, the address it holds for that
+    id. The box trades the code it gets at `<url>/signin/token`, and gets
+    Google's ID token and nothing else: `{ id_token }`.
+  - **The box checks the token itself**, and takes nobody's word for who
+    signed in: Google's signature, against Google's published keys (RS256
+    alone); the issuer; `aud`, which must be `AUTH_GOOGLE_ID`; that it hasn't
+    run out; and `nonce`, which must be the PKCE challenge of the sign-in
+    this box began. So the service sends Google the challenge as the nonce.
+    `email_verified` is held to as ever. Auth.js doesn't check the signature
+    on a token it is handed over TLS, so this isn't left to it.
+  - It is still Auth.js's `google` provider, with the same account id
+    (Google's `sub`) and callback, so nobody is a second person, and
+    sessions go on.
+  - The box asks `<url>/health` before it sends anyone there. When that
+    fails, the sign-in page says that Google sign-in isn't answering, and
+    the other ways in work as ever.
+  - The box's own Google app still comes first, and never goes through the
+    service. Neither does Microsoft.
 - **The box's own Google app** (`ui/src/lib/google-app.ts`, the Google
   page under Members). An admin gives the box a Google OAuth client of the
   org's own, for sign-in, Gmail or both, in place of the host's
@@ -994,7 +1024,8 @@ strut calls and what calls it:
     (`CONNECT_SERVICE_ID`, `_SECRET`; stadeum-ui's alone, as a client
     secret is). With all three, GitHub and Google both go through it, in
     place of `.env`'s two clients; the box's own Google app still comes
-    first. With any of them blank it isn't used.
+    first. With any of them blank it isn't used. Google sign-in can go
+    through it too ("Google sign-in through a host's service", above).
     - To the box the service is the provider: OAuth 2 with the provider's
       own paths, under `<url>/github` and `<url>/google`, and the box's id
       and secret as the client. Only two things are more than the provider

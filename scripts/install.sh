@@ -75,7 +75,8 @@
 #                             to STADEUM_HOST, whose three names keep
 #                             answering here; docs/stack-spec.md, "A box's
 #                             old name")
-#   STADEUM_AUTH_GOOGLE_ID, STADEUM_AUTH_GOOGLE_SECRET
+#   STADEUM_AUTH_GOOGLE_ID, STADEUM_AUTH_GOOGLE_SECRET (no secret with a
+#                             connect service, below, which holds it)
 #   STADEUM_AUTH_MICROSOFT_ENTRA_ID_ID, STADEUM_AUTH_MICROSOFT_ENTRA_ID_SECRET,
 #   STADEUM_AUTH_MICROSOFT_ENTRA_ID_ISSUER (the issuer URL, or the tenant ID)
 #   STADEUM_SIGNIN_BOUNCE (optional, never asked: https://<bounce>, the one
@@ -115,7 +116,9 @@
 #                             two clients above, a host's connect service,
 #                             which keeps their secrets, and the box's own
 #                             id and secret there; docs/stack-spec.md,
-#                             "Through a host's service")
+#                             "Through a host's service". Google sign-in
+#                             goes through it too when no
+#                             STADEUM_AUTH_GOOGLE_SECRET is given)
 #   STADEUM_LIVEKIT_API_KEY, STADEUM_LIVEKIT_API_SECRET (optional: calls stay
 #                             off without them; STADEUM_LIVEKIT_URL for a
 #                             LiveKit server other than the central one)
@@ -623,8 +626,15 @@ signin_help() {
   say "             then Certificates & secrets → New client secret"
 }
 
+# Whether Google sign-in goes through a host's connect service: there is one,
+# and the box has no secret for its Google client, nor is it given one.
+google_through_service() {
+  [ -n "$(env_get CONNECT_SERVICE_URL)" ] && [ -z "$(env_get AUTH_GOOGLE_SECRET)${STADEUM_AUTH_GOOGLE_SECRET:-}" ]
+}
+
 # provider NAME CHECK ID SECRET [ISSUER]: its client, asked when nothing can
-# sign in yet, the first time, or when the environment names one.
+# sign in yet, the first time, or when the environment names one. Google's
+# secret isn't asked when a connect service holds it.
 provider() {
   local name=$1 check=$2 id=$3 secret=$4 issuer=${5:-} var=STADEUM_$3
   if [ -z "$(env_get "$id")" ]; then
@@ -633,6 +643,10 @@ provider() {
   fi
   setting "$id" "$name client ID" "$check"
   [ -n "$(env_get "$id")" ] || return 0
+  if [ "$name" = Google ] && google_through_service; then
+    say "Google sign-in goes through $(env_get CONNECT_SERVICE_URL)"
+    return 0
+  fi
   setting "$secret" "$name client secret" given secret
   [ -z "$issuer" ] || setting "$issuer" "Microsoft Directory (tenant) ID" check_issuer
 }
@@ -648,6 +662,14 @@ configure() {
   [ -z "${STADEUM_OLD_HOST:-}" ] || setting OLD_HOST "The box's old domain name" check_old_host
   setting ACME_EMAIL "Email for Let's Encrypt" check_email
   [ -z "${STADEUM_SIGNIN_BOUNCE:-}" ] || setting STADEUM_SIGNIN_BOUNCE "Sign-in bounce" check_bounce
+  # A host's connect service, taken only when given, with the box's own id
+  # and secret there: in place of the connect seam's two clients (below), and
+  # of the Google sign-in client's secret, so before it is asked for.
+  [ -z "${STADEUM_CONNECT_SERVICE_URL:-}" ] || setting CONNECT_SERVICE_URL "Connect service" check_connect_service_url
+  if [ -n "$(env_get CONNECT_SERVICE_URL)" ]; then
+    setting CONNECT_SERVICE_ID "Connect service ID" check_connect_service_id
+    setting CONNECT_SERVICE_SECRET "Connect service secret" given secret
+  fi
   while :; do
     provider Google check_google_id AUTH_GOOGLE_ID AUTH_GOOGLE_SECRET
     provider Microsoft check_microsoft_id AUTH_MICROSOFT_ENTRA_ID_ID AUTH_MICROSOFT_ENTRA_ID_SECRET AUTH_MICROSOFT_ENTRA_ID_ISSUER
@@ -693,13 +715,6 @@ configure() {
   # its client ID.
   [ -z "${STADEUM_CONNECT_GOOGLE_CLIENT_ID:-}" ] || setting CONNECT_GOOGLE_CLIENT_ID "Google connect client ID" check_google_id
   [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || setting CONNECT_GOOGLE_CLIENT_SECRET "Google connect client secret" given secret
-  # In place of both, a host's connect service, taken only when given, with
-  # the box's own id and secret there.
-  [ -z "${STADEUM_CONNECT_SERVICE_URL:-}" ] || setting CONNECT_SERVICE_URL "Connect service" check_connect_service_url
-  if [ -n "$(env_get CONNECT_SERVICE_URL)" ]; then
-    setting CONNECT_SERVICE_ID "Connect service ID" check_connect_service_id
-    setting CONNECT_SERVICE_SECRET "Connect service secret" given secret
-  fi
   check_replaced
 }
 
@@ -966,9 +981,9 @@ finish() {
   else
     say "  Register the sign-in redirect URLs, in each provider's OAuth client:"
   fi
-  say "    Google     $(callback_base)/api/auth/callback/google"
-  say "    Microsoft  $(callback_base)/api/auth/callback/microsoft-entra-id"
   # Through a host's connect service, the apps call back to it, not here.
+  google_through_service || say "    Google     $(callback_base)/api/auth/callback/google"
+  say "    Microsoft  $(callback_base)/api/auth/callback/microsoft-entra-id"
   if [ -z "$(env_get CONNECT_SERVICE_URL)" ]; then
     [ -z "$(env_get CONNECT_GITHUB_CLIENT_ID)" ] || say "    GitHub     $(callback_base)/api/connect/github/callback (the App's one callback URL)"
     [ -z "$(env_get CONNECT_GOOGLE_CLIENT_ID)" ] || say "    Google     $(callback_base)/api/connect/google/callback (the connect app's, not the sign-in's)"
