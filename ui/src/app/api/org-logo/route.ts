@@ -12,7 +12,7 @@ const DATA_URL = /^data:(image\/[a-z+.-]+);base64,(.+)$/i;
  * an `<img>` or as the favicon it draws as before.
  */
 const PICTURE_ONLY = {
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox",
   "x-content-type-options": "nosniff",
 };
 

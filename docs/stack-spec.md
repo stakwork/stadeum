@@ -960,8 +960,8 @@ strut calls and what calls it:
     and that it is for the person signed in, and that an install installs
     the app too. It has one
     Continue and a way back to `return`, or says what is wrong. It can't
-    be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, from
-    `next.config.ts`).
+    be framed, as none of stadeum's pages can (`frame-ancestors 'none'`,
+    `X-Frame-Options: DENY`, from `next.config.ts`).
   - Continue is `POST /api/connect/:provider` with the same parameters,
     taken only with an `Origin` that is stadeum's own public origin: not
     strut's, so a package's app can't skip the page, not another box's,
