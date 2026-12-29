@@ -386,6 +386,9 @@ services:
       # scanner app's title check) run at once on this box. Strut's own
       # default is 10, too few for a team of workers.
       STRUT_PUBLIC_RUNS_MAX: ${STRUT_PUBLIC_RUNS_MAX:-1000}
+      # How many trial samples (an experiment's runs, each in a throwaway
+      # strut with a browser) run at once on this box. Blank: strut's 4.
+      STRUT_TRIAL_CONCURRENCY: ${STRUT_TRIAL_CONCURRENCY:-}
     volumes:
       - strut-workspace:/data/workspace
       - strut-models:/data/models
