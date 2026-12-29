@@ -22,6 +22,7 @@ import {
   setProviderFederation,
   setProviderKey,
 } from "./providers";
+import { parseModelsForm } from "./plan";
 import { readModelSettings, saveModelSettings } from "./settings";
 
 let fake: FakeStack;
@@ -264,6 +265,31 @@ describe("custom providers", () => {
     const together = view.groups!.find((g) => g.provider.id === "together")!;
     expect(together.models).toEqual([{ name: "together/llama-4", modelId: "llama-4", price: { input: 0.5, output: 1.5 }, allowed: true, isDefault: false }]);
     expect(view.groups!.find((g) => g.provider.id === "maple")!.models[0]).toMatchObject({ price: { input: 0.8, output: 2 } });
+  });
+
+  it("syncs a Tinker checkpoint model ID with semicolons to virtual keys and STRUT_MODELS", async () => {
+    const checkpointId =
+      "Qwen/Qwen4-35B-A3B:peft:262144:serving;tinker://065d1a02-1004-5f4a-a1b2-751e20f1b423:train:0/sampler_weights/strut-work-cycle2-sft";
+    const fullName = `tinker/${checkpointId}`;
+    await addOtherProvider("tinker", "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1", "sk-good-tinker-3333");
+    const before = await readModelSettings();
+    const parsed = parseModelsForm(
+      { ticked: before.models!, other: fullName, default: before.defaultModel! },
+      new Set((await providerStates()).map((s) => s.strut)),
+      before.prices,
+    );
+    expect("error" in parsed).toBe(false);
+    if ("error" in parsed) throw new Error(parsed.error);
+    await saveModelSettings(parsed);
+    expect(await applyModels()).toMatchObject({ failed: 0, strut: true, prices: true });
+    expect(configsOf(0)).toContainEqual(["tinker", [checkpointId]]);
+    expect(JSON.parse(fake.state.deploymentSecrets.get(STRUT_MODELS)!)).toContain(fullName);
+    const view = await modelsView();
+    const tinker = view.groups!.find((g) => g.provider.id === "tinker")!;
+    expect(tinker.models).toEqual([{ name: fullName, modelId: checkpointId, allowed: true, isDefault: false }]);
+    await saveModelSettings(before);
+    await removeProviderKey("tinker");
+    await applyModels();
   });
 
   it("removes a custom provider whole, and it leaves everyone's key", async () => {
