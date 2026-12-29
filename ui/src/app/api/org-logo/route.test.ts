@@ -23,6 +23,7 @@ describe("GET /api/org-logo", () => {
     expect(csp).toContain("default-src 'none'");
     // No allow-scripts, no allow-same-origin: nothing is allowed back in.
     expect(csp).toContain("sandbox");
+    expect(csp).toContain("frame-ancestors 'none'");
     expect(csp.some((d) => d.startsWith("script-src"))).toBe(false);
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   });

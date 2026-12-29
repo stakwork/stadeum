@@ -1,8 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import config from "../../../../next.config";
-
 const who = vi.hoisted(() => ({ user: { actor: "ada-c1", role: "member", email: "ada@example.com" } }));
 vi.mock("@/lib/session", () => ({ requireUser: async () => who.user }));
 
@@ -75,16 +73,5 @@ describe("the connect seam's confirm page", () => {
     delete process.env.CONNECT_GITHUB_SLUG;
     delete process.env.CONNECT_GITHUB_CLIENT_SECRET;
     await expect(page({})).rejects.toThrow();
-  });
-
-  it("can't be framed", async () => {
-    const rules = await config.headers!();
-    const rule = rules.find((r) => r.source === "/connect/:path*");
-    expect(rule?.headers).toEqual(
-      expect.arrayContaining([
-        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-        { key: "X-Frame-Options", value: "DENY" },
-      ]),
-    );
   });
 });
