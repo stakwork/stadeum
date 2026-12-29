@@ -117,7 +117,8 @@ strut calls and what calls it:
   sends it to the framed UI only when strut and stadeum-ui are the same site:
   strut at `strut.$HOST`, under `$HOST`. Keep that layout.
 - **Local (`stack/dev.yml`):** `SCHEME=http`, so Caddy serves port 80 only and
-  fetches no certificate. `HOST` stays `stadeum.localhost`: every
+  fetches no certificate, on `127.0.0.1` alone: its dev login asks for no
+  password. `HOST` stays `stadeum.localhost`: every
   `*.localhost` resolves to the machine, and with a dot in it
   `strut.stadeum.localhost` is the same site as `stadeum.localhost`. Bare
   `localhost` and `strut.localhost` are two sites (`localhost` has no
