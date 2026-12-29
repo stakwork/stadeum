@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -179,6 +179,32 @@ describe("driving compose", () => {
     s.writeAdded(null);
     expect(s.readAdded()).toBeNull();
     expect(s.files()).toEqual([`${dir}/stadeum.yml`, `${dir}/local.yml`]);
+  });
+
+  it("names the stack's own services from its own files alone, whatever profile each is under", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-compose-"));
+    for (const f of ["images.yml", "local.yml"]) writeFileSync(join(dir, f), "services: {}\n");
+    const calls: string[][] = [];
+    const s = new ComposeStack(parseProject({ ...labels, "com.docker.compose.project.config_files": `${dir}/stadeum.yml,${dir}/dev.yml,${dir}/local.yml` }), async (_cmd, args) => {
+      calls.push(args);
+      return { code: 0, stdout: "strut\nfluent-bit\n", stderr: "" };
+    });
+    expect(await s.ownNames()).toEqual(new Set(["strut", "fluent-bit"]));
+    expect(calls[0]!.filter((_, i) => calls[0]![i - 1] === "-f")).toEqual([`${dir}/stadeum.yml`, `${dir}/dev.yml`]);
+    expect(calls[0]!.slice(-4)).toEqual(["--profile", "*", "config", "--services"]);
+  });
+
+  it("keeps the added images' file, which holds their settings, to its owner", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-compose-"));
+    const path = join(dir, "images.yml");
+    const mode = () => statSync(path).mode & 0o777;
+    const make = () => new ComposeStack(parseProject({ ...labels, "com.docker.compose.project.config_files": `${dir}/stadeum.yml` }), async () => ({ code: 0, stdout: "", stderr: "" }));
+    make().writeAdded("services: {}\n");
+    expect(mode()).toBe(0o600);
+    // One an earlier ops wrote.
+    chmodSync(path, 0o644);
+    make();
+    expect(mode()).toBe(0o600);
   });
 
   it("removes a service's containers by compose's labels, once the files no longer name it", async () => {

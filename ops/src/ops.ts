@@ -517,6 +517,7 @@ export class Ops {
         });
       }
       this.status.services = services;
+      this.status.ownNames = [...(await this.o.stack.ownNames())];
     } catch (err) {
       this.o.log(`could not read the services: ${errorText(err)}`);
     }

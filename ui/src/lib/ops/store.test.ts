@@ -19,6 +19,7 @@ import {
   saveUpdates,
   setBackupsEnabled,
   settingsRow,
+  stackServices,
 } from "./store";
 
 const TOKEN = "ops-test-token";
@@ -176,6 +177,14 @@ describe("the ops routes", () => {
     const ui = { service: "stadeum-ui", image: "ghcr.io/stakwork/stadeum-ui:stable", latest: { problem: "could not reach ghcr.io: ENOTFOUND", triedAt: "2026-11-05T12:00:00.000Z" } };
     expect((await putStatus(call("PUT", status({ services: [strut, ui] })))).status).toBe(204);
     expect((await readStatus())?.status.services).toEqual([strut, ui]);
+  });
+
+  it("say which names the stack has, a service whose profile is off among them, and no added image's", async () => {
+    const services = [{ service: "strut", image: "ghcr.io/stakwork/strut:stable" }, { service: "search", image: "acme/search:1.0.0", added: true }];
+    await putStatus(call("PUT", status({ services })));
+    expect(await stackServices()).toEqual(new Set(["strut"]));
+    await putStatus(call("PUT", status({ services, ownNames: ["strut", "fluent-bit"] })));
+    expect(await stackServices()).toEqual(new Set(["strut", "fluent-bit"]));
   });
 
   it("keep the last status, its snapshots and its window when the next leaves them out", async () => {

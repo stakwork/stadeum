@@ -147,7 +147,12 @@ export class AddedImages {
   async apply(images: AddedImage[] | undefined): Promise<boolean> {
     if (!images) return false;
     const defs = await this.stack.services();
-    const taken = new Set(defs.filter((d) => !d.added).map((d) => d.name));
+    // Compose makes one service of an image and a stack service of its name,
+    // with the stack's mounts and networks. So the names come from the stack's
+    // own files too: `defs` leaves out a service whose profile is off, and has
+    // one an image already joined (a release brought it later) as the image's.
+    const own = images.length || this.stack.readAdded() ? await this.stack.ownNames() : new Set<string>();
+    const taken = new Set([...own, ...defs.filter((d) => !d.added).map((d) => d.name)]);
     const ok: AddedImage[] = [];
     const refused: string[] = [];
     for (const i of images) {
@@ -175,6 +180,8 @@ export class AddedImages {
     const sentences = said(servicesIn(now), servicesIn(next));
     if (!sentences.length && missing.length) sentences.push(`Started ${missing.join(", ")} again.`);
     const gone = [...servicesIn(now).keys()].filter((n) => !ok.some((i) => i.name === n));
+    // A name the stack has taken since the image was added: the stack's own service again, unless its profile is off.
+    const back = gone.filter((n) => own.has(n) && defs.some((d) => d.name === n));
     this.log(`added images: ${sentences.join(" ")}`);
     try {
       this.stack.writeAdded(next);
@@ -182,7 +189,11 @@ export class AddedImages {
       for (const i of ok) if (!(await this.stack.imageId(i.image))) pull.push(i.name);
       if (pull.length) await this.stack.pull(pull);
       if (ok.length) await this.stack.up(ok.map((i) => i.name));
-      for (const name of gone) await this.stack.remove(name);
+      for (const name of gone) if (!back.includes(name)) await this.stack.remove(name);
+      if (back.length) {
+        await this.stack.pull(back);
+        await this.stack.up(back);
+      }
       this.failed = null;
       await this.record({ kind: "update", outcome: "ok", startedAt, endedAt: this.now().toISOString(), detail: sentences.join(" ") });
     } catch (err) {

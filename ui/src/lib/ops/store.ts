@@ -280,6 +280,7 @@ export const statusSchema = z.object({
       }),
     )
     .max(50),
+  ownNames: z.array(z.string().max(100)).max(100).optional(),
   release: z
     .object({
       running: imageRef.optional(),
@@ -327,9 +328,10 @@ export async function readStatus(): Promise<{ status: OpsStatus; reportedAt: Dat
   return row ? { status: JSON.parse(row.state) as OpsStatus, reportedAt: row.reportedAt } : null;
 }
 
-/** The stack's own services, as ops last said them: an added image may not take one's name. */
+/** The stack's own services, as ops last said them, one whose profile is off among them: an added image may not take one's name. */
 export async function stackServices(): Promise<Set<string>> {
-  return new Set(((await readStatus())?.status.services ?? []).filter((s) => !s.added).map((s) => s.service));
+  const status = (await readStatus())?.status;
+  return new Set([...(status?.ownNames ?? []), ...(status?.services ?? []).filter((s) => !s.added).map((s) => s.service)]);
 }
 
 export async function recordEvent(e: OpsEvent): Promise<void> {

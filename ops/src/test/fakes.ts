@@ -88,6 +88,8 @@ export class FakeStack implements Stack {
   calls: string[] = [];
   /** images.yml, when the box has no stack directory. */
   addedFile: string | null = null;
+  /** Services whose profile is off: the stack's files name them, and `services()` leaves them out. */
+  off: string[] = [];
 
   constructor(public defs: ServiceDef[]) {}
 
@@ -129,12 +131,16 @@ export class FakeStack implements Stack {
     return new Map(Object.entries(this.config(dir)).map(([name, svc]) => [name, hashOf(svc)]));
   }
 
+  private own(): ServiceDef[] {
+    return this.dir && existsSync(join(this.dir, "stadeum.yml")) ? this.parse(this.dir) : this.defs;
+  }
+
   /** The box's services now: the stack's, then the images an admin added. */
   current(): ServiceDef[] {
-    const base = this.dir && existsSync(join(this.dir, "stadeum.yml")) ? this.parse(this.dir) : this.defs;
+    const base = this.own();
     const added = this.readAdded();
     if (!added) return base;
-    const extra = parseServices(JSON.parse(added.replace(/^#.*\n/gm, "")) as ComposeConfig);
+    const extra = parseServices(JSON.parse(added.replace(/^#.*\n/gm, "")) as ComposeConfig).filter((e) => !this.off.includes(e.name));
     return [...base.filter((d) => !extra.some((e) => e.name === d.name)), ...extra];
   }
 
@@ -188,6 +194,9 @@ export class FakeStack implements Stack {
       return this.parse(release);
     }
     return this.current();
+  }
+  async ownNames() {
+    return new Set([...this.own().map((d) => d.name), ...this.off]);
   }
   async hashes(release?: string) {
     return this.dir ? this.hashesOf(release ?? this.dir) : new Map<string, string>();

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -87,6 +87,11 @@ export interface Stack {
    * of the box's copies (the box's `local.yml` still applies).
    */
   services(release?: string): Promise<ServiceDef[]>;
+  /**
+   * Every service the stack's own files name, one whose profile is off
+   * (fluent-bit) among them: the names no added image may have.
+   */
+  ownNames(): Promise<Set<string>>;
   /** Compose's hash of each service's config, as `up` will compare it with the container's. */
   hashes(release?: string): Promise<Map<string, string>>;
   /** The image ID the service's container was made from; undefined when it has none. */
@@ -249,6 +254,9 @@ export class ComposeStack implements Stack {
     this.self = project.self;
     this.envFiles = project.envFiles;
     this.dir = dirname(project.files[0] ?? join(project.workingDir, "stadeum.yml"));
+    // One written before 2026-12-29 was everyone's to read (writeAdded).
+    const added = join(this.dir, ADDED_FILE);
+    if (existsSync(added)) chmodSync(added, 0o600);
   }
 
   /**
@@ -268,9 +276,9 @@ export class ComposeStack implements Stack {
   }
 
   /** Run compose; a failure says which step and compose's own last line, not the whole command. */
-  private async compose(args: string[], what = `compose ${args[0]}`, release?: string): Promise<string> {
+  private async compose(args: string[], what = `compose ${args[0]}`, files = this.files()): Promise<string> {
     try {
-      return await this.composeRaw(args, release);
+      return await this.composeRaw(args, files);
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;
       const lines = (err.result.stderr || err.result.stdout).trim().split("\n").map((l) => l.trim()).filter(Boolean);
@@ -278,7 +286,7 @@ export class ComposeStack implements Stack {
     }
   }
 
-  private composeRaw(args: string[], release?: string): Promise<string> {
+  private composeRaw(args: string[], files: string[]): Promise<string> {
     const p = this.project;
     return must(this.exec, "docker", [
       "compose",
@@ -286,18 +294,25 @@ export class ComposeStack implements Stack {
       p.name,
       "--project-directory",
       p.workingDir,
-      ...this.files(release).flatMap((f) => ["-f", f]),
+      ...files.flatMap((f) => ["-f", f]),
       ...p.envFiles.flatMap((f) => ["--env-file", f]),
       ...args,
     ]);
   }
 
   async services(release?: string): Promise<ServiceDef[]> {
-    return parseServices(JSON.parse(await this.compose(["config", "--format", "json"], "reading the compose files", release)) as ComposeConfig);
+    return parseServices(JSON.parse(await this.compose(["config", "--format", "json"], "reading the compose files", this.files(release))) as ComposeConfig);
+  }
+
+  /** Read without images.yml, whose service would hide the stack's of that name, and without local.yml, which may override an added image. */
+  async ownNames(): Promise<Set<string>> {
+    const own = this.files().filter((f) => ![ADDED_FILE, LOCAL_FILE].some((n) => f === join(this.dir, n)));
+    const out = await this.compose(["--profile", "*", "config", "--services"], "reading the stack's own services", own);
+    return new Set(out.split("\n").map((l) => l.trim()).filter(Boolean));
   }
 
   async hashes(release?: string): Promise<Map<string, string>> {
-    return parseHashes(await this.compose(["config", "--hash", "*"], "hashing the services", release));
+    return parseHashes(await this.compose(["config", "--hash", "*"], "hashing the services", this.files(release)));
   }
 
   async running(service: string): Promise<string | undefined> {
@@ -435,7 +450,8 @@ export class ComposeStack implements Stack {
     const path = join(this.dir, ADDED_FILE);
     if (content === null) return rmSync(path, { force: true });
     const tmp = `${path}.ops-${process.pid}`;
-    writeFileSync(tmp, content);
+    // An added image's settings are in it, tokens among them: root's alone, as .env is.
+    writeFileSync(tmp, content, { mode: 0o600 });
     renameSync(tmp, path);
   }
 
