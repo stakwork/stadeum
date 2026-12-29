@@ -49,7 +49,9 @@ checked".
   goes into one changes on main: `ui/` for stadeum-ui; `ops/`, `stack/`,
   `.env.example` or `scripts/init-env.sh` for stadeum-ops, which carries
   them. `promote-images.yml` moves `stable` for both to a commit's images,
-  as strut's `promote-image.yml` does for strut's: that is a release.
+  as strut's `promote-image.yml` does for strut's: that is a release. It
+  runs in the repository's `stable` environment, where an admin can require
+  someone's approval first.
   `scripts/promote.sh strut|stadeum` runs either on main's newest images
   and waits for it; `scripts/promote.sh voice` moves sphinx-voice's `stable`
   to its newest release (below, "voice"), `scripts/promote.sh mothership`
