@@ -460,6 +460,7 @@ echo "ok - a move replaces the name and the bounce, and adds the old name"
 # kept; another Stadeum's three routes, strut and the gateway are served on
 # it as they are; and without one, the old name gets none of that. And the
 # gateway's dashboard is served, but none of the three ways to its session.
+# And no log of Caddy's keeps a query string or a header.
 if docker info >/dev/null 2>&1; then
   caddy_image=$(grep -m1 -oE 'caddy:[0-9.]+-alpine' "$ROOT/stack/stadeum.yml")
   # caddy_env OLD NAME [box]: the caddy service's environment as compose makes it, with HOST and
@@ -510,6 +511,17 @@ if docker info >/dev/null 2>&1; then
     / /api/governance/customers /v1/chat/completions /health; do
     expect mothership.new.localhost "$path" '404 ' "only the box's network gets a dashboard session, the admin API or Bifrost's own pages"
   done
+  # A service that is not there makes Caddy log an error, with the request in it, beside the access line.
+  curl -s -o /dev/null --max-time 5 -H "Host: new.localhost" -H "x-api-key: said-in-a-header" "http://$CADDY/password?t=said-in-a-query" || true
+  for _ in $(seq 1 10); do
+    logs=$(docker logs "stadeum-install-test-moved-$$" 2>&1)
+    [ "$(grep -c '"uri":"/password' <<<"$logs")" -lt 2 ] || break
+    sleep 1
+  done
+  for logger in access error; do
+    grep -qE "\"logger\":\"http\.log\.$logger.*\"uri\":\"/password" <<<"$logs" || fail "Caddy's $logger log has no line for a request to a service that is down"
+  done
+  if grep -E 'said-in-a-(query|header)' <<<"$logs"; then fail "Caddy's logs hold a query string or a header"; fi
   docker rm -f "stadeum-install-test-moved-$$" >/dev/null
 
   serve plain ""
@@ -519,7 +531,7 @@ if docker info >/dev/null 2>&1; then
     case "$(answer "$name" /members)" in 308* | 502*) fail "$name is served without an old name" ;; esac
   done
   docker rm -f "stadeum-install-test-plain-$$" >/dev/null
-  echo "ok - Caddy serves the old name's three names after a move, and nothing without one; the dashboard but not its sign-in"
+  echo "ok - Caddy serves the old name's three names after a move, and nothing without one; the dashboard but not its sign-in; and logs no query string or header"
 
   # 15. An app's own domain, over https as on a box. The Caddyfile as it is
   # but for one line (`local_certs`: Caddy's own CA signs, since no ACME

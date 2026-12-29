@@ -10,8 +10,31 @@
 # site's addresses here, and empty without one. Caddy puts an environment
 # variable in before it reads the file, so an empty one leaves the site as
 # it was. docs/stack-spec.md, "A box's old name".
+
+# How Caddy writes a line of any log: JSON, without what would let its
+# reader in. Removed on purpose: the query string (tokens travel there),
+# every request header (Authorization, Cookie, x-macaroon), the TLS block
+# and every response header.
+(log_format) {
+	format filter {
+		wrap json
+		fields {
+			request>uri regexp `\?.*$` ""
+			request>headers delete
+			request>tls delete
+			resp_headers delete
+		}
+	}
+}
+
 {
 	email "{$ACME_EMAIL}"
+	# Every line but the access log's: a request Caddy could not serve or
+	# finish (the line carries the request), a certificate it fetched.
+	log default {
+		output stderr
+		import log_format
+	}
 	# No HTTP/3. Over QUIC, Caddy 2.11.8 sometimes cannot deliver a
 	# response to a browser: the write stalls until its write idle timeout
 	# (a minute), then every later response on that connection fails the
@@ -47,24 +70,14 @@
 # fluent-bit/CloudWatch shipper carry it (the line arrives wrapped as
 # {"log":"<caddy json line>",...}). It exists so the client IP is recorded:
 # the Cloud Advisor scan needs it. Kept: request.remote_ip, client_ip, host,
-# method, the URI path, status, duration, size, and the User-Agent.
-# Removed on purpose: the query string (tokens travel there), every request
-# header (Authorization, Cookie, x-macaroon), the TLS block and every
-# response header.
+# method, the URI path, status, duration, size, and the User-Agent. The
+# rest is removed (log_format, above).
 # Behind a load balancer or proxy, set `trusted_proxies` in the global
 # `servers` block, or client_ip is the proxy's address, not the client's.
 (access_log) {
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri regexp `\?.*$` ""
-				request>headers delete
-				request>tls delete
-				resp_headers delete
-			}
-		}
+		import log_format
 	}
 	log_append ua {http.request.header.User-Agent}
 }

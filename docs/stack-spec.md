@@ -1954,7 +1954,10 @@ docker compose --env-file .env -f stack/stadeum.yml run --rm --no-deps ops verif
   string (tokens travel there), all request headers (Authorization, Cookie,
   `x-macaroon`), the TLS block and all response headers. Behind a load
   balancer or proxy, set `trusted_proxies` in the Caddyfile's `servers`
-  block, or `client_ip` is the proxy's address.
+  block, or `client_ip` is the proxy's address. The same is removed from
+  every other line Caddy logs (the `(log_format)` snippet, on both logs): a
+  request it could not serve or finish is logged a second time, as an error
+  with the request in it.
 - **Why a sidecar, not the `awslogs` driver.** A logging driver is chosen
   per container in the compose file, so `.env` could turn it on only by
   changing every service's logging, and `docker compose logs` does not read
