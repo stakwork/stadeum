@@ -779,7 +779,8 @@ strut calls and what calls it:
     provider (`password`), on every box, with no setting: without a link
     from an admin nobody has a password to try.
   - **Wrong tries.** Ten for an email, then none, right password or not,
-    until fifteen minutes after the first. An unknown email and a person
+    until fifteen minutes after the first. A try counts before its password
+    is checked, so ten sent at once are ten. An unknown email and a person
     with no password are answered as a wrong password is, in the same
     time. The count is in the process's memory, so a restart clears it.
   - **Not built.** A password for the first admin of a new box, who has no
