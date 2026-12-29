@@ -87,7 +87,7 @@ export function grantsFor(models: string[] | null, gatewayProviders: string[]): 
     .map((provider) => ({ provider, allowed_models: unique(byProvider.get(provider)!) }));
 }
 
-const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:~\-/]*$/;
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:;~\-/]*$/;
 
 /** A canonical name an admin may put on the list: one of `providers` (strut's names) and a plausible id. */
 export function isModelName(name: string, providers: ReadonlySet<string>): boolean {

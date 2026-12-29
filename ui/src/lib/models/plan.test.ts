@@ -127,11 +127,33 @@ describe("parseModelsForm", () => {
     });
   });
 
-  it("knows OpenRouter's rolling aliases, and only offered providers", () => {
+  it("knows OpenRouter's rolling aliases, Tinker checkpoint IDs with semicolons, and only offered providers", () => {
+    const tinkerCheckpoint =
+      "tinker/Qwen/Qwen4-35B-A3B:peft:262144:serving;tinker://065d1a02-1004-5f4a-a1b2-751e20f1b423:train:0/sampler_weights/strut-work-cycle2-sft";
     expect(isModelName("openrouter/~z-ai/glm-flash-latest", offered)).toBe(true);
     expect(isModelName("anthropic/claude opus", offered)).toBe(false);
     expect(isModelName("acme/llama-4", offered)).toBe(false);
     expect(isModelName("acme/llama-4", new Set(["acme"]))).toBe(true);
+    expect(isModelName(tinkerCheckpoint, new Set(["tinker"]))).toBe(true);
+    expect(isModelName("tinker/;leading-semicolon", new Set(["tinker"]))).toBe(false);
+    expect(
+      parseModelsForm(
+        { ticked: ["anthropic/claude-opus-5-5"], other: tinkerCheckpoint, default: "anthropic/claude-opus-5-5" },
+        new Set([...offered, "tinker"]),
+      ),
+    ).toEqual({
+      models: ["anthropic/claude-opus-5-5", tinkerCheckpoint],
+      defaultModel: "anthropic/claude-opus-5-5",
+      prices: {},
+    });
+    expect(grantsFor([tinkerCheckpoint], ["tinker"])).toEqual([
+      {
+        provider: "tinker",
+        allowed_models: [
+          "Qwen/Qwen4-35B-A3B:peft:262144:serving;tinker://065d1a02-1004-5f4a-a1b2-751e20f1b423:train:0/sampler_weights/strut-work-cycle2-sft",
+        ],
+      },
+    ]);
   });
 });
 
