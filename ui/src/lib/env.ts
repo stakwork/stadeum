@@ -65,6 +65,8 @@ export const env = {
   opsToken: () => trimmed("STADEUM_OPS_TOKEN") ?? trimmed("SHARED_API_TOKEN"),
   /** What strut sends for a grant's key: strut's own key on a strut from before it. */
   grantsToken: () => trimmed("STRUT_MOTHERSHIP_GRANTS_TOKEN") ?? env.strutApiKey(),
+  /** What strut sends to add a model provider. No fallback: unset, the route is closed. */
+  providersToken: () => trimmed("STRUT_MOTHERSHIP_PROVIDERS_TOKEN"),
   /** The org identity file the stack's bootstrap writes (docs/mothership-spec.md). Set = the stack owns the key. */
   orgKeyFile: () => trimmed("STADEUM_ORG_KEY_FILE"),
   bifrostUrl: () => stripSlash(trimmed("BIFROST_URL") ?? "http://bifrost:8181"),

@@ -332,10 +332,10 @@ grep -qxF "CONNECT_TOKEN=$made" "$WORK/init.env" || fail "init-env.sh replaced C
 echo "ok - init-env.sh makes CONNECT_TOKEN, and keeps it"
 
 # 11b. The box's keys (docs/stack-spec.md, "The box's keys"): a new box gets
-# four, each its own and none of them SHARED_API_TOKEN; a box from before
+# five, each its own and none of them SHARED_API_TOKEN; a box from before
 # them keeps its one key as strut's (its sessions and invites stay good) and
-# gets the other three new, so the key strut holds opens nothing else.
-KEYS=(STRUT_API_KEY BIFROST_PROVISIONING_TOKEN STADEUM_OPS_TOKEN STRUT_MOTHERSHIP_GRANTS_TOKEN)
+# gets the other four new, so the key strut holds opens nothing else.
+KEYS=(STRUT_API_KEY BIFROST_PROVISIONING_TOKEN STADEUM_OPS_TOKEN STRUT_MOTHERSHIP_GRANTS_TOKEN STRUT_MOTHERSHIP_PROVIDERS_TOKEN)
 val() { grep "^$2=" "$1" | tail -1 | cut -d= -f2-; }
 "$ROOT/scripts/init-env.sh" "$WORK/keys-new.env" >/dev/null
 printf 'SHARED_API_TOKEN=0123456789abcdef0123456789abcdef\n' >"$WORK/keys-old.env"
@@ -354,7 +354,7 @@ done
 cp "$WORK/keys-old.env" "$WORK/keys-again.env"
 "$ROOT/scripts/init-env.sh" "$WORK/keys-again.env" >/dev/null
 cmp -s "$WORK/keys-old.env" "$WORK/keys-again.env" || fail "init-env.sh changed a key on a re-run"
-echo "ok - init-env.sh makes the box's four keys; a box from before them keeps its key as strut's"
+echo "ok - init-env.sh makes the box's five keys; a box from before them keeps its key as strut's"
 
 # 12. The stack file reads on a box that has turned nothing on: with a new
 # .env, as init-env.sh makes one, and with one made before the stack's
@@ -390,8 +390,14 @@ for (const svc of Object.keys(fresh)) check(!("SHARED_API_TOKEN" in e(fresh, svc
 for (const svc of ["strut", "voice"]) for (const k of ["BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN"]) check(!(k in e(fresh, svc)), `${svc} gets ${k}`);
 check(!("STRUT_API_KEY" in e(fresh, "ops")), "ops gets STRUT_API_KEY");
 const ui = e(fresh, "stadeum-ui");
-const keys = ["STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN"];
-check(new Set(keys.map((k) => ui[k])).size === 4 && keys.every((k) => ui[k]), "stadeum-ui's four keys are not four");
+const keys = ["STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN", "STRUT_MOTHERSHIP_PROVIDERS_TOKEN"];
+check(new Set(keys.map((k) => ui[k])).size === 5 && keys.every((k) => ui[k]), "stadeum-ui's five keys are not five");
+// The providers key has no fallback: strut has the door only with its own key.
+const PK = "STRUT_MOTHERSHIP_PROVIDERS_TOKEN";
+for (const svc of Object.keys(fresh)) if (!["strut", "stadeum-ui"].includes(svc)) check(!(PK in e(fresh, svc)), `${svc} gets ${PK}`);
+check(e(fresh, "strut")[PK] === ui[PK], `strut's ${PK} is not stadeum-ui's`);
+check(e(fresh, "strut").STRUT_MOTHERSHIP_PROVIDERS_URL === "http://stadeum-ui:3000/api/mothership/providers", "strut has no providers door with the key");
+check(!e(shared, "strut").STRUT_MOTHERSHIP_PROVIDERS_URL && !e(shared, "strut")[PK] && !e(shared, "stadeum-ui")[PK], "with no providers key, strut has a door or a key");
 const same = [["strut", "STRUT_API_KEY"], ["voice", "STRUT_API_KEY"], ["strut", "STRUT_MOTHERSHIP_GRANTS_TOKEN"], ["bifrost", "BIFROST_PROVISIONING_TOKEN"], ["bootstrap", "BIFROST_PROVISIONING_TOKEN"], ["ops", "STADEUM_OPS_TOKEN"]];
 for (const [svc, k] of same) check(e(fresh, svc)[k] === ui[k], `${svc}'s ${k} is not stadeum-ui's`);
 for (const [svc, k] of same) check(e(shared, svc)[k] === "one-key-for-all", `with SHARED_API_TOKEN alone, ${svc}'s ${k} is not it`);

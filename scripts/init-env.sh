@@ -47,6 +47,9 @@ set_if_empty STRUT_API_KEY "${old_shared:-$(openssl rand -hex 32)}"
 set_if_empty BIFROST_PROVISIONING_TOKEN "$(openssl rand -hex 32)"
 set_if_empty STADEUM_OPS_TOKEN "$(openssl rand -hex 32)"
 set_if_empty STRUT_MOTHERSHIP_GRANTS_TOKEN "$(openssl rand -hex 32)"
+# What strut sends to add a model provider: a box from before it gets it
+# here, and until then strut has nowhere to add one.
+set_if_empty STRUT_MOTHERSHIP_PROVIDERS_TOKEN "$(openssl rand -hex 32)"
 set_if_empty STRUT_SECRET_KEY "$(openssl rand -hex 32)"
 set_if_empty BROWSER_WS_PATH "$(openssl rand -hex 16)"
 set_if_empty STADEUM_ENCRYPTION_KEY "$(openssl rand -hex 32)"

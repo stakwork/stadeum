@@ -5,7 +5,7 @@ import { withLock } from "@/lib/mothership/lock";
 import { desiredGrants, syncGrants } from "@/lib/mothership/virtual-key";
 import { getModelCatalog, putDeploymentSetting, type StrutModelCatalog } from "@/lib/strut/client";
 import { gatewayIssuer, type Issuer } from "./federation";
-import { planModels, priceTable, splitName, type ModelPlan, type ModelSettings } from "./plan";
+import { planModels, priceTable, splitName, type ModelPlan, type ModelSettings, type TypedPrice } from "./plan";
 import { hasKey, keyedProviders, providerStates, type ProviderState } from "./providers";
 import { readModelSettings, saveModelSettings } from "./settings";
 
@@ -95,6 +95,27 @@ export async function allowProviderModels(strutProvider: string): Promise<string
   const added = [...new Set(catalog.models.filter((m) => m.provider === strutProvider && !had.has(m.name)).map((m) => m.name))];
   if (added.length) await saveModelSettings({ ...settings, models: [...settings.models, ...added] });
   return added;
+}
+
+/**
+ * Models named one by one join the saved list, with the prices given, as
+ * a provider strut adds needs (lib/models/add-provider.ts). Until the admin
+ * saves a list every catalog model is allowed already, so names the catalog
+ * has change nothing there; a name it lacks makes the list explicit, from
+ * what people may use now, as saving the page does.
+ */
+export async function allowModels(names: string[], prices: Record<string, TypedPrice>, catalog: StrutModelCatalog): Promise<void> {
+  const settings = await readModelSettings();
+  let models = settings.models;
+  const known = new Set(catalog.models.map((m) => m.name));
+  if (models === null && names.some((n) => !known.has(n))) {
+    models = planModels(settings, catalog, keyedProviders(await providerStates())).allowed;
+  }
+  await saveModelSettings({
+    ...settings,
+    models: models === null ? null : [...new Set([...models, ...names])],
+    prices: { ...settings.prices, ...prices },
+  });
 }
 
 // ── the page ────────────────────────────────────────────────────────────

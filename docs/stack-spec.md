@@ -351,6 +351,11 @@ strut calls and what calls it:
   (`docs/models.md`, "A grant's key"). A strut from before grants ignores
   it; one from before the grants key sends `STRUT_API_KEY`, which
   stadeum-ui takes only while the grants key is unset.
+- `STRUT_MOTHERSHIP_PROVIDERS_URL=http://stadeum-ui:3000/api/mothership/providers`,
+  set only when `.env` has `STRUT_MOTHERSHIP_PROVIDERS_TOKEN`: where strut
+  adds a model provider an admin approved, with a key a person stored
+  there (`docs/models.md`, "A provider strut adds"). The key has no
+  fallback; a box from before it gets it by running the installer again.
 - `CONNECT_URL=http://stadeum-ui:3000` and `CONNECT_TOKEN`, the secret
   strut and stadeum-ui share: strut refreshes a person's secret whose
   access token expires (`GOOGLE_TOKEN`, some GitHub Apps' too) at stadeum-ui's
@@ -1996,6 +2001,7 @@ generates each; none reaches a browser.
 | `BIFROST_PROVISIONING_TOKEN` | bifrost's `/_plugin/*`, which hands out bifrost's admin login | bifrost, bootstrap, stadeum-ui |
 | `STADEUM_OPS_TOKEN` | stadeum-ui's `/api/ops/*`, which hands ops the backup credentials | ops, stadeum-ui |
 | `STRUT_MOTHERSHIP_GRANTS_TOKEN` | stadeum-ui's `/api/mothership/keys`, a grant's model key | strut, stadeum-ui |
+| `STRUT_MOTHERSHIP_PROVIDERS_TOKEN` | stadeum-ui's `/api/mothership/providers`, a model provider an admin approved in strut | strut, stadeum-ui |
 
 strut holds neither bifrost's key nor ops's: a step that read strut's env
 (strut hides its own keys from steps, but a step is code in strut's
