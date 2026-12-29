@@ -31,8 +31,9 @@ export async function setRole(me: Pick<User, "id">, id: string, role: Role): Pro
 
 /**
  * Removes the person, any invite for their email or Peel pubkey, and any
- * password link, and records that their model access is to be ended
- * (lib/mothership/revoke.ts); returns them so the caller can clean up elsewhere.
+ * password link, and records that what they have at the gateway and in strut
+ * is to be ended (lib/mothership/revoke.ts); returns them so the caller can
+ * clean up elsewhere.
  */
 export async function removeUser(me: Pick<User, "id">, id: string): Promise<MemberChange & { user?: User }> {
   if (id === me.id) return { ok: false, reason: "self" };

@@ -49,7 +49,8 @@ A v2 macaroon is a chain of signed blocks plus a proof key: each block is `{cave
 ### f. End a removed person's access (`ui/src/lib/mothership/revoke.ts`)
 - `PUT {gw}/_plugin/revoke/user/{actor}` `{before}` (RFC 3339) → `{user_id, before}`: the gateway refuses every macaroon whose block 0 names that `user_id` and was issued before `before`. It keeps whole seconds and compares strictly, so stadeum sends the next whole second.
 - Delete every virtual key of the customers named exactly `actor`: `GET {gw}/api/governance/virtual-keys?customer_id=<id>&limit=100&offset=<n>`, then `DELETE {gw}/api/governance/virtual-keys/{id}` (a 404 is done). The customer stays, with its spend.
-- What fails is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their model access").
+- In strut: `DELETE {strut}/llm/delegations/{actor}` (a 404 is done), the accounts linked to them, and every secret it keeps for them.
+- What fails, at either, is tried again each minute (`docs/stack-spec.md`, "Removing a person ends their access").
 
 ### g. Baklava, the format meant to replace v2 (off)
 

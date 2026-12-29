@@ -5,13 +5,13 @@ import { revalidatePath } from "next/cache";
 import { normaliseEmail, personByPeel } from "@/lib/access";
 import { db } from "@/lib/db";
 import { removeUser, setRole } from "@/lib/members";
-import { endModelAccess } from "@/lib/mothership/revoke";
+import { endAccess } from "@/lib/mothership/revoke";
 import { makePasswordLink } from "@/lib/password";
 import { parsePeelPubkey, shortPubkey, sphinxAccount } from "@/lib/peel-key";
 import { isRole, type Role } from "@/lib/roles";
 import { requireAdmin } from "@/lib/session";
 import { forgetLinks, linksOf } from "@/lib/stadeums";
-import { deleteDelegation, linkAccount, listAccounts, lookupAccount, unlinkAccount } from "@/lib/strut/client";
+import { linkAccount, listAccounts, lookupAccount, unlinkAccount } from "@/lib/strut/client";
 
 export type FormState = { ok?: string; error?: string };
 
@@ -101,20 +101,13 @@ export async function removeMember(form: FormData) {
   const removed = await removeUser(me, id);
   if (!removed.user) return;
   const target = removed.user;
-  // Their model access at the gateway. The removal recorded it as owed, so
-  // upkeep finishes what fails here.
-  await endModelAccess(target).catch((err) =>
-    console.warn(`[members] could not end ${target.actor}'s model access yet: ${err instanceof Error ? err.message : String(err)}`),
+  // What they still have at the gateway and in strut. The removal recorded
+  // it as owed, so upkeep finishes what fails here.
+  await endAccess(target).catch((err) =>
+    console.warn(`[members] could not end ${target.actor}'s access yet: ${err instanceof Error ? err.message : String(err)}`),
   );
   // Their own links to other Stadeums: out of strut, and each other box told.
   await forgetLinks(links);
-  // Strut should stop billing to someone who has left. Best-effort: the
-  // person can no longer sign in either way.
-  await deleteDelegation(target.actor).catch((err) =>
-    console.warn(`[members] could not remove Strut delegation for ${target.actor}: ${err instanceof Error ? err.message : String(err)}`),
-  );
-  // Their Peel too, or it keeps renewing its token.
-  await unlinkPeel(target.actor);
   revalidatePath("/members");
 }
 
@@ -134,17 +127,4 @@ async function syncPeelRole(actor: string, role: Role) {
       await unlinkAccount(actor, account).catch(warn);
     }
   }
-}
-
-/**
- * Unlink every account linked to the person in strut (their Peel, strut
- * specs/API.md §13.6), as them. Best-effort, like the delegation: a strut
- * that fails never fails the removal.
- */
-async function unlinkPeel(actor: string) {
-  const warn = (err: unknown) =>
-    console.warn(`[members] could not unlink ${actor}'s accounts: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
-  const links = await listAccounts(actor).catch(warn);
-  if (!Array.isArray(links)) return;
-  for (const { account } of links) await unlinkAccount(actor, account).catch(warn);
 }
