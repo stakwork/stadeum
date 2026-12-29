@@ -164,6 +164,8 @@ export interface OpsStatus {
   /** ops's own revision. */
   version: string;
   services: ServiceImage[];
+  /** Every service the stack's own files name, one whose profile is off (fluent-bit) among them: no added image may have its name. */
+  ownNames?: string[];
   release?: ReleaseStatus;
   /** When ops last asked the registries what the channels name. */
   checkedAt?: string;

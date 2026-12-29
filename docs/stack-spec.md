@@ -1698,8 +1698,15 @@ What an added image gets, and nothing more:
   the daemon.
 - `no-new-privileges` always; no host path, no Docker socket, no capability
   beyond Docker's defaults. A name one of the stack's services has is
-  refused, by the page and again by ops, since a compose file of the same
-  name would change that service.
+  refused, by the page and again by ops, since compose would make one
+  service of the two, with the stack's mounts and networks. That goes for a
+  service whose profile is off too (`fluent-bit`): the names are those in
+  the stack's own files, which ops reads with every profile on and tells
+  the page (`OpsStatus.ownNames`). An image whose name a release takes for a
+  service of its own gives it up: ops removes the image, says so in the
+  history, and starts the stack's service.
+- `stack/images.yml` holds the settings as they are, so it is root's alone
+  to read (`0600`), as `.env` is.
 
 An added image is pinned, so nothing moves it but the admin: a new version
 is a new reference typed on the page.

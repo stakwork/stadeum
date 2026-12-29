@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { ADDED_FILE, composeFile, limits, problem } from "./added.js";
 import type { AddedImage } from "./contract.js";
-import { loop as setup, settings } from "./test/fakes.js";
+import { writeFiles } from "./files.js";
+import { loop as setup, releaseFiles, settings, standardServices } from "./test/fakes.js";
 
 const browser: AddedImage = {
   name: "unblockable-browser",
@@ -162,6 +163,57 @@ describe("ops and the added images", () => {
       ["ok", `Added unblockable-browser (${browser.image}).`],
     ]);
     expect(stack.def("strut").image).toBe("ghcr.io/stakwork/strut:stable");
+  });
+
+  it("refuses the name of a service whose profile is off, and tells the page it is taken", async () => {
+    const { ops, stack, stadeum } = setup();
+    stack.off = ["fluent-bit"];
+    stadeum.current = settings({ images: [{ ...browser, name: "fluent-bit" }] });
+    await ops.tick();
+    expect(stadeum.events.map((e) => [e.outcome, e.detail])).toEqual([["skipped", "Not run: fluent-bit is the name of one of the stack's own services."]]);
+    expect(stack.calls).toEqual([]);
+    expect(stack.read(ADDED_FILE)).toBeNull();
+    const said = stadeum.statuses.at(-1)!;
+    expect(said.ownNames).toEqual(expect.arrayContaining(["strut", "fluent-bit"]));
+    expect(said.services.map((s) => s.service)).not.toContain("fluent-bit");
+  });
+
+  it("takes away one that has such a name already, and starts nothing in its place", async () => {
+    const { ops, stack, stadeum } = setup();
+    const taken = { ...browser, name: "fluent-bit" };
+    stack.off = ["fluent-bit"];
+    stack.writeAdded(composeFile([taken], stack.dir, box));
+    stack.containers.set("fluent-bit", "sha256:ub-1");
+    stack.calls = [];
+    stadeum.current = settings({ images: [taken] });
+    await ops.tick();
+    expect(stack.calls).toEqual([`remove ${ADDED_FILE}`, "rm fluent-bit"]);
+    expect(stack.containers.has("fluent-bit")).toBe(false);
+  });
+
+  it("gives a name up to a service a release brings, which then runs as the stack has it", async () => {
+    const { ops, stack, stadeum } = setup();
+    const search = { ...browser, name: "search" };
+    stack.registry.set(search.image, "sha256:ub-1");
+    stadeum.current = settings({ images: [search] });
+    await ops.tick();
+    expect(stack.containers.get("search")).toBe("sha256:ub-1");
+
+    const brought = "ghcr.io/stakwork/search:1.0.0";
+    stack.registry.set(brought, "sha256:search-1");
+    writeFiles(stack.dir, releaseFiles({ ...standardServices(), search: { image: brought, restart: "unless-stopped" } }));
+    stack.calls = [];
+    await ops.tick();
+    expect(stack.calls).toEqual([`remove ${ADDED_FILE}`, "pull search", "up search"]);
+    expect(stack.containers.get("search")).toBe("sha256:search-1");
+    expect(stadeum.events.slice(1).map((e) => [e.outcome, e.detail])).toEqual([
+      ["skipped", "Not run: search is the name of one of the stack's own services."],
+      ["ok", "Removed search."],
+    ]);
+
+    stack.calls = [];
+    await ops.tick();
+    expect(stack.calls).toEqual([]);
   });
 
   it("says a failure once, and tries again only when the images change", async () => {
