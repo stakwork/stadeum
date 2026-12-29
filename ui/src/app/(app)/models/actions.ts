@@ -76,13 +76,17 @@ export async function addProvider(_prev: Result, form: FormData): Promise<Result
   const problem = keyProblem(value);
   if (problem) return { error: problem };
   let state: ProviderState;
+  let allowed: string[];
   try {
     state = await addOtherProvider(name, url, value);
+    // As a pasted key does: the models strut knows for it join the saved list.
+    allowed = await allowProviderModels(state.strut);
   } catch (err) {
     return { error: gatewaySays(err) };
   }
   await carryOut();
   if (state.check?.ok === false) return { error: `Added, but ${refused(state)}` };
+  if (allowed.length) return { ok: `Added, with ${allowed.length === 1 ? "1 model" : `${allowed.length} models`} allowed.` };
   return { ok: "Added. Now allow its models below." };
 }
 

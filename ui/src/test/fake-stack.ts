@@ -299,6 +299,8 @@ export const FAKE_MODEL_CATALOG = {
     { provider: "maple", alias: "maple", modelId: "gemma4-31b", name: "maple/gemma4-31b", default: true, available: false, pricing: { inputTokenPrice: 0.8, outputTokenPrice: 2 } },
     { provider: "maple", modelId: "gpt-oss-120b", name: "maple/gpt-oss-120b", default: false, available: false, pricing: { inputTokenPrice: 0.3, outputTokenPrice: 1.2 } },
     { provider: "numes", alias: "numes", modelId: "z-ai/glm-5.3", name: "numes/z-ai/glm-5.3", default: true, available: false, pricing: { inputTokenPrice: 0, outputTokenPrice: 0 } },
+    // A provider strut knows that the gateway holds only once an admin adds it ("Add a provider").
+    { provider: "tinker", modelId: "thinkingmachines/Inkling-2-Mini:peft:262144:serving", name: "tinker/thinkingmachines/Inkling-2-Mini:peft:262144:serving", default: true, available: false },
   ],
   keyNames: { anthropic: "ANTHROPIC_API_KEY" },
 };

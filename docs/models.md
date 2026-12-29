@@ -161,10 +161,11 @@ A Models page under Organisation, beside Members, Status and Apps
    (stakwork/strut#542). An absent price means "unknown", not free.
    - **Adding a provider allows its catalog models at once**, so "paste
      a key, done" holds. That is Numes' 8 free models, Maple's 7, and
-     the named models of the others. The admin unticks what the org
-     should not use.
+     the named models of the others, including an "Another provider"
+     strut knows by its name (`tinker`'s Inkling 2 Mini). The admin
+     unticks what the org should not use.
    - **Any other id can be typed in**: the gateway's catalog knows 689
-     OpenRouter models. An Other provider's models are typed in, each
+     OpenRouter models. An Other provider's other models are typed in, each
      with an optional price per million tokens. A blank price shows as
      "free: no cap applies".
    - **One model is starred as the org default.** Until the admin picks
