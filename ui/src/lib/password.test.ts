@@ -186,6 +186,24 @@ describe("checkPassword", () => {
     expect((await checkPassword("pat@elsewhere.test", GOOD, start + 15 * 60_000)).ok).toBe(true);
   });
 
+  it("counts tries sent at once as it does tries sent in turn", async () => {
+    await setUp();
+    await choosePassword(tokenOf((await makePasswordLink("pat@elsewhere.test"))!), GOOD);
+    const said = await Promise.all(Array.from({ length: 15 }, () => checkPassword("pat@elsewhere.test", "x")));
+    expect(said.filter((r) => !r.ok && r.reason === "wrong")).toHaveLength(10);
+    expect(said.filter((r) => !r.ok && r.reason === "too-many")).toHaveLength(5);
+    expect(await checkPassword("pat@elsewhere.test", GOOD)).toEqual({ ok: false, reason: "too-many" });
+  });
+
+  it("the right password clears the count, however many tries came before it", async () => {
+    await setUp();
+    await choosePassword(tokenOf((await makePasswordLink("pat@elsewhere.test"))!), GOOD);
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 9; i++) await checkPassword("pat@elsewhere.test", "x");
+      expect((await checkPassword("pat@elsewhere.test", GOOD)).ok).toBe(true);
+    }
+  });
+
   it("a new password clears the count", async () => {
     await setUp();
     await choosePassword(tokenOf((await makePasswordLink("pat@elsewhere.test"))!), GOOD);

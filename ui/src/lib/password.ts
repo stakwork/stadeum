@@ -97,12 +97,11 @@ export async function checkPassword(rawEmail: unknown, password: unknown, now = 
     return { ok: false, reason: "wrong" };
   }
   if (blocked(email, now)) return { ok: false, reason: "too-many" };
+  // Counted before it is checked: tries sent at once would otherwise each find the count as it was before them all.
+  failed(email, now);
   const user = await db.user.findUnique({ where: { email } });
   const right = await verifyPassword(password, user?.passwordHash ?? (await (decoy ??= hashPassword(randomBytes(16).toString("hex")))));
-  if (!user?.passwordHash || !right) {
-    failed(email, now);
-    return { ok: false, reason: "wrong" };
-  }
+  if (!user?.passwordHash || !right) return { ok: false, reason: "wrong" };
   failures.delete(email);
   return { ok: true, user };
 }
