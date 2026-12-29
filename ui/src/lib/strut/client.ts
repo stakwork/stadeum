@@ -217,6 +217,31 @@ export async function pushActorSecret(
   }
 }
 
+/** `GET /actors/:actor/secrets`: the names of what strut keeps for a person, never a value. None from a strut without the route (404). */
+export async function listActorSecrets(actor: string): Promise<string[]> {
+  const path = `/actors/${encodeURIComponent(actor)}/secrets`;
+  const res = await strutFetch("GET", path);
+  if (res.status === 404) return [];
+  if (!res.ok) await fail("GET", path, res);
+  return secretNames(path, await res.json());
+}
+
+/** `DELETE /actors/:actor/secrets/:NAME`, which takes the refresh token beside it too. `false` when strut held none. */
+export async function deleteActorSecret(actor: string, name: string): Promise<boolean> {
+  const path = `/actors/${encodeURIComponent(actor)}/secrets/${encodeURIComponent(name)}`;
+  const res = await strutFetch("DELETE", path);
+  if (res.status === 404) return false;
+  if (!res.ok) await fail("DELETE", path, res);
+  return true;
+}
+
+/** The names in a list of secrets as strut answers it, `{ secrets: [{ name, … }] }`. */
+function secretNames(path: string, body: unknown): string[] {
+  const { secrets } = body as { secrets?: unknown };
+  if (!Array.isArray(secrets)) throw new Error(`GET ${path} returned no secrets list`);
+  return secrets.map((s) => (s && typeof s === "object" ? (s as { name?: unknown }).name : undefined)).filter((n): n is string => typeof n === "string");
+}
+
 // ── models (strut src/llm.ts) ───────────────────────────────────────────
 
 /** One model of `GET /llm/models`: aieo's catalog, as strut lists it. */
@@ -278,9 +303,7 @@ export async function putDeploymentSetting(name: string, value: string): Promise
 export async function listDeploymentSecretNames(): Promise<string[]> {
   const res = await strutFetch("GET", "/secrets");
   if (!res.ok) await fail("GET", "/secrets", res);
-  const { secrets } = (await res.json()) as { secrets?: unknown };
-  if (!Array.isArray(secrets)) throw new Error("GET /secrets returned no secrets list");
-  return secrets.map((s) => (s && typeof s === "object" ? (s as { name?: unknown }).name : undefined)).filter((n): n is string => typeof n === "string");
+  return secretNames("/secrets", await res.json());
 }
 
 // ── packages (strut specs/API.md §16) ───────────────────────────────────

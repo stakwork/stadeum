@@ -40,8 +40,8 @@ import { payForStrutSchedules } from "@/lib/strut-schedules";
  * strut runs on its own schedule put on the box's owner's budget, when it
  * has nobody to pay for it (lib/strut-schedules.ts): hourly, as an update
  * of strut can bring one at any time and a new box has no admin yet.
- * And every minute, each removed person's model access the gateway has yet
- * to end, because it was down then (lib/mothership/revoke.ts).
+ * And every minute, what a removed person still has at the gateway or in
+ * strut, because one of them was down then (lib/mothership/revoke.ts).
  * `STADEUM_RENEWAL=0` turns it off.
  */
 const EVERY_MS = 6 * 60 * 60 * 1000;
@@ -72,7 +72,7 @@ if (process.env.STADEUM_RENEWAL !== "0") {
     }, RECHECK_MS).unref?.();
   };
   const revocations = () => {
-    setTimeout(() => void settleRevocations().catch(warn("ending removed people's model access")).then(revocations), RECHECK_MS).unref?.();
+    setTimeout(() => void settleRevocations().catch(warn("ending removed people's access")).then(revocations), RECHECK_MS).unref?.();
   };
   const links = () => renewLinks().catch(warn("links to other Stadeums"));
   const schedules = () => payForStrutSchedules().catch(warn("who pays for strut's schedules"));

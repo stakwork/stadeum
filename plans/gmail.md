@@ -547,10 +547,10 @@ Software bundle.
   an admin's to change.
 - **Loops.** Mail from lists and machines starts no reply (§4.2), and a
   thread is capped (§4.3).
-- **A person who leaves.** Their refresh token stays in strut until
+- **A person who leaves.** Removing them deletes their token and its
+  refresh token from strut. The grant itself stands at Google until
   strut's `actor.removed` is built (`plans/software.md` §5 item 4). Until
-  then the company's Google admin, or the person, ends the grant at
-  Google.
+  then the company's Google admin, or the person, ends it there.
 
 ## 10. Decisions (defaults; Evan may overrule)
 

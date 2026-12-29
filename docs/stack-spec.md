@@ -707,7 +707,9 @@ strut calls and what calls it:
   `GET/PUT/DELETE /llm/delegations[/:actor]` (each person's delegation),
   `GET /llm/mothership` (the formats it takes),
   `PUT /actors/:actor/secrets/:NAME` (a person's connected token, the
-  connect seam's), `POST /auth/ticket` (the frame, and
+  connect seam's), `GET /actors/:actor/secrets` and
+  `DELETE /actors/:actor/secrets/:NAME` (a removed person's, below),
+  `POST /auth/ticket` (the frame, and
   a call's artifact), `POST /peers/tokens`, `GET /peers`,
   `PUT/DELETE /peers/:id` and `PUT/DELETE /peers/:id/people/:actor` (other
   Stadeums), `POST /voice/calls` with the person as
@@ -723,15 +725,20 @@ strut calls and what calls it:
   below).
 - `MOTHERSHIP_MINT=${MOTHERSHIP_MINT:-v2}`: the format of the delegations
   it mints, `v2` or `baklava` (`docs/mothership-spec.md`, g).
-- **Removing a person ends their model access** (`removeMember`,
-  `ui/src/lib/mothership/revoke.ts`). The gateway checks a delegation by
-  itself, so it is told as well as strut: a cutoff for their actor
-  (`PUT /_plugin/revoke/user/:actor`), which refuses every delegation
-  issued to it so far, and their virtual keys deleted, grants' among them.
+- **Removing a person ends their access** (`removeMember`,
+  `ui/src/lib/mothership/revoke.ts`), at the gateway and in strut. The
+  gateway checks a delegation by itself, so it is told as well as strut: a
+  cutoff for their actor (`PUT /_plugin/revoke/user/:actor`), which refuses
+  every delegation issued to it so far, and their virtual keys deleted,
+  grants' among them. Strut's part is what it keeps for them: their
+  delegation, the accounts linked to them (their Peel), and every secret of
+  theirs, a connected GitHub's or Google's token among them. That takes the
+  token off the box; ending it at GitHub or Google is the person's, or
+  their admin's there (`plans/software.md` §5 item 4).
   The removal records what is owed in the same transaction (`Revocation`),
-  and the row goes once the gateway has done both; until then stadeum-ui
-  tries again each minute. Invited again, the person has a new actor, which
-  the cutoff doesn't name.
+  and the row goes once all of it is done; until then stadeum-ui tries
+  again each minute. Invited again, the person has a new actor, which none
+  of this names.
 - **The box's owner pays for what strut runs on its own schedule**
   (`ui/src/lib/strut-schedules.ts`). Strut runs some work with nobody
   asking: the dream, which each hour tends the organization's memory from
@@ -1160,11 +1167,11 @@ strut calls and what calls it:
     the frame's ticket sends it (`admin` or `member`). Strut keeps it on
     the link, so an admin's Peel accepts what only an admin does
     (stakwork/strut#1362; a strut from before ignores it). A role change
-    on the Members page, or removing the person, unlinks every account
-    linked to them (as them, best-effort, like the delegation), which ends
-    the token their Peel holds: after a role change they link Peel again
-    here. Admins who linked Peel before the role was sent link once more
-    to accept as one.
+    on the Members page changes it on the link in place; a strut from
+    before that route unlinks the account instead, and they link Peel
+    again here. Removing the person unlinks every account linked to them,
+    which ends the token their Peel holds. Admins who linked Peel before
+    the role was sent link once more to accept as one.
 - **The frame.** Per page load the server mints a sign-in ticket for the
   person (`POST /auth/ticket { actor, role }` → `{ ticket, expiresAt }`, good
   once for 60 s; `role` is the person's stadeum role, `admin` or `member`:

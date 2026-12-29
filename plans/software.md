@@ -723,11 +723,14 @@ GitHub:
   part brought. The ref is one constant in `ui/src/lib/packages.ts`, and
   stadeum names none of the packages. It moves to the followed index's
   featured list once an index can carry one.
-- **A person leaves.** Removing a member deletes their delegation today
-  (`ui/src/app/(app)/members/actions.ts:48-55`). It also calls strut's
-  `DELETE /actors/:actor`, a capability to add (§5). Strut then runs
-  every package's `forget` and drops the person's secrets. Stadeum names
-  no package.
+- **A person leaves.** Removing a member deletes their delegation, their
+  linked accounts and their secrets in strut today
+  (`ui/src/lib/mothership/revoke.ts`). A token they connected is then off
+  the box, and still good at GitHub until they revoke it. Strut's
+  `DELETE /actors/:actor`, a capability to add (§5), takes the place of
+  deleting the secrets: strut runs every package's `forget`, which needs
+  the token to revoke it, and then drops the person's secrets. Stadeum
+  names no package.
 - **Settings:**
   - `CONNECT_<PROVIDER>_*` (§2.1), GitHub's first, read by stadeum-ui
     alone. `stack/stadeum.yml` hands them to stadeum-ui's container

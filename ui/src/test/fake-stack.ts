@@ -1344,6 +1344,12 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       else state.secretRefresh.delete(key);
       return send(res, 200, { ok: true });
     }
+    if (sec && m === "DELETE") {
+      // Strut's own order: the refresh beside it, then the value.
+      const [actor, name] = [decodeURIComponent(sec[1]!), decodeURIComponent(sec[2]!)];
+      state.secretRefresh.delete(`${actor}/${name}`);
+      return state.secrets.delete(`${actor}/${name}`) ? send(res, 200, { ok: true, actor, name }) : send(res, 404, { error: `secret "${name}" not found for actor` });
+    }
     send(res, 404, { error: "not found" });
   }
 

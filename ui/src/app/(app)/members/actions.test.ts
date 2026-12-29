@@ -78,7 +78,7 @@ const form = (fields: Record<string, string>) => {
 /** Strut answers 500 to every unlink, and to nothing else. */
 function failUnlinks() {
   const real = globalThis.fetch;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
     init?.method === "DELETE" && String(input).includes("/people/accounts/")
       ? new Response(JSON.stringify({ error: "boom" }), { status: 500 })
       : real(input, init),
@@ -206,7 +206,7 @@ describe("removeMember", () => {
     fake.state.down.bifrost = true;
     await removeMember(form({ id: ben.id }));
     expect(await db.user.findUnique({ where: { id: ben.id } })).toBeNull();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not end ${ben.actor}'s model access yet`));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not end ${ben.actor}'s access yet`));
     await expect(settleRevocations()).rejects.toThrow("503");
     expect(await db.revocation.findMany()).toMatchObject([{ userId: ben.id, actor: ben.actor }]);
 
@@ -227,17 +227,24 @@ describe("removeMember", () => {
     expect(fake.state.requests).toContain(`DELETE /strut/people/accounts/sphinx%3A${KEY_A}`);
   });
 
-  it("removes the person when strut fails the unlink", async () => {
+  it("removes the person when strut fails the unlink or is down, and finishes there once it answers", async () => {
     await linked(ben, KEY_A);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    failUnlinks();
+    const failing = failUnlinks();
     await removeMember(form({ id: ben.id }));
     expect(await db.user.findUnique({ where: { id: ben.id } })).toBeNull();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not unlink ${ben.actor}'s accounts`));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`could not end ${ben.actor}'s access yet`));
+    failing.mockRestore();
 
     const cy = (await admit("cy@acme.test")).user!;
     fake.state.down.strut = true;
     await removeMember(form({ id: cy.id }));
     expect(await db.user.findUnique({ where: { id: cy.id } })).toBeNull();
+    expect(await db.revocation.count()).toBe(2);
+
+    fake.state.down.strut = false;
+    await settleRevocations();
+    expect(await keysOf(ben)).toEqual([]);
+    expect(await db.revocation.count()).toBe(0);
   });
 });
