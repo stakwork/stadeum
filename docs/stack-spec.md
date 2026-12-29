@@ -439,6 +439,11 @@ strut calls and what calls it:
   (what the public view lets anyone start, a scanner app's title check
   among them) in flight on the box at once; past it a launch is a 429 to
   try again. Strut's own default is 10.
+- `STRUT_TRIAL_CONCURRENCY` (`.env`, strut's 4 when blank): how many
+  trial samples run at once on the box. Each runs in a throwaway strut
+  and its journeys drive browser pages, about 1 GB a sample in flight:
+  12 suits a 64 GB box, 4 a 16 GB one. Strut reads it from the image
+  that carries stakwork/strut#1534 on.
   A host that gives no key pair but mounts credentials as strut's `~/.aws`
   names their profile in `STRUT_ARCHIVE_S3_PROFILE` and leaves `default`
   out, so nothing else in strut's container (a package's AWS SDK, the
