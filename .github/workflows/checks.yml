@@ -9,11 +9,111 @@ on:
   push:
     branches: [main]
 
+# Cancel superseded runs on the same PR when new commits are pushed;
+# never cancel pushes to main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
+  # Inspect changed files on PRs so only affected suites run. Always runs
+  # every suite on push to main or when the PR carries the `run-full-ci` label.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.route.outputs.ui }}
+      ops: ${{ steps.route.outputs.ops }}
+      scripts: ${{ steps.route.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-full-ci') }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: route
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-full-ci') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          run_ui=false
+          run_ops=false
+          run_scripts=false
+          reason=""
+
+          if [[ "$EVENT" != "pull_request" ]]; then
+            run_ui=true
+            run_ops=true
+            run_scripts=true
+            reason="non-PR event ($EVENT): running full suite"
+          elif [[ "$FULL_LABEL" == "true" ]]; then
+            run_ui=true
+            run_ops=true
+            run_scripts=true
+            reason="PR has run-full-ci label: running full suite"
+          elif [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]] \
+            || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null \
+            || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
+            || ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null 2>&1; then
+            run_ui=true
+            run_ops=true
+            run_scripts=true
+            reason="could not diff base..head: falling back to full suite"
+          else
+            changed=$(git -c core.quotepath=false diff --name-only "${BASE_SHA}...${HEAD_SHA}")
+            while IFS= read -r file; do
+              [[ -z "$file" ]] && continue
+              case "$file" in
+                .github/workflows/checks.yml)
+                  run_ui=true
+                  run_ops=true
+                  run_scripts=true
+                  ;;
+                ui/*)
+                  run_ui=true
+                  ;;
+                ops/*)
+                  run_ops=true
+                  ;;
+                scripts/*|stack/*|.env.example)
+                  run_scripts=true
+                  ;;
+                docs/*|plans/*|.github/*|*.md|LICENSE|.gitignore)
+                  ;;
+                *)
+                  run_ui=true
+                  run_ops=true
+                  run_scripts=true
+                  ;;
+              esac
+            done <<< "$changed"
+            reason="path routing on PR diff"
+          fi
+
+          echo "ui=$run_ui" >> "$GITHUB_OUTPUT"
+          echo "ops=$run_ops" >> "$GITHUB_OUTPUT"
+          echo "scripts=$run_scripts" >> "$GITHUB_OUTPUT"
+          echo "Routing ($reason): ui=$run_ui ops=$run_ops scripts=$run_scripts"
+          {
+            echo "### Path routing"
+            echo "- Reason: $reason"
+            echo "- \`ui\`: \`$run_ui\`"
+            echo "- \`ops\`: \`$run_ops\`"
+            echo "- \`scripts\`: \`$run_scripts\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   ui:
+    needs: changes
+    if: ${{ needs.changes.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -38,6 +138,8 @@ jobs:
       - run: npm test
 
   ops:
+    needs: changes
+    if: ${{ needs.changes.outputs.ops == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -55,6 +157,8 @@ jobs:
       - run: npm test
 
   scripts:
+    needs: changes
+    if: ${{ needs.changes.outputs.scripts == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -62,3 +166,47 @@ jobs:
       # shellcheck comes with the runner image.
       - run: shellcheck --severity=warning scripts/*.sh
       - run: scripts/install-test.sh
+
+  # Single stable status check for branch protection so skipped PR jobs never
+  # stall merges.
+  ci:
+    name: CI
+    needs: [changes, ui, ops, scripts]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          UI_RESULT: ${{ needs.ui.result }}
+          OPS_RESULT: ${{ needs.ops.result }}
+          SCRIPTS_RESULT: ${{ needs.scripts.result }}
+          UI_REQUIRED: ${{ needs.changes.outputs.ui }}
+          OPS_REQUIRED: ${{ needs.changes.outputs.ops }}
+          SCRIPTS_REQUIRED: ${{ needs.changes.outputs.scripts }}
+        run: |
+          set -euo pipefail
+          echo "changes=$CHANGES_RESULT ui=$UI_RESULT ops=$OPS_RESULT scripts=$SCRIPTS_RESULT"
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::changes job did not succeed ($CHANGES_RESULT)"
+            exit 1
+          fi
+
+          check_job() {
+            local name="$1" result="$2" required="$3"
+            if [[ "$required" == "true" && "$result" != "success" ]]; then
+              echo "::error::required job '$name' did not succeed ($result)"
+              exit 1
+            fi
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::job '$name' ended with unexpected status ($result)"
+              exit 1
+            fi
+          }
+
+          check_job "ui" "$UI_RESULT" "$UI_REQUIRED"
+          check_job "ops" "$OPS_RESULT" "$OPS_REQUIRED"
+          check_job "scripts" "$SCRIPTS_RESULT" "$SCRIPTS_REQUIRED"
+          echo "All required checks passed."
