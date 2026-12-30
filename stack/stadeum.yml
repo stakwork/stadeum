@@ -307,6 +307,13 @@ services:
       # (mothership.HOST, the Caddyfile). docs/models.md, "A grant's key".
       STRUT_MOTHERSHIP_GRANTS_URL: http://stadeum-ui:3000/api/mothership/keys
       STRUT_MOTHERSHIP_GRANTS_TOKEN: ${STRUT_MOTHERSHIP_GRANTS_TOKEN:-${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}}
+      # A model provider an admin approved in strut: strut hands stadeum-ui
+      # the key a person stored, with STRUT_MOTHERSHIP_PROVIDERS_TOKEN, and
+      # stadeum-ui adds it to the gateway and allows its models
+      # (docs/models.md, "A provider strut adds"). Unset (no token in .env):
+      # strut has nowhere to add one. No fallback to another key.
+      STRUT_MOTHERSHIP_PROVIDERS_URL: ${STRUT_MOTHERSHIP_PROVIDERS_TOKEN:+http://stadeum-ui:3000/api/mothership/providers}
+      STRUT_MOTHERSHIP_PROVIDERS_TOKEN: ${STRUT_MOTHERSHIP_PROVIDERS_TOKEN:-}
       STRUT_PUBLIC_URL: https://strut.${HOST}
       # Where a person who opens strut.HOST itself signs in: stadeum-ui,
       # which sends them back with a ticket. Without it strut asks for the
@@ -605,11 +612,12 @@ services:
       NEO4J_HTTP_URL: http://neo4j:7474
       # One key per door (docs/stack-spec.md, "The box's keys"): strut's
       # admin key, bifrost's /_plugin/*, what ops sends to /api/ops/*, and
-      # what strut sends to /api/mothership/keys.
+      # what strut sends to /api/mothership/keys and /api/mothership/providers.
       STRUT_API_KEY: ${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       BIFROST_PROVISIONING_TOKEN: ${BIFROST_PROVISIONING_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       STADEUM_OPS_TOKEN: ${STADEUM_OPS_TOKEN:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}
       STRUT_MOTHERSHIP_GRANTS_TOKEN: ${STRUT_MOTHERSHIP_GRANTS_TOKEN:-${STRUT_API_KEY:-${SHARED_API_TOKEN:?run scripts/init-env.sh}}}
+      STRUT_MOTHERSHIP_PROVIDERS_TOKEN: ${STRUT_MOTHERSHIP_PROVIDERS_TOKEN:-}
       # Sign-in. AUTH_URL is stadeum-ui's public origin.
       AUTH_SECRET: ${AUTH_SECRET}
       AUTH_URL: https://${HOST}

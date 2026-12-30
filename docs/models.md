@@ -161,10 +161,11 @@ A Models page under Organisation, beside Members, Status and Apps
    (stakwork/strut#542). An absent price means "unknown", not free.
    - **Adding a provider allows its catalog models at once**, so "paste
      a key, done" holds. That is Numes' 8 free models, Maple's 7, and
-     the named models of the others. The admin unticks what the org
-     should not use.
+     the named models of the others, including an "Another provider"
+     strut knows by its name (`tinker`'s Inkling 2 Mini). The admin
+     unticks what the org should not use.
    - **Any other id can be typed in**: the gateway's catalog knows 689
-     OpenRouter models. An Other provider's models are typed in, each
+     OpenRouter models. An Other provider's other models are typed in, each
      with an optional price per million tokens. A blank price shows as
      "free: no cap applies".
    - **One model is starred as the org default.** Until the admin picks
@@ -183,11 +184,13 @@ A Models page under Organisation, beside Members, Status and Apps
      an Other model's from the price the admin typed. A row of zeros marks
      a free model.
 
-**Keys come in only through this page.** The five provider-key rows
-leave `.env.example` and `stack/stadeum.yml` (`.env.example:56-60`,
-`stadeum.yml:117-123`):
+**Keys come in only through this page**, and one way besides that an
+admin also approves: a new provider strut adds ("A provider strut adds").
+The five provider-key rows leave `.env.example` and `stack/stadeum.yml`
+(`.env.example:56-60`, `stadeum.yml:117-123`):
 - **One way in.** With a second way, "which key is live" has two
-  answers.
+  answers. A provider strut adds is a new one, so the answer is still
+  one: changing its key stays on this page.
 - **No copies on the host.** A key in `.env` is a plaintext file on the
   host, and it shows in `docker inspect` of the bifrost container.
 - **A provider is the admin's choice**, like a member, not a setting of
@@ -515,6 +518,59 @@ gateway's public route with it.
   point at the box, as `$HOST` and `strut.$HOST` do. `scripts/install.sh`
   says so when it doesn't, but starts the box anyway: only grants need
   the name. Until it resolves, Caddy keeps retrying its certificate.
+
+## A provider strut adds
+
+Jamie can set up a provider the gateway lacks from a key a person stored
+in strut, once an admin approves (strut `plans/add-model-provider.md`). It
+is "Another provider" plus what that form leaves to the admin, in one call
+(`ui/src/lib/models/add-provider.ts`):
+
+```
+POST http://stadeum-ui:3000/api/mothership/providers
+Authorization: Bearer <STRUT_MOTHERSHIP_PROVIDERS_TOKEN>
+x-strut-actor: <the admin who approved it>
+{ "name": "tinker",
+  "address": "https://serving.thinkingmachines.dev/prod/oai/api/v1",
+  "key": "<the stored key>",
+  "allow": ["thinkingmachines/Inkling-2-Small:peft:262144:serving"] }
+→ 201 { "provider": "tinker", "working": true,
+        "allowed": ["tinker/thinkingmachines/Inkling-2-Mini:peft:262144:serving",
+                    "tinker/thinkingmachines/Inkling-2-Small:peft:262144:serving"] }
+```
+
+- **What it does:** the gateway's custom provider and its key, as the
+  form adds them; then the models strut's catalog knows for that name and
+  the ones in `allow` (the provider's own ids), with any `prices`, by id
+  (`{ "input", "output" }`, USD per million tokens), join the saved list; then every person's key,
+  strut and the gateway's prices follow (`applyModels`). Until an admin
+  has saved a list, models the catalog knows need none, and one it lacks
+  makes the list explicit, from what people may use now, as saving the
+  page does.
+- **The answer:** `working` is the gateway's check of the key (null when
+  it made none), with the provider's `reason` when it refused it. The
+  provider stays either way, as the form's does. `allowed` is the models
+  people may now use from it. Never the key: not in an answer, an error or
+  a log. `Cache-Control: no-store`.
+- **Refusals,** with `{ error }`: 401 without this route's own key; 400
+  without `x-strut-actor`, or for a request it cannot read; 403 unless
+  that person is an admin here; 400 for a name the form refuses (a
+  built-in, Maple, Numes, any of the gateway's own), an address that is
+  not `https://`, has a name or password in it, is an IP address, or is a
+  name on a private network (`maple`, `*.internal`), a model id it cannot
+  read, a price for a model not in `allow`; 409 for a provider that is
+  there already, whose key stays the Models page's to change; 502 (the
+  gateway, or strut's catalog) or 503 (the gateway's credentials unset).
+- **Narrower than the form,** since an assistant drove the request: the
+  form takes a private address, for Maple's proxy, and replaces a key.
+- **Its own key,** `STRUT_MOTHERSHIP_PROVIDERS_TOKEN`, with no fallback:
+  unset, the route opens for nobody and strut gets no
+  `STRUT_MOTHERSHIP_PROVIDERS_URL` (`stack/stadeum.yml`). A box from
+  before it gets the key when the installer runs `scripts/init-env.sh`
+  again. Caddy's public site answers `/api/mothership/*` with 404.
+- **Strut keeps its copy** of the key, which jobs that call the provider
+  from their own shell read. Stadeum keeps none: the key is in the
+  gateway alone, as a pasted one is.
 
 ## Work items
 

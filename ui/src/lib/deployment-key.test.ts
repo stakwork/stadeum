@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hasGrantsToken, hasOpsToken } from "./deployment-key";
+import { hasGrantsToken, hasOpsToken, hasProvidersToken } from "./deployment-key";
 import { env } from "./env";
 
-const KEYS = ["SHARED_API_TOKEN", "STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN"] as const;
+const KEYS = ["SHARED_API_TOKEN", "STRUT_API_KEY", "BIFROST_PROVISIONING_TOKEN", "STADEUM_OPS_TOKEN", "STRUT_MOTHERSHIP_GRANTS_TOKEN", "STRUT_MOTHERSHIP_PROVIDERS_TOKEN"] as const;
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEYS) {
@@ -18,12 +18,14 @@ const set = (values: Partial<Record<(typeof KEYS)[number], string>>) => {
 const bearer = (t: string) => `Bearer ${t}`;
 
 describe("the box's keys", () => {
-  it("one per door: ops's opens /api/ops/* alone, the grants key /api/mothership/keys alone, strut's and bifrost's neither", () => {
-    set({ STRUT_API_KEY: "strut-k", BIFROST_PROVISIONING_TOKEN: "bifrost-k", STADEUM_OPS_TOKEN: "ops-k", STRUT_MOTHERSHIP_GRANTS_TOKEN: "grants-k" });
+  it("one per door: ops's opens /api/ops/* alone, the grants key /api/mothership/keys alone, the providers key /api/mothership/providers alone, strut's and bifrost's none", () => {
+    set({ STRUT_API_KEY: "strut-k", BIFROST_PROVISIONING_TOKEN: "bifrost-k", STADEUM_OPS_TOKEN: "ops-k", STRUT_MOTHERSHIP_GRANTS_TOKEN: "grants-k", STRUT_MOTHERSHIP_PROVIDERS_TOKEN: "providers-k" });
     expect(hasOpsToken(bearer("ops-k"))).toBe(true);
     expect(hasGrantsToken(bearer("grants-k"))).toBe(true);
-    for (const other of ["strut-k", "bifrost-k", "grants-k"]) expect(hasOpsToken(bearer(other)), other).toBe(false);
-    for (const other of ["strut-k", "bifrost-k", "ops-k"]) expect(hasGrantsToken(bearer(other)), other).toBe(false);
+    expect(hasProvidersToken(bearer("providers-k"))).toBe(true);
+    for (const other of ["strut-k", "bifrost-k", "grants-k", "providers-k"]) expect(hasOpsToken(bearer(other)), other).toBe(false);
+    for (const other of ["strut-k", "bifrost-k", "ops-k", "providers-k"]) expect(hasGrantsToken(bearer(other)), other).toBe(false);
+    for (const other of ["strut-k", "bifrost-k", "ops-k", "grants-k"]) expect(hasProvidersToken(bearer(other)), other).toBe(false);
     for (const h of ["ops-k", "Bearer ops-k2", "Bearer ops-", "bearer ops-k", "Bearer ", "", null]) expect(hasOpsToken(h), String(h)).toBe(false);
   });
 
@@ -44,5 +46,11 @@ describe("the box's keys", () => {
     set({});
     expect(hasOpsToken(bearer("x"))).toBe(false);
     expect(hasGrantsToken(bearer("x"))).toBe(false);
+  });
+
+  it("the providers key falls back to none: without it, SHARED_API_TOKEN and strut's key open nothing", () => {
+    set({ SHARED_API_TOKEN: "old", STRUT_API_KEY: "strut-k" });
+    expect(env.providersToken()).toBeUndefined();
+    for (const t of ["old", "strut-k", ""]) expect(hasProvidersToken(bearer(t)), t).toBe(false);
   });
 });
