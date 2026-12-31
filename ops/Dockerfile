@@ -9,7 +9,7 @@
 # local.yml and dev.yml, which are a box's and a laptop's), with
 # .env.example and scripts/init-env.sh for scripts/install.sh. ops writes
 # them into the box when the release is applied (ops/src/release.ts).
-FROM node:24.11.1-alpine3.22 AS build
+FROM node:24.24.0-alpine3.24 AS build
 WORKDIR /build
 COPY ops/package.json ops/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -20,7 +20,7 @@ RUN npm run build
 FROM docker:29.6.2-cli AS docker
 FROM restic/restic:0.18.1 AS restic
 
-FROM node:24.11.1-alpine3.22
+FROM node:24.24.0-alpine3.24
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic

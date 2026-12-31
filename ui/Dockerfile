@@ -1,5 +1,5 @@
 # stadeum-ui: Next.js standalone server on :3000, SQLite in /data.
-FROM node:20-bookworm-slim AS base
+FROM node:24.24.0-bookworm-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
