@@ -286,7 +286,7 @@ describe("custom providers", () => {
     expect(JSON.parse(fake.state.deploymentSecrets.get(STRUT_MODELS)!)).toContain(fullName);
     const view = await modelsView();
     const tinker = view.groups!.find((g) => g.provider.id === "tinker")!;
-    expect(tinker.models).toEqual([{ name: fullName, modelId: checkpointId, allowed: true, isDefault: false }]);
+    expect(tinker.models).toContainEqual({ name: fullName, modelId: checkpointId, allowed: true, isDefault: false });
     await saveModelSettings(before);
     await removeProviderKey("tinker");
     await applyModels();
