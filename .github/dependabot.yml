@@ -1,0 +1,24 @@
+# Proposes moves for what is pinned here and no release moves: the workflows'
+# actions, each at a commit because a tag can be moved, and the images
+# stadeum's own are built from. One pull request a week for each at most,
+# which a person merges. The stack's images are pinned in stack/stadeum.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: [/ui, /ops]
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      # Moved by hand, with @types/node and checks.yml: only some majors get long support.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
