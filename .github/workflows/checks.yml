@@ -6,11 +6,13 @@ name: checks
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
 # Cancel superseded runs on the same PR when new commits are pushed;
-# never cancel pushes to main.
+# never cancel pushes to main or merge_group runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -167,8 +169,8 @@ jobs:
       - run: shellcheck --severity=warning scripts/*.sh
       - run: scripts/install-test.sh
 
-  # Single stable status check for branch protection so skipped PR jobs never
-  # stall merges.
+  # Single stable status check for branch protection and GitHub Merge Queue so
+  # skipped PR jobs never stall merges.
   ci:
     name: CI
     needs: [changes, ui, ops, scripts]
