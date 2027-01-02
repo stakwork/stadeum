@@ -1012,6 +1012,8 @@ export interface PackageRepoItem {
  */
 export interface PackageRepo {
   package: string;
+  /** The package's version from `strut.yaml` at `commit`; absent from a strut that doesn't say. */
+  version?: string;
   /** The repository's address, as strut fetches it. */
   url: string;
   /** What Pull merges and a straight Commit pushes to. */
@@ -1077,6 +1079,7 @@ const repoItems = (v: unknown): PackageRepoItem[] =>
 function readRepo(r: Record<string, unknown>): PackageRepo {
   return {
     package: String(r.package),
+    ...(str(r.version) ? { version: r.version as string } : {}),
     url: String(r.url ?? ""),
     branch: String(r.branch ?? ""),
     ...(str(r.path) ? { path: r.path as string } : {}),

@@ -522,6 +522,7 @@ function PackageRow(props: { repo: PackageRepo; connect: ConnectOffer[]; store: 
     <li className="flex flex-col gap-3 px-5 py-4">
       <RowHead
         name={r.package}
+        version={r.version}
         home={
           <>
             {repoWhere(r)} @ {r.branch} · at <span className="font-mono text-[12.5px]">{short(r.commit)}</span>
@@ -766,11 +767,14 @@ export interface TeamPackagesProps {
   people: Record<string, string>;
 }
 
-/** A row's head: the package, where it is kept, and how it stands. */
-function RowHead({ name, home, children }: { name: string; home: React.ReactNode; children?: React.ReactNode }) {
+/** A row's head: the package, its version when known, where it is kept, and how it stands. */
+function RowHead({ name, version, home, children }: { name: string; version?: string; home: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <code className="min-w-0 flex-[2_1_14rem] font-mono text-[14px] break-all text-ink">{name}</code>
+      <span className="min-w-0 flex-[2_1_14rem] break-all">
+        <code className="font-mono text-[14px] text-ink">{name}</code>
+        {version && <span className="ml-2 font-sans text-[13px] text-ink-3">{version}</span>}
+      </span>
       <span className="min-w-0 flex-[1.4_1_10rem] text-[13px] break-all text-ink-2">{home}</span>
       <span className="ml-auto flex shrink-0 items-center gap-2 text-[13px]">{children}</span>
     </div>

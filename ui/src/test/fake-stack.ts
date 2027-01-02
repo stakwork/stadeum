@@ -682,6 +682,7 @@ export interface FakeListingRecord {
 /** A package opened here as a repo (strut `RepoRecord` and `RepoView`), and the fake's own reading of its working copy. */
 export interface FakeOpened {
   package: string;
+  version?: string;
   url: string;
   branch: string;
   path?: string;
@@ -2361,6 +2362,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
     };
     const view = (o: FakeOpened) => ({
       package: o.package,
+      ...(o.version ? { version: o.version } : {}),
       url: o.url,
       branch: o.branch,
       ...(o.path ? { path: o.path } : {}),
@@ -2435,6 +2437,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       }
       const o: FakeOpened = {
         package: pkg,
+        ...(got.release.version ? { version: got.release.version } : {}),
         url,
         branch,
         ...(body.path ? { path: body.path } : {}),
@@ -2534,7 +2537,7 @@ export async function startFakeStack(opts: FakeStackOptions = {}, port = 0) {
       if (tip.commit === o.base && !local && !o.merge && !o.unpushed) return send(res, 200, { package: pkg, commit: o.commit });
       const commit = o.unpushed ? sha() : tip.commit;
       apply(o, tip.release, commit);
-      Object.assign(o, { commit, base: tip.commit, digest: tip.release.digest, added: [], forked: [], deleted: [] });
+      Object.assign(o, { commit, base: tip.commit, digest: tip.release.digest, ...(tip.release.version ? { version: tip.release.version } : {}), added: [], forked: [], deleted: [] });
       delete o.conflict;
       delete o.merge;
       return send(res, 200, { package: pkg, commit, ...(local ? { local } : {}), install: installResult(tip.release, o.ref, "updated") });
