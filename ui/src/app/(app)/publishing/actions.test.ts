@@ -83,7 +83,7 @@ describe("a package edited here", () => {
   it("opens a branch as this admin: strut installs its package, Publishing lists it, and Packages marks it with a link here", async () => {
     expect(await page()).toContain("No packages yet.");
     const repo = await edit();
-    expect(repo).toMatchObject({ package: CANVAS, url: STRUT_CANVAS_REPO, branch: "main", ref: `git+${STRUT_CANVAS_REPO}@main`, commit: "c3".repeat(20), added: [], forked: [], deleted: [], workdir: expect.stringContaining(CANVAS) });
+    expect(repo).toMatchObject({ package: CANVAS, version: "0.1.0", url: STRUT_CANVAS_REPO, branch: "main", ref: `git+${STRUT_CANVAS_REPO}@main`, commit: "c3".repeat(20), added: [], forked: [], deleted: [], workdir: expect.stringContaining(CANVAS) });
     expect(packageCalls()).toContain("POST /strut/packages/repos");
     expect(opened()).toMatchObject({ by: adminActor, ref: `git+${STRUT_CANVAS_REPO}@main` });
     expect(fake.state.installed.map((p) => [p.release.package, p.door, p.actor])).toEqual([[CANVAS, "repo", adminActor]]);
@@ -95,6 +95,7 @@ describe("a package edited here", () => {
     const html = await page();
     expect(html).toContain('id="kept"');
     expect(html).toContain("Commit…");
+    expect(html).toMatch(/stadeum\/canvas<\/code><span[^>]*>0\.1\.0<\/span>/);
     expect(html).toMatch(/github\.com\/stakwork\/strut-canvas @ main · at <span[^>]*>c3c3c3c<\/span>/);
     expect(html).toContain("No changes");
 
@@ -217,7 +218,7 @@ describe("a package edited here", () => {
     // Connected, but main moved on GitHub: never forced.
     connected();
     const theirs = "d4".repeat(20);
-    Object.assign(main(), { commit: theirs });
+    Object.assign(main(), { commit: theirs, release: { ...main().release, version: "0.2.0" } });
     const moved = await commitRepo(CANVAS, "Sticky notes", true);
     expect(moved).toMatchObject({ error: expect.stringMatching(/^The branch has new commits\. Pull, then commit again\./), code: "push_rejected" });
     expect(repoConnectFor(moved.code, moved.error!, offers, repo.url)).toBeUndefined();
@@ -228,6 +229,8 @@ describe("a package edited here", () => {
     expect(pulled).toMatchObject({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), local: expect.stringMatching(/^[0-9a-f]{40}$/), missingSecrets: [] });
     expect(pulled.conflict).toBeUndefined();
     expect(fake.state.installed[0]!.commit).toBe(pulled.commit);
+    expect((await listPackageRepos())[0]?.version).toBe("0.2.0");
+    expect(await page()).toMatch(/stadeum\/canvas<\/code><span[^>]*>0\.2\.0<\/span>/);
 
     // Then the commit that waits goes straight on top of main.
     const pushed = await commitRepo(CANVAS, "Sticky notes", true);
